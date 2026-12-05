@@ -131,7 +131,12 @@ function createCanvasMockDom() {
 }
 
 test('parseLiveSceneFrameHeader: 10 字节小端头解析与非法包防御', () => {
+  assert.equal(WALLPAPER_L1_RUNTIME_FILES.includes('vendor/wallpaper/live-scene-worker-src.js'), true);
   assert.equal(WALLPAPER_L1_RUNTIME_FILES.includes('vendor/wallpaper/live-scene-stage.js'), true);
+  assert.ok(
+    WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/live-scene-worker-src.js') <
+    WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/live-scene-stage.js')
+  );
   assert.ok(
     WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/live-scene-stage.js') <
     WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/wallpaper-runtime.js')
@@ -233,6 +238,7 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
   };
   let firstFrames = 0;
   let drawnFrames = 0;
+  const controlCalls = [];
 
   const ctl = createLiveSceneController({
     window: fakeWin,
@@ -242,6 +248,7 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
     liveScene: { port: 54321, token: 'tok+abc/123', width: 1920, height: 1080, fps: 30, workshopId: '777' },
     onFirstFrame: () => { firstFrames += 1; },
     onFrameDrawn: () => { drawnFrames += 1; },
+    onControlPlayback: (action, payload) => { controlCalls.push({ action, payload }); },
     WebSocketImpl: MockWebSocket,
     VideoDecoderImpl: MockVideoDecoder,
     EncodedVideoChunkImpl: MockEncodedVideoChunk,
@@ -270,8 +277,8 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
   assert.equal(activeDec.decoded[0].timestamp, 33000);
   assert.equal(activeDec.lastFrame.closedCount, 1);
   assert.equal(drawCalls.length, 1);
-  assert.equal(ctl.canvas.width, 1920);
-  assert.equal(ctl.canvas.height, 1080);
+  assert.equal(ctl.canvas.width, 1280);
+  assert.equal(ctl.canvas.height, 720);
   assert.equal(ctl.canvas.style.opacity, '1');
   assert.equal(firstFrames, 1);
   assert.equal(drawnFrames, 1);
@@ -300,15 +307,16 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
     { type: 'mouse', nx: 0.25, ny: 0.75 },
   ]);
 
-  // 5) pause/resume 消息去重，且暂停时不发送 mouse
+  // 5) pause/resume 消息去重走受控 Daemon RPC，/stream WebSocket 仅发 mouse，且暂停时不发送 mouse
   assert.equal(ctl.setPaused(true), true);
   assert.equal(ctl.setPaused(true), false);
   clock.advance(50);
   assert.equal(ctl.sendMouse(0.6, 0.6), false);
   assert.equal(ctl.setPaused(false), true);
-  assert.deepEqual(wsList[0].sent.slice(3).map((s) => JSON.parse(s)), [
-    { type: 'pause' },
-    { type: 'resume' },
+  assert.deepEqual(wsList[0].sent.slice(3).map((s) => JSON.parse(s)), []);
+  assert.deepEqual(controlCalls, [
+    { action: 'we-scene-pause', payload: { paused: true, workshopId: '777' } },
+    { action: 'we-scene-pause', payload: { paused: false, workshopId: '777' } },
   ]);
 
   // 6) 断线指数退避重连：300 -> 600 -> 1200 -> 2400 -> 5000ms，且重置 waitingForKey=true
@@ -424,11 +432,16 @@ test('L1 wallpaper-runtime 端到端接入: live-scene 挂载、鼠标归一化�
   const listeners = new Map();
   doc.addEventListener = (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); };
   doc.removeEventListener = (ev, fn) => { listeners.get(ev)?.delete(fn); };
+  const rpcCalls = [];
   const fakeWin = {
     document: doc, innerWidth: 1000, innerHeight: 500,
     setTimeout, clearTimeout, Date,
     WebSocket: FakeWS, VideoDecoder: FakeVD, EncodedVideoChunk: FakeChunk,
     addEventListener() {}, removeEventListener() {},
+    __agPrismWallpaperCall: (raw) => {
+      rpcCalls.push(JSON.parse(raw));
+      return Promise.resolve(JSON.stringify({ ok: true }));
+    },
   };
 
   const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
@@ -459,10 +472,11 @@ test('L1 wallpaper-runtime 端到端接入: live-scene 挂载、鼠标归一化�
     for (const fn of listeners.get('pointermove') || []) fn({ clientX: 250, clientY: 125 });
     assert.deepEqual(wsInstances[0].sent[0], { type: 'mouse', nx: 0.25, ny: 0.2778 });
 
-    // 隐藏窗口 -> 发送 pause
+    // 隐藏窗口 -> 走受控 Daemon RPC we-scene-pause（禁止发到 /stream WS）
     doc.hidden = true;
     client.syncVideoPlayback();
-    assert.equal(wsInstances[0].sent.some((m) => m.type === 'pause'), true);
+    assert.equal(wsInstances[0].sent.some((m) => m.type === 'pause'), false);
+    assert.equal(rpcCalls.some((r) => r.action === 'we-scene-pause' && r.payload?.paused === true && r.payload?.workshopId === '999'), true);
 
     // 切回 builtin 壁纸 -> 100% 释放 WebSocket 与 VideoDecoder
     doc.hidden = false;
@@ -762,4 +776,178 @@ test('live-scene main thread preserves hotSwitchPending across guard timeout unt
   wsInst.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 32 }) });
   assert.deepEqual(firstFrames, [1, 2], 'Post-switch frame arriving after guard timeout must still fire onFirstFrame');
   ctl.destroy();
+});
+
+test('Stage 2 frontend guards: paused early-exit, key>=3 decoder reset, DPR<=1 + 1280x720 cap, WS error warn, domBus 12fps & Ch7 L0<=64KB', async () => {
+  const { LIVE_SCENE_WORKER_SRC } = require(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-worker-src.js'));
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+
+  // 1) Ch7 L0 compiled payload <= 65536 B
+  const budgetReport = cdp.getChannelBudgetReport({ ...cdp.DEFAULT_CONFIG }, { noDiskCache: true });
+  const ch7 = budgetReport.channels.find((c) => c.id === 'wallpaper');
+  assert.ok(ch7 && ch7.bytes <= 65536, `Ch7 L0 (${ch7?.bytes} B) must stay <= 65536 B`);
+
+  // 2) Main-thread: paused early-exit (after cold-start), isKey && decodeQueueSize>=3 reset+reconfigure, DPR<=1 + 1280x720 cap, WS error logging
+  const clock = createFakeClock();
+  const dom = createSettingsMiniDom();
+  const stageEl = dom.doc.createElement('div');
+  dom.doc.body.appendChild(stageEl);
+  let wsInst = null, queueDepth = 0, resetCalls = 0, cfgCalls = 0, decoded = [], warns = [], errors = [];
+  const drawCalls = [];
+  const origCE = dom.doc.createElement.bind(dom.doc);
+  dom.doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = (k) => (k === '2d' ? { drawImage(src, x, y, w, h) { drawCalls.push({ w, h }); } } : null);
+    }
+    return el;
+  };
+  class MockWs { constructor() { this.readyState = 1; wsInst = this; } send() {} close() { this.readyState = 3; } }
+  class MockDec {
+    constructor({ output }) { this.output = output; this.state = 'configured'; }
+    get decodeQueueSize() { return queueDepth; }
+    configure() { cfgCalls += 1; this.state = 'configured'; }
+    reset() { resetCalls += 1; queueDepth = 0; }
+    decode(chunk) {
+      decoded.push(chunk.type);
+      this.output({ displayWidth: 1920, displayHeight: 1080, close() {} });
+    }
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(i) { Object.assign(this, i); } }
+
+  const fakeWin = {
+    document: dom.doc, innerWidth: 2560, innerHeight: 1440, devicePixelRatio: 2,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+    console: { warn: (...a) => warns.push(a.join(' ')) },
+    addEventListener() {}, removeEventListener() {},
+  };
+  const ctl = createLiveSceneController({
+    window: fakeWin, document: dom.doc, stageEl,
+    liveScene: { port: 59902, token: 'tok', fps: 30, switchSeq: 1, workshopId: '2001' },
+    useWorker: false,
+    onError: (e) => errors.push(e),
+    WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+  });
+  wsInst.onopen({});
+
+  // Initial keyframe with DPR=2, 2560x1440 viewport & 1920x1080 frame -> capped at 1280x720
+  wsInst.onmessage({ data: buildFramePacket({ flags: 1, width: 1920, height: 1080, tsMs: 10 }) });
+  assert.equal(ctl.canvas.width, 1280);
+  assert.equal(ctl.canvas.height, 720);
+  assert.deepEqual(drawCalls[0], { w: 1280, h: 720 });
+
+  // While paused (after first frame), both key & delta frames drop before VideoDecoder
+  ctl.setPaused(true);
+  const beforePausedCount = decoded.length;
+  wsInst.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 20 }) });
+  wsInst.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 30 }) });
+  assert.equal(decoded.length, beforePausedCount, 'Paused controller must drop frames before VideoDecoder after first frame');
+  ctl.setPaused(false);
+
+  // Keyframe backlog >= 3 triggers reset + configure before decoding latest keyframe
+  queueDepth = 4;
+  const cfgBefore = cfgCalls;
+  wsInst.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 40 }) });
+  assert.equal(resetCalls, 1, 'Keyframe with decodeQueueSize >= 3 must trigger decoder.reset()');
+  assert.equal(cfgCalls, cfgBefore + 1, 'Keyframe backlog reset must reconfigure decoder');
+  assert.equal(decoded[decoded.length - 1], 'key');
+
+  // WS error payload logs warning and notifies onError
+  wsInst.onmessage({ data: JSON.stringify({ type: 'error', code: 'unauthorized_control_command', error: 'forbidden' }) });
+  assert.equal(warns.some((w) => w.includes('unauthorized_control_command')), true);
+  assert.equal(errors.some((e) => e.code === 'unauthorized_control_command'), true);
+  ctl.destroy();
+
+  // 3) Worker mode: paused early-exit, keyframe >=3 reset, resizeWidth/resizeHeight cap <= 960x540 & never upscale
+  const workerPosted = [];
+  const resizeCalls = [];
+  let wWs = null, wQueue = 0, wReset = 0, wCfg = 0, wDecodes = 0;
+  class WWs { constructor() { this.readyState = 1; wWs = this; } send() {} close() { this.readyState = 3; } }
+  class WDec {
+    constructor({ output }) { this.output = output; this.state = 'configured'; }
+    get decodeQueueSize() { return wQueue; }
+    configure() { wCfg += 1; this.state = 'configured'; }
+    reset() { wReset += 1; wQueue = 0; }
+    decode(chunk) {
+      wDecodes += 1;
+      this.output({ displayWidth: 1280, displayHeight: 720, close() {} });
+    }
+    close() { this.state = 'closed'; }
+  }
+  const wSelf = { onmessage: null, postMessage(m) { workerPosted.push(m); }, close() {} };
+  const wCanvas = { getContext: (k) => (k === 'bitmaprenderer' ? { transferFromImageBitmap() {} } : null), width: 0, height: 0 };
+  vm.runInNewContext(LIVE_SCENE_WORKER_SRC, {
+    self: wSelf,
+    performance: { now: clock.getNow },
+    Date: { now: clock.getNow },
+    setTimeout: clock.setTimer,
+    clearTimeout: clock.clearTimer,
+    WebSocket: WWs,
+    VideoDecoder: WDec,
+    EncodedVideoChunk: MockChunk,
+    createImageBitmap: (fr, ro) => { resizeCalls.push(ro || null); return Promise.resolve({ close() {} }); },
+    OffscreenCanvas: class { getContext() { return null; } },
+  });
+  wSelf.onmessage({
+    data: {
+      type: 'init', canvas: wCanvas, port: 59903, token: 'wtok', width: 1280, height: 720,
+      viewportWidth: 960, viewportHeight: 540, dpr: 2, paused: true, throttled: false, baseFps: 30, switchSeq: 1, micaIntervalMs: 1800,
+    },
+  });
+  wWs.onopen({});
+  // Cold start while paused allows first keyframe -> resizes 1280x720 down to 960x540 (DPR capped <=1)
+  wWs.onmessage({ data: new Uint8Array(buildFramePacket({ flags: 1, width: 1280, height: 720, tsMs: 10 })) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(wCanvas.width, 960);
+  assert.equal(wCanvas.height, 540);
+  assert.equal(resizeCalls[0]?.resizeWidth, 960);
+  assert.equal(resizeCalls[0]?.resizeHeight, 540);
+  // Subsequent paused frames dropped immediately
+  const dBefore = wDecodes;
+  wWs.onmessage({ data: new Uint8Array(buildFramePacket({ flags: 1, width: 1280, height: 720, tsMs: 20 })) });
+  assert.equal(wDecodes, dBefore);
+  wSelf.onmessage({ data: { type: 'resume' } });
+  // Worker backlog keyframe >= 3 triggers reset + reconfigure
+  wQueue = 3;
+  const wCfgBefore = wCfg;
+  wWs.onmessage({ data: new Uint8Array(buildFramePacket({ flags: 1, width: 1280, height: 720, tsMs: 30 })) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(wReset, 1);
+  assert.equal(wCfg, wCfgBefore + 1);
+  assert.equal(wDecodes, dBefore + 1);
+  wSelf.onmessage({ data: { type: 'destroy' } });
+
+  // 4) Runtime integration: domBus.isBusy() / data-ag-cs-win-blur trigger 12fps & pause RPCs
+  const rtDom = createSettingsMiniDom();
+  const rtRpc = [];
+  let rtBusy = false;
+  const rtWin = {
+    document: rtDom.doc, innerWidth: 1280, innerHeight: 720,
+    setTimeout, clearTimeout, Date,
+    __agDomBus: { isBusy: () => rtBusy, isStreaming: () => false },
+    WebSocket: class { constructor() { this.readyState = 1; } send() {} close() {} },
+    VideoDecoder: MockDec, EncodedVideoChunk: MockChunk,
+    addEventListener() {}, removeEventListener() {},
+    __agPrismWallpaperCall: (raw) => { rtRpc.push(JSON.parse(raw)); return Promise.resolve('{"ok":true}'); },
+  };
+  const wpClient = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js')).createWallpaperClient({ window: rtWin, document: rtDom.doc });
+  try {
+    wpClient.attachRuntimeModules();
+    wpClient.applyConfig({
+      schemaVersion: 2, enabled: true, mediaType: 'live-scene',
+      liveScene: { port: 59904, token: 'rtok', width: 1280, height: 720, fps: 30, workshopId: '3001', switchSeq: 1 },
+      slotMediaMeta: { dark: { mediaType: 'live-scene', liveScene: { port: 59904, token: 'rtok', width: 1280, height: 720, fps: 30, workshopId: '3001', switchSeq: 1 } } },
+      slots: { dark: { mediaType: 'live-scene', source: { kind: 'steam', steamId: '3001' } } },
+    });
+    rtBusy = true;
+    wpClient.syncVideoPlayback();
+    assert.equal(rtRpc.some((r) => r.action === 'we-scene-throttle' && r.payload?.fps === 12), true);
+    rtBusy = false;
+    wpClient.syncVideoPlayback();
+    assert.equal(rtRpc.some((r) => r.action === 'we-scene-throttle' && r.payload?.fps === 30), true);
+  } finally {
+    wpClient.destroy();
+  }
 });

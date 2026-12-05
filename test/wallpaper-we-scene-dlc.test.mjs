@@ -916,7 +916,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
         startCalls.push({ ...params, switchSeq: seq, reusedBridge });
         active = {
           workshopId: params.workshopId, port: 59100, token: 'a'.repeat(48),
-          width: 1920, height: 1080, fps: params.fps || 60,
+          width: 1280, height: 720, fps: params.fps || 30,
           captureBackend: 'wgc-borderless', encoderBackend: 'mf-hw-mft', borderDisabled: true,
         };
         return { ok: true, ...active, switchSeq: seq, reusedBridge };
@@ -968,17 +968,17 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(p1.values.speed, 3.5);
     assert.equal(p1.values.tint, '#ff0000');
 
-    // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & 60fps & 后端元数据 & wePayload
+    // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & 30fps & 后端元数据 & wePayload
     const sel = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
     assert.equal(sel.ok, true, sel.error || sel.code);
     assert.equal(sel.liveScene.switchSeq, 1);
     assert.equal(sel.liveScene.reusedBridge, false);
-    assert.equal(sel.liveScene.fps, 60);
+    assert.equal(sel.liveScene.fps, 30);
     assert.equal(sel.liveScene.captureBackend, 'wgc-borderless');
     assert.equal(sel.liveScene.encoderBackend, 'mf-hw-mft');
     assert.equal(sel.liveScene.borderDisabled, true);
     assert.equal(sel.config.slotMediaMeta.dark.liveScene.switchSeq, 1);
-    assert.equal(wgc1.startCalls[0].fps, 60);
+    assert.equal(wgc1.startCalls[0].fps, 30);
     assert.equal(wgc1.startCalls[0].wePayload.speed, 3.5);
     const envMeta = await svc1.handleRpc('we-scene-env', {});
     assert.equal(envMeta.captureBackend, 'wgc-borderless');
@@ -1005,7 +1005,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(reEnable.ok, true);
     assert.equal(reEnable.config.liveScene.workshopId, '887766');
     assert.equal(reEnable.config.liveScene.switchSeq, 3);
-    assert.equal(wgc1.startCalls[2].fps, 60);
+    assert.equal(wgc1.startCalls[2].fps, 30);
 
     // 5) dispatchSetThemeAction 单槽下切主题且未暂关壁纸时不冗余重连；若暂关壁纸 (pausedWallpaper:true) 则立即真关窗停桥
     const hostEvalExprs = [];

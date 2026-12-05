@@ -93,7 +93,7 @@ export function createWeSceneReconciler(deps) {
         const startRes = await wgcRunner.startLiveBridge({
           workshopId: wid, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
           weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-          width: goal.optsArg?.width || activeBr?.width || 1920, height: goal.optsArg?.height || activeBr?.height || 1080, fps: goal.optsArg?.fps || 60,
+          width: goal.optsArg?.width || activeBr?.width || 1280, height: goal.optsArg?.height || activeBr?.height || 720, fps: goal.optsArg?.fps || 30,
           x: goal.optsArg?.x ?? -32000, y: goal.optsArg?.y ?? -32000,
           savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), previewUrl,
         }).catch((err) => ({ ok: false, code: 'wgc_start_exception', error: String(err?.message || err) }));

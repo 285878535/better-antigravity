@@ -40,7 +40,7 @@ const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam
 const WE_SCENE_ALLOWED_ACTIONS = new Set([
   'we-scene-env', 'we-scene-props-get', 'we-scene-props-set',
   'we-scene-props-sync-we', 'we-scene-props-reset',
-  'we-scene-render', 'we-scene-render-status', 'we-scene-apply-baked', 'we-scene-switch-mode', 'we-scene-close', 'we-scene-viewport',
+  'we-scene-render', 'we-scene-render-status', 'we-scene-apply-baked', 'we-scene-switch-mode', 'we-scene-close', 'we-scene-viewport', 'we-scene-pause', 'we-scene-throttle',
 ]);
 const isAllowedStudioAction = (act) => act === 'set-theme' || WALLPAPER_ALLOWED_ACTIONS.has(act) || WE_SCENE_ALLOWED_ACTIONS.has(act);
 const API_SECURITY_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'";

@@ -32,33 +32,48 @@ export function buildWindowMutedProps(effectiveProps) {
   return { ...(isPlainObject(effectiveProps) ? effectiveProps : {}), volume: 0 };
 }
 
-export function computeAspectMatchedSceneSize(viewportWidth, viewportHeight, maxW = 1920, maxH = 1080) {
-  const canvasWidth = Math.max(640, Math.floor(Number(maxW) || 1920) & ~1);
-  const canvasHeight = Math.max(360, Math.floor(Number(maxH) || 1080) & ~1);
+export function computeAspectMatchedSceneSize(viewportWidth, viewportHeight, maxW = 1280, maxH = 720) {
+  const capW = Math.max(2, clampInt(maxW, 2, 7680, 1280) & ~1);
+  const capH = Math.max(2, clampInt(maxH, 2, 4320, 720) & ~1);
   const viewWidth = Number(viewportWidth);
   const viewHeight = Number(viewportHeight);
   if (!Number.isFinite(viewWidth) || !Number.isFinite(viewHeight) || viewWidth <= 0 || viewHeight <= 0) {
-    return { width: canvasWidth, height: canvasHeight };
+    return { width: capW, height: capH };
   }
-  const scale = Math.min(canvasWidth / viewWidth, canvasHeight / viewHeight);
+  const scale = Math.min(1, capW / viewWidth, capH / viewHeight);
+  const minW = Math.min(capW, 160);
+  const minH = Math.min(capH, 90);
   return {
-    width: Math.max(640, Math.min(canvasWidth, Math.floor(viewWidth * scale) & ~1)),
-    height: Math.max(360, Math.min(canvasHeight, Math.floor(viewHeight * scale) & ~1)),
+    width: Math.max(2, Math.min(capW, Math.max(minW, Math.floor(viewWidth * scale) & ~1))),
+    height: Math.max(2, Math.min(capH, Math.max(minH, Math.floor(viewHeight * scale) & ~1))),
   };
 }
 
 export function resolveSceneBridgeSize(params = {}, activeBridge = null) {
   if (Number.isFinite(Number(params.width)) && Number.isFinite(Number(params.height))) {
     return {
-      width: clampInt(params.width, 160, 7680, 1920),
-      height: clampInt(params.height, 90, 4320, 1080),
+      width: clampInt(params.width, 160, 7680, 1280),
+      height: clampInt(params.height, 90, 4320, 720),
     };
   }
-  const size = computeAspectMatchedSceneSize(params?.viewportWidth, params?.viewportHeight);
+  const size = computeAspectMatchedSceneSize(
+    params?.viewportWidth,
+    params?.viewportHeight,
+    params?.maxWidth,
+    params?.maxHeight
+  );
   if (activeBridge && !activeBridge.exited && activeBridge.width > 0 && activeBridge.height > 0) {
     if (Math.abs((size.width / size.height) - (activeBridge.width / activeBridge.height)) < 0.12) {
       return { width: activeBridge.width, height: activeBridge.height };
     }
   }
   return size;
+}
+
+export function canReuseBridgeSize(br, nextW, nextH, req) {
+  if (!br || br.exited || br.width <= 0 || br.height <= 0 || req.forceResize === true) return false;
+  const explicit = Number.isFinite(Number(req.width)) && Number.isFinite(Number(req.height));
+  const ratio = explicit ? 0.06 : 0.25, min = explicit ? 48 : 160;
+  return Math.abs(nextW - br.width) <= Math.max(min, Math.round(br.width * ratio))
+    && Math.abs(nextH - br.height) <= Math.max(min, Math.round(br.height * ratio));
 }

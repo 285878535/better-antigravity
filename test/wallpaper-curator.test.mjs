@@ -2700,6 +2700,7 @@ test('Wave R Track 3: companionFgUrl zero-blur sandwich, video mute lock, and sw
 
 test('live-scene (live-wgc) cold start and hot switch update --ag-wp-prism-0..3, --ag-wp-glow-0..3 & prism-rim-canvas per scene', () => {
   const env = createCuratorSandbox();
+  env.loadScript('live-scene-worker-src.js');
   env.loadScript('live-scene-stage.js');
   loadFullRuntimeInSandbox(env);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'prism-rim-canvas.js'), 'utf8'), env.sandbox);

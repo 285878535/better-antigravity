@@ -1187,7 +1187,7 @@ test('Wave L 终修回归：两次冷启自动生成不同唯一窗口标题（�
   }
 });
 
-test('Wave M Track 3: 默认 fps=60、透传 captureBackend/encoderBackend/borderDisabled 并支持 --capture 参数', async () => {
+test('Wave M Track 3: 默认 fps=30、透传 captureBackend/encoderBackend/borderDisabled 并支持 --capture 参数', async () => {
   const bridgeArgHistory = [];
   const runner = createWgcRunner({
     dlcDir: 'C:\\PrismTest\\dlc',
@@ -1208,9 +1208,9 @@ test('Wave M Track 3: 默认 fps=60、透传 captureBackend/encoderBackend/borde
           child.stdout.emit('data', Buffer.from(`${JSON.stringify({
             event: 'ready',
             port: 59955,
-            width: 1920,
-            height: 1080,
-            fps: 60,
+            width: 1280,
+            height: 720,
+            fps: 30,
             captureBackend: 'printwindow-renderfull',
             encoderBackend: 'mf-hw-mft',
             borderDisabled: true,
@@ -1231,19 +1231,19 @@ test('Wave M Track 3: 默认 fps=60、透传 captureBackend/encoderBackend/borde
       captureMode: 'printwindow',
     });
     assert.equal(res.ok, true);
-    assert.equal(res.fps, 60, 'default fps must be 60');
+    assert.equal(res.fps, 30, 'default fps must be 30');
     assert.equal(res.captureBackend, 'printwindow-renderfull');
     assert.equal(res.encoderBackend, 'mf-hw-mft');
     assert.equal(res.borderDisabled, true);
 
     const active = runner.getActiveBridge();
-    assert.equal(active.fps, 60);
+    assert.equal(active.fps, 30);
     assert.equal(active.captureBackend, 'printwindow-renderfull');
     assert.equal(active.encoderBackend, 'mf-hw-mft');
     assert.equal(active.borderDisabled, true);
 
     const spawnedArgs = bridgeArgHistory[0];
-    assert.equal(spawnedArgs[spawnedArgs.indexOf('--fps') + 1], '60');
+    assert.equal(spawnedArgs[spawnedArgs.indexOf('--fps') + 1], '30');
     assert.equal(spawnedArgs[spawnedArgs.indexOf('--capture') + 1], 'printwindow');
   } finally {
     await runner.dispose();
@@ -1292,7 +1292,7 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
   });
 
   try {
-    // 1) 冷启 1804x1196 -> 1628x1080
+    // 1) 冷启 1804x1196 -> 1086x720
     const r1 = await runner.startLiveBridge({
       workshopId: '960001',
       projectJsonPath: 'D:\\W\\960001\\project.json',
@@ -1302,13 +1302,13 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
       viewportHeight: 1196,
     });
     assert.equal(r1.ok, true);
-    assert.equal(r1.width, 1628);
-    assert.equal(r1.height, 1080);
+    assert.equal(r1.width, 1086);
+    assert.equal(r1.height, 720);
     assert.equal(spawnArgsList.length, 1);
-    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--width') + 1], '1628');
-    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--height') + 1], '1080');
+    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--width') + 1], '1086');
+    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--height') + 1], '720');
 
-    // 2) 热切不同壁纸且视口微调 1830x1196 -> 复用同一 1628x1080 桥，不重启编码器
+    // 2) 热切不同壁纸且视口微调 1830x1196 -> 复用同一 1086x720 桥，不重启编码器
     const r2 = await runner.startLiveBridge({
       workshopId: '960002',
       projectJsonPath: 'D:\\W\\960002\\project.json',
@@ -1319,8 +1319,8 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
     });
     assert.equal(r2.ok, true);
     assert.equal(r2.reusedBridge, true);
-    assert.equal(r2.width, 1628);
-    assert.equal(r2.height, 1080);
+    assert.equal(r2.width, 1086);
+    assert.equal(r2.height, 720);
     assert.equal(spawnArgsList.length, 1, '微幅视口变化热切不得重启 WGC 桥进程');
 
     // 3) 显式 width/height 优先覆盖并重建
@@ -1329,12 +1329,12 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
       projectJsonPath: 'D:\\W\\960003\\project.json',
       weExe: 'C:\\WE\\wallpaper64.exe',
       ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
-      width: 1280,
-      height: 720,
+      width: 1920,
+      height: 1080,
     });
     assert.equal(r3.ok, true);
-    assert.equal(r3.width, 1280);
-    assert.equal(r3.height, 720);
+    assert.equal(r3.width, 1920);
+    assert.equal(r3.height, 1080);
     assert.equal(spawnArgsList.length, 2);
   } finally {
     await runner.dispose();
@@ -1420,17 +1420,18 @@ test('场景壁纸无感回归：拖拽/缩放微抖动复用现有桥，不冷�
   });
   const base = { weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe' };
   try {
-    // 1) 视口 1804x1196 冷启 1628x1080
+    // 1) 视口 1804x1196 冷启 1086x720
     const r1 = await runner.startLiveBridge({ ...base, workshopId: '961001', projectJsonPath: 'D:\\W\\961001\\project.json', viewportWidth: 1804, viewportHeight: 1196 });
     assert.equal(r1.ok, true);
-    assert.equal(r1.width, 1628);
+    assert.equal(r1.width, 1086);
+    assert.equal(r1.height, 720);
     assert.equal(spawnArgsList.length, 1);
 
-    // 2) 跨比例拖拽 1440x1200 -> 复用 1628x1080 桥，不重启
+    // 2) 跨比例拖拽 1440x1200 -> 复用 1086x720 桥，不重启
     const r2 = await runner.startLiveBridge({ ...base, workshopId: '961002', projectJsonPath: 'D:\\W\\961002\\project.json', viewportWidth: 1440, viewportHeight: 1200 });
     assert.equal(r2.ok, true);
     assert.equal(r2.reusedBridge, true);
-    assert.equal(r2.width, 1628);
+    assert.equal(r2.width, 1086);
     assert.equal(spawnArgsList.length, 1, '跨比例视口拖拽不得重启 WGC 桥');
 
     // 3) 显式大幅切分辨率 1920x1080 -> 重建
@@ -2149,6 +2150,166 @@ test('P1-6, P1-7 & P1-8: legacy 1.0.0 WGC omits --control-token/--bake-dir, bake
       await capRunner.dispose();
     }
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Stage 2 RPC 闭环: we-scene-pause/we-scene-throttle 穿透、controlToken 零泄露、switchSeq 抗乱序、幂等去重与小屏不放大', async () => {
+  const { WALLPAPER_ALLOWED_ACTIONS } = await import('../src/daemon/constants.mjs');
+  assert.equal(WALLPAPER_ALLOWED_ACTIONS.has('we-scene-pause'), true);
+  assert.equal(WALLPAPER_ALLOWED_ACTIONS.has('we-scene-throttle'), true);
+  const studioSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'daemon', 'wallpaper-studio-server.mjs'), 'utf8');
+  assert.ok(studioSrc.includes("'we-scene-pause'"));
+  assert.ok(studioSrc.includes("'we-scene-throttle'"));
+
+  const { computeAspectMatchedSceneSize, resolveSceneBridgeSize } = await import('../src/daemon/wgc-scene-sizing.mjs');
+  assert.deepEqual(computeAspectMatchedSceneSize(960, 540), { width: 960, height: 540 }, '960x540 must NOT upscale to 1920x1080');
+  assert.deepEqual(computeAspectMatchedSceneSize(1280, 720), { width: 1280, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(2560, 1440), { width: 1280, height: 720 });
+  assert.deepEqual(resolveSceneBridgeSize({ width: 1920, height: 1080 }), { width: 1920, height: 1080 });
+
+  const tmp = makeTmp('prism-stage2-rpc-');
+  const steamRoot = path.join(tmp, 'steam');
+  const sceneDir = path.join(steamRoot, '551100');
+  const sceneDir2 = path.join(steamRoot, '551101');
+  const dlcDir = path.join(tmp, 'dlc');
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.mkdirSync(sceneDir2, { recursive: true });
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ title: 'Stage2-A', type: 'scene', file: 'scene.json', preview: 'preview.jpg' }));
+  fs.writeFileSync(path.join(sceneDir2, 'project.json'), JSON.stringify({ title: 'Stage2-B', type: 'scene', file: 'scene.json', preview: 'preview.jpg' }));
+  makeSampleJpg(path.join(sceneDir, 'preview.jpg'));
+  makeSampleJpg(path.join(sceneDir2, 'preview.jpg'));
+
+  const stdinCommands = [];
+  const runner = createWgcRunner({
+    baseDir: tmp,
+    dlcDir,
+    existsSync: () => true,
+    stopGraceMs: 10,
+    openWaitMs: 0,
+    readyTimeoutMs: 300,
+    supportsControlToken: true,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: 59555, readyDelayMs: 5 });
+      child.stdin.write = (chunk) => {
+        child.stdinWrites.push(String(chunk));
+        for (const line of String(chunk).split('\n').map((s) => s.trim()).filter(Boolean)) {
+          try {
+            const cmd = JSON.parse(line);
+            stdinCommands.push(cmd);
+            if (cmd.type === 'rebind') {
+              setTimeout(() => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'scene_switched', ok: true, switchSeq: cmd.switchSeq, workshopId: cmd.workshopId })}\n`)), 5);
+            }
+          } catch {}
+        }
+        return true;
+      };
+      return child;
+    },
+  });
+
+  const svc = createWallpaperService({
+    baseDir: tmp,
+    dlcDir,
+    platform: 'win32',
+    arch: 'x64',
+    configPath: path.join(tmp, 'wallpaper.json'),
+    wgcRunner: runner,
+    weBridge: {
+      computePropertiesHash: () => '000000000000',
+      detectEnvironment: async () => ({ ok: true, supported: true, wgcAvailable: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264' }),
+      closeSceneWindow: async () => ({ ok: true }),
+    },
+  });
+
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+    const sel = await svc.handleRpc('select-steam', { workshopId: '551100', slot: 'dark', autoEnable: true });
+    assert.equal(sel.ok, true);
+    assert.equal(sel.liveScene.controlToken, undefined, 'toPublicLiveScene must NEVER expose controlToken');
+    assert.equal(sel.config.liveScene.controlToken, undefined);
+
+    const sel2 = await svc.handleRpc('select-steam', { workshopId: '551101', slot: 'dark', autoEnable: true });
+    assert.equal(sel2.ok, true);
+    assert.equal(sel2.liveScene.switchSeq, 2);
+
+    // 1) Stale workshopId / switchSeq must be rejected cleanly without sending bridge IPC
+    stdinCommands.length = 0;
+    const staleWs = await executePrismDockAction('we-scene-pause', { paused: true, workshopId: '551100', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(staleWs.ok, false);
+    assert.equal(staleWs.code, 'stale_scene_control');
+    assert.equal(stdinCommands.length, 0);
+
+    const staleSeq = await executePrismDockAction('we-scene-throttle', { fps: 12, throttled: true, workshopId: '551101', switchSeq: 1 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(staleSeq.ok, false);
+    assert.equal(staleSeq.code, 'stale_scene_control');
+
+    // 2) Valid pause -> deduped pause -> valid resume via executePrismDockAction
+    const seqBefore = runner.getState().controlSeq;
+    const p1 = await executePrismDockAction('we-scene-pause', { paused: true, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(p1.ok, true);
+    assert.equal(p1.paused, true);
+    assert.ok(runner.getState().controlSeq > seqBefore);
+    const pDup = await executePrismDockAction('we-scene-pause', { paused: true, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(pDup.ok, true);
+    assert.equal(stdinCommands.filter((c) => c.type === 'pause').length, 1, 'Duplicate pause must dedup bridge IPC');
+
+    const r1 = await executePrismDockAction('we-scene-pause', { paused: false, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.paused, false);
+
+    // 3) Valid throttle 12fps -> dedup -> restore 30fps -> fps:0 pause routing
+    stdinCommands.length = 0;
+    const t12 = await executePrismDockAction('we-scene-throttle', { fps: 12, throttled: true, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(t12.ok, true);
+    assert.equal(t12.fps, 12);
+    const t12Dup = await executePrismDockAction('we-scene-throttle', { fps: 12, throttled: true, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(t12Dup.ok, true);
+    assert.equal(stdinCommands.filter((c) => c.type === 'throttle').length, 1, 'Duplicate throttle must dedup');
+
+    const t30 = await executePrismDockAction('we-scene-throttle', { fps: 30, throttled: false, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(t30.ok, true);
+    assert.equal(t30.fps, 30);
+
+    const tZero = await executePrismDockAction('we-scene-throttle', { fps: 0, throttled: true, workshopId: '551101', switchSeq: 2 }, {
+      baseDir: tmp,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(tZero.ok, true);
+    assert.equal(tZero.paused, true, '{ fps: 0 } must route to pause instead of rebounding to 60fps');
+  } finally {
+    await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

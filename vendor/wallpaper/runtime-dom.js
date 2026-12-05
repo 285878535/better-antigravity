@@ -402,12 +402,59 @@
       } catch { if (!rt.destroyed && blobToken === rt.blobFallbackToken && (ep === undefined || ep === rt.switchEpoch)) { rt.renderMode = 'error'; rt.lastError = 'csp-fallback-failed'; notify(); } }
       finally { if (blobToken === rt.blobFallbackToken) rt.blobFallbackInFlight = false; }
     }
+    function mountLiveScene(spec, liveScene, epoch, { alive, syncD, syncSceneViewport, onControlPlayback } = {}) {
+      if (rt.destroyed) return null;
+      if (isFn(syncSceneViewport)) syncSceneViewport();
+      rt.activeLiveEpoch = epoch;
+      rt.activeLiveSwitchSeq = Number(liveScene?.switchSeq) || 0;
+      rt.liveDnaRetryLeft = 0;
+      const lsMod = (win && win.__agPrismWpLiveSceneStage) || G.__agPrismWpLiveSceneStage
+        || (typeof window !== 'undefined' && window.__agPrismWpLiveSceneStage)
+        || (req ? (() => { try { return req('./live-scene-stage.js'); } catch { return null; } })() : null);
+      const isLC = () => Boolean(alive?.()) && rt.liveSceneCtl === ctl && rt.activeLiveEpoch === rt.switchEpoch;
+      const applyLiveDna = (cv, dm) => {
+        const dna = rt.curator.sampleSourceDna(cv || rt.mediaEl, dm);
+        rt.liveDnaRetryLeft = (!dna || dna.pixelCount < 4 || dna.meanLuma < 0.015) ? 1 : 0;
+        applyCssVars();
+        rt.livingStage?.syncMicaLoop?.();
+        syncD?.();
+      };
+      const ctl = lsMod?.createLiveSceneController?.({
+        window: win, document: doc, stageEl: rt.stageEl, previewUrl: spec?.previewUrl || '', liveScene, onControlPlayback,
+        onFirstFrame: (cv, fSeq, dm) => {
+          if (isLC() && (!cv || cv === rt.mediaEl) && (fSeq === undefined || fSeq >= rt.activeLiveSwitchSeq)) {
+            applyLiveDna(cv, { rgba: dm?.rgba, width: dm?.width, height: dm?.height, forceResample: true });
+          }
+        },
+        onMicaPixels: (rgba, w, h) => {
+          if (!alive?.() || rt.liveSceneCtl !== ctl) return;
+          rt.livingStage?.applyExternalMicaPixels?.(rgba, w, h);
+          if (isLC() && (rt.liveDnaRetryLeft > 0 || !rt.dnaData || rt.dnaData.pixelCount < 4) && rgba?.length >= 16) {
+            rt.liveDnaRetryLeft = 0;
+            rt.curator.sampleSourceDna(rt.mediaEl, { rgba, width: w, height: h, forceResample: true });
+            applyCssVars();
+            syncD?.();
+          }
+        },
+        onCanvasSwap: (cv) => {
+          if (rt.liveSceneCtl === ctl) {
+            rt.mediaEl = cv;
+            if (alive?.()) { applyCssVars({ forceSync: true }); rt.livingStage?.syncMicaLoop?.(); }
+          }
+        },
+        onError: (e) => { if (alive?.() && rt.liveSceneCtl === ctl) rt.lastError = e?.code || 'live-scene-error'; },
+      }) || null;
+      rt.liveSceneCtl = ctl;
+      rt.mediaEl = ctl?.canvas || null;
+      rt.mediaTag = 'LIVE_SCENE';
+      return ctl;
+    }
 
     return {
       syncBrandPriorityVars, syncDockOpenAttr, syncWpLiveAttr, applyCssVars, cancelCssBatchRaf, clearCssVarsAndAttrs, ensureStyleTag, syncHoleAvoidance,
       ensureRootLayer, unmountRootLayer, unmountMediaNode, attachFxAndProcedural, releaseFxCanvas,
       syncProceduralState, ensureSplitCurtain, unmountSplitCurtain, setSplit, syncVideoPlayback,
-      clearVideoTimers, revokeActiveObjectUrl, activateBuiltinFallback, tryImageBlobFallback, cancelParallaxRaf, resetStageTransform,
+      clearVideoTimers, revokeActiveObjectUrl, activateBuiltinFallback, tryImageBlobFallback, cancelParallaxRaf, resetStageTransform, mountLiveScene,
     };
   }
 

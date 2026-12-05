@@ -1,6 +1,152 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DEFAULT_WE_WINDOW_TITLE,
+  assertSafeWeArgs,
+  buildApplyPropertiesArgs,
+  buildCloseWallpaperArgs,
+  buildOpenWallpaperArgs,
+  execWeCommand,
+  sanitizeWindowTitle,
+} from './wallpaper-we-bridge.mjs';
+import { getDefaultDlcBaseDir, verifyDlcPackage } from './dlc-manager-service.mjs';
+import { DLC_PARADIGM_REGISTRY } from '../dlc/dlc-paradigm.mjs';
+import { assertNoSymlink } from '../security/net-guard.mjs';
+import { buildWindowMutedProps, clampInt } from './wgc-scene-sizing.mjs';
 import { connectLoopbackWebSocket, sendWsMessage } from './wallpaper-wgc-ws.mjs';
 
 const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+export function resolveWgcDlcDir({ rootDir, baseDir, sidecarDataDir, dlcDir, homeDir } = {}) {
+  if (typeof dlcDir === 'string' && dlcDir.trim()) return path.resolve(dlcDir.trim());
+  return path.join(
+    typeof sidecarDataDir === 'string' && sidecarDataDir.trim()
+      ? path.resolve(sidecarDataDir.trim())
+      : (typeof baseDir === 'string' && baseDir.trim()
+        ? path.resolve(baseDir.trim())
+        : (typeof rootDir === 'string' && rootDir.trim() ? path.resolve(rootDir.trim()) : getDefaultDlcBaseDir(homeDir || os.homedir()))),
+    'dlc'
+  );
+}
+
+function readInstalledEngineManifest(dlcDir) {
+  try {
+    const manifestPath = path.join(dlcDir, 'wallpaper-scene-engine', 'dlc.manifest.json');
+    assertNoSymlink(path.join(dlcDir, 'wallpaper-scene-engine'), { expectDir: true });
+    assertNoSymlink(manifestPath);
+    if (!fs.existsSync(manifestPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return isPlainObject(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSemverAtLeast(version, minMajor = 1, minMinor = 1, minPatch = 0) {
+  const m = /^\s*v?(\d+)\.(\d+)\.(\d+)/.exec(String(version || ''));
+  if (!m) return false;
+  const maj = Number(m[1]), min = Number(m[2]), pat = Number(m[3]);
+  if (maj !== minMajor) return maj > minMajor;
+  if (min !== minMinor) return min > minMinor;
+  return pat >= minPatch;
+}
+
+export function supportsControlTokenProtocol(manifest, opts = {}) {
+  if (opts.supportsControlToken !== undefined) return Boolean(opts.supportsControlToken);
+  if (!manifest || typeof manifest !== 'object') return false;
+  if (manifest.capabilities?.controlToken === true) return true;
+  if (Number(manifest.protocolVersion) >= 2) return true;
+  return isSemverAtLeast(manifest.version, 1, 1, 0);
+}
+
+export function resolveWgcBridgeExePath(opts = {}) {
+  if (typeof opts.wgcBridgeExe === 'string' && opts.wgcBridgeExe.trim()) return path.resolve(opts.wgcBridgeExe.trim());
+  return path.join(resolveWgcDlcDir(opts), 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+}
+
+export function verifyTrustedBridgeExeTransport(wgcExe, { shouldVerifyBinary, resolvedDlcDir, opts = {} }) {
+  if (!shouldVerifyBinary) {
+    return { ok: true, supportsControlToken: supportsControlTokenProtocol(readInstalledEngineManifest(resolvedDlcDir), opts) };
+  }
+  try {
+    const pkgRes = verifyDlcPackage('wallpaper-scene-engine', {
+      dlcDir: resolvedDlcDir,
+      pluginDir: opts.pluginDir,
+      legacyDlcDir: opts.legacyDlcDir,
+      trustedEngineReleases: opts.trustedEngineReleases,
+      platform: opts.platform,
+      arch: opts.arch,
+    });
+    if (!pkgRes?.ok) return { ok: false, supportsControlToken: false };
+    assertNoSymlink(wgcExe);
+    const packDir = path.join(resolvedDlcDir, 'wallpaper-scene-engine');
+    assertNoSymlink(packDir, { expectDir: true });
+    const normCmp = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+    const exeCmp = normCmp(fs.realpathSync(wgcExe));
+    const packCmp = normCmp(fs.realpathSync(packDir));
+    const packPrefix = packCmp.endsWith(path.sep) ? packCmp : `${packCmp}${path.sep}`;
+    if (exeCmp === packCmp || !exeCmp.startsWith(packPrefix)) return { ok: false, supportsControlToken: false };
+    const exeHash = crypto.createHash('sha256').update(fs.readFileSync(fs.realpathSync(wgcExe))).digest('hex').toLowerCase();
+    const trustedList = opts.trustedEngineReleases?.['wallpaper-scene-engine']?.files?.['bin/obsidian-prism-wgc-bridge.exe']
+      || DLC_PARADIGM_REGISTRY['engine-dlc']?.officialTrustedBinaries?.['wallpaper-scene-engine']?.files?.['bin/obsidian-prism-wgc-bridge.exe'];
+    const ok = Array.isArray(trustedList) && trustedList.some((h) => String(h || '').toLowerCase() === exeHash);
+    return { ok, supportsControlToken: ok ? supportsControlTokenProtocol(pkgRes.manifest, opts) : false };
+  } catch {
+    return { ok: false, supportsControlToken: false };
+  }
+}
+
+export async function openWeSceneWindowTransport({
+  weBridge, spawnImpl, weExe, projectJsonPath, windowTitle, width, height, x, y,
+  edgePosition = false, waitMs, openWaitMs = 300,
+}) {
+  const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
+  const sleepWait = () => (settleWaitMs > 0 ? new Promise((r) => setTimeout(r, settleWaitMs)) : Promise.resolve());
+  const px = edgePosition === true ? x : (x ?? -32000);
+  const py = edgePosition === true ? y : (y ?? -32000);
+  if (typeof weBridge?.openSceneWindow === 'function') {
+    await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x: px, y: py });
+    await sleepWait();
+    return;
+  }
+  const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x: px, y: py });
+  assertSafeWeArgs(openArgs);
+  let spawnErr = null;
+  const weChild = spawnImpl(weExe, openArgs, { detached: true, stdio: 'ignore', windowsHide: true });
+  weChild?.once?.('error', (err) => { spawnErr = err; });
+  try { weChild?.unref?.(); } catch {}
+  await sleepWait();
+  if (spawnErr) throw spawnErr;
+}
+
+export async function applyWeScenePropsTransport({ weBridge, execFileImpl, weExe, workshopId, windowTitle, savedProps }) {
+  const mutedProps = buildWindowMutedProps(savedProps);
+  if (typeof weBridge?.execWeCommand === 'function') {
+    await weBridge.execWeCommand(weExe, buildApplyPropertiesArgs({ windowTitle, properties: mutedProps }), { execFileImpl });
+    return;
+  }
+  if (weExe) {
+    await execWeCommand(weExe, buildApplyPropertiesArgs({ windowTitle, properties: mutedProps }), { execFileImpl });
+    return;
+  }
+  if (typeof weBridge?.applyPropertiesDebounced === 'function') {
+    await weBridge.applyPropertiesDebounced(workshopId, mutedProps, { delayMs: 0, persist: false, windowTitle });
+  }
+}
+
+export async function closeWeSceneWindowSafeTransport({
+  weBridge, execFileImpl, isPidAlive, windowTitle, weExe = '', bridge = null, defaultTitle = DEFAULT_WE_WINDOW_TITLE, force = false,
+}) {
+  if (bridge?.targetClosed === true && !force) return;
+  if (Number(bridge?.wePid) > 0 && typeof isPidAlive === 'function' && !isPidAlive(bridge.wePid) && !force) return;
+  const safeTitle = sanitizeWindowTitle(windowTitle || defaultTitle);
+  try {
+    if (typeof weBridge?.closeSceneWindow === 'function') { await weBridge.closeSceneWindow(safeTitle, { timeoutMs: 2500 }); return; }
+    if (weExe) await execWeCommand(weExe, buildCloseWallpaperArgs({ windowTitle: safeTitle }), { execFileImpl, timeoutMs: 2500 });
+  } catch {}
+}
 
 function waitForExit(child, timeoutMs) {
   if (!child || typeof child.once !== 'function' || typeof child.exitCode === 'number' || typeof child.signalCode === 'string') {

@@ -479,7 +479,7 @@ test('Top 1.2: live-scene-stage inline Blob Worker, 360ms Worker Mica (0 main-th
   rtCtl.destroy();
 });
 
-test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & streaming yield 30fps->200ms->60fps, static vibe blocks mouse', () => {
+test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & streaming yield 12fps->200ms->30fps via Daemon RPC, static vibe blocks mouse', () => {
   const clock = createFakeClock(5000);
   const { doc } = createCanvasDom();
   doc.hasFocus = () => true;
@@ -492,6 +492,7 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
   let streaming = false;
   const wsList = [];
   const decList = [];
+  const rpcCalls = [];
   class FakeWS {
     constructor(u) { this.url = u; this.readyState = 1; this.sent = []; this.closed = null; wsList.push(this); }
     send(m) { this.sent.push(JSON.parse(m)); }
@@ -514,6 +515,10 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
     __agDomBus: { isStreaming: () => streaming },
     WebSocket: FakeWS, VideoDecoder: FakeVD, EncodedVideoChunk: FakeChunk,
     addEventListener() {}, removeEventListener() {},
+    __agPrismWallpaperCall: (raw) => {
+      rpcCalls.push(JSON.parse(raw));
+      return Promise.resolve(JSON.stringify({ ok: true }));
+    },
   };
 
   const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
@@ -558,25 +563,39 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
     clock.advance(270);
     assert.equal(doc.querySelector('img.ag-prism-wp-live-cover'), null);
 
-    // Interaction yield: scroll -> throttle 30fps -> 200ms later -> 60fps
+    // Interaction yield: scroll -> throttle 12fps via Daemon RPC (0 WS) -> 200ms later -> 30fps
     wsList[0].sent.length = 0;
+    rpcCalls.length = 0;
     fireDoc('scroll');
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }]);
+    assert.deepEqual(wsList[0].sent, [], '/stream WS must NOT receive throttle control messages');
+    assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
+      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+    ]);
     clock.advance(199);
-    assert.equal(wsList[0].sent.length, 1);
+    assert.equal(rpcCalls.length, 1);
     clock.advance(1);
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }, { type: 'throttle', fps: 60 }]);
+    assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
+      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
+    ]);
 
-    // Streaming yield: stays at 30fps until streaming ends
+    // Streaming yield: stays at 12fps until streaming ends
     wsList[0].sent.length = 0;
+    rpcCalls.length = 0;
     streaming = true;
     fireDoc('keydown');
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }]);
+    assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
+      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+    ]);
     clock.advance(250);
-    assert.equal(wsList[0].sent.length, 1, 'Must remain throttled at 30fps while streaming');
+    assert.equal(rpcCalls.length, 1, 'Must remain throttled at 12fps while streaming');
     streaming = false;
     client.syncVideoPlayback();
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }, { type: 'throttle', fps: 60 }]);
+    assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
+      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
+    ]);
+    assert.deepEqual(wsList[0].sent, [], '/stream WS must stay free of control commands');
 
     // vibe === 'static': unbinds pointermove and never sends mouse packets
     wsList[0].sent.length = 0;
@@ -993,12 +1012,14 @@ test('Codex P2 回归：live-scene-stage 交互恢复保持调用方基线 FPS�
   sb.module = { exports: mod };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'), 'utf8'), sb);
 
+  const ctrlCalls = [];
   const ctl = sb.__agPrismWpLiveSceneStage.createLiveSceneController({
     window: sb.window,
     document: doc,
     stageEl,
     liveScene: { port: 59999, token: 'tok', fps: 48, switchSeq: 1, workshopId: '123456' },
     useWorker: false,
+    onControlPlayback: (action, payload) => ctrlCalls.push({ action, payload }),
     WebSocketImpl: MockWs,
     VideoDecoderImpl: MockDec,
     EncodedVideoChunkImpl: MockChunk,
@@ -1006,9 +1027,10 @@ test('Codex P2 回归：live-scene-stage 交互恢复保持调用方基线 FPS�
   await new Promise((r) => setTimeout(r, 15));
   ctl.notifyInteraction(25);
   await new Promise((r) => setTimeout(r, 60));
-  const throttleMsgs = sent.filter((m) => m.type === 'throttle');
-  assert.equal(throttleMsgs[0]?.fps, 30);
-  assert.equal(throttleMsgs[throttleMsgs.length - 1]?.fps, 48, '交互结束必须恢复调用方基线 fps=48');
+  const throttleCalls = ctrlCalls.filter((c) => c.action === 'we-scene-throttle');
+  assert.equal(sent.length, 0, '/stream WS must NOT receive throttle control messages');
+  assert.equal(throttleCalls[0]?.payload?.fps, 12);
+  assert.equal(throttleCalls[throttleCalls.length - 1]?.payload?.fps, 48, '交互结束必须恢复调用方基线 fps=48');
   ctl.destroy();
 });
 
@@ -1040,8 +1062,9 @@ test('Wave M Track 3: MOUSE_THROTTLE_MS=8 120Hz 尾包补发 + decodeQueueSize>=
   };
 
   assert.equal(liveSceneMod.MOUSE_THROTTLE_MS, 8, 'MOUSE_THROTTLE_MS must be 8ms (120Hz)');
-  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('bf=60,tf=30'), 'Worker default fps must be 60/30');
+  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('bf=30,tf=12'), 'Worker default fps must be 30/12');
   assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('decodeQueueSize)>=2'), 'Worker must guard decodeQueueSize >= 2');
+  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('decodeQueueSize)>=3'), 'Worker must guard keyframe decodeQueueSize >= 3 reset');
 
   let wsRef = null;
   class CaptureWs extends MockWs { constructor(u) { super(u); wsRef = this; } }
@@ -1079,12 +1102,13 @@ test('Wave M Track 3: MOUSE_THROTTLE_MS=8 120Hz 尾包补发 + decodeQueueSize>=
   ctl.destroy();
 });
 
-test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on main thread & Worker after rebind', () => {
+test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle via Daemon RPC on main thread & Worker posts ws_open without /stream control msgs', () => {
   // 1) Main-thread mode
   const clock = createFakeClock(1000);
   const { doc } = createCanvasDom();
   const stageEl = doc.createElement('div');
   const sentMain = [];
+  const ctrlMain = [];
   let wsMain = null;
   class MockWs {
     constructor() { this.readyState = 1; wsMain = this; }
@@ -1104,40 +1128,51 @@ test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on 
   };
   const ctl = liveSceneMod.createLiveSceneController({
     window: fakeWin, document: doc, stageEl,
-    liveScene: { port: 59997, token: 'tok', fps: 60, switchSeq: 1, workshopId: '1001' },
+    liveScene: { port: 59997, token: 'tok', fps: 30, switchSeq: 1, workshopId: '1001' },
     useWorker: false,
+    onControlPlayback: (action, payload) => ctrlMain.push({ action, payload }),
     WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
   });
   wsMain.onopen({});
   ctl.setPaused(true);
   ctl.setThrottle(true);
   sentMain.length = 0;
+  ctrlMain.length = 0;
 
-  // Simulate PerformRebindAsync broadcasting scene_state=streaming for switchSeq=2 (clears paused=0 on C# side)
+  // Simulate PerformRebindAsync broadcasting scene_state=streaming for switchSeq=2 -> re-syncs pause & throttle via Daemon RPC
   ctl.beginHotSwitch('http://127.0.0.1/b.jpg', 2, '1002');
   wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
-  assert.deepEqual(sentMain, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
+  assert.deepEqual(sentMain, [], '/stream WS must NOT receive pause/throttle');
+  assert.deepEqual(ctrlMain, [
+    { action: 'we-scene-pause', payload: { paused: true, workshopId: '1002', switchSeq: 2 } },
+    { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+  ]);
 
   // Stale switchSeq=1 must be ignored; when unpaused & unthrottled, streaming sends nothing extra
   sentMain.length = 0;
+  ctrlMain.length = 0;
   wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1001', switchSeq: 1, status: 'streaming' }) });
   assert.deepEqual(sentMain, []);
+  assert.deepEqual(ctrlMain, []);
   ctl.setPaused(false);
   ctl.setThrottle(false);
   sentMain.length = 0;
+  ctrlMain.length = 0;
   wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
   assert.deepEqual(sentMain, []);
+  assert.deepEqual(ctrlMain, []);
   ctl.destroy();
 
-  // 2) Inline Worker mode
+  // 2) Inline Worker mode: posts ws_open and scene_state upstream without sending control msgs on /stream
   const sentWorker = [];
+  const postedWorker = [];
   let workerWs = null;
   class WorkerWs {
     constructor() { this.readyState = 1; workerWs = this; }
     send(raw) { sentWorker.push(JSON.parse(raw)); }
     close() { this.readyState = 3; }
   }
-  const workerSelf = { onmessage: null, postMessage() {}, close() {} };
+  const workerSelf = { onmessage: null, postMessage(m) { postedWorker.push(m); }, close() {} };
   const workerSb = {
     self: workerSelf,
     performance: { now: clock.getNow },
@@ -1154,18 +1189,18 @@ test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on 
   workerSelf.onmessage({
     data: {
       type: 'init', canvas: mockCanvas, port: 59997, token: 'tok', width: 1280, height: 720,
-      paused: true, throttled: true, baseFps: 60, switchSeq: 1, micaIntervalMs: 1800,
+      paused: true, throttled: true, baseFps: 30, switchSeq: 1, micaIntervalMs: 1800,
     },
   });
   workerWs.onopen({});
-  assert.deepEqual(sentWorker, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
-  sentWorker.length = 0;
+  assert.deepEqual(sentWorker, [], 'Worker /stream WS must NOT emit pause/throttle');
+  assert.equal(postedWorker.some((m) => m.type === 'ws_open'), true);
+  postedWorker.length = 0;
   workerSelf.onmessage({ data: { type: 'hot_switch', switchSeq: 2 } });
-  // Stale seq=1 streaming ignored; seq=2 streaming re-asserts pause & throttle
-  workerWs.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1001', switchSeq: 1, status: 'streaming' }) });
-  assert.deepEqual(sentWorker, []);
+  // Stale seq=1 streaming forwarded with switchSeq=1 (filtered by main thread); seq=2 streaming forwarded without WS control msgs
   workerWs.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
-  assert.deepEqual(sentWorker, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
+  assert.deepEqual(sentWorker, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(postedWorker)), [{ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }]);
   workerSelf.onmessage({ data: { type: 'destroy' } });
 });
 

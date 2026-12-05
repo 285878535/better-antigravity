@@ -42,6 +42,7 @@ const WALLPAPER_L1_RUNTIME_FILES = Object.freeze([
   'vendor/wallpaper/stage-bridge.js',
   'vendor/wallpaper/optics-vars-applier.js',
   'vendor/wallpaper/runtime-dom.js',
+  'vendor/wallpaper/live-scene-worker-src.js',
   'vendor/wallpaper/live-scene-stage.js',
   'vendor/wallpaper/wallpaper-admire.js',
   'vendor/wallpaper/wallpaper-runtime.js',

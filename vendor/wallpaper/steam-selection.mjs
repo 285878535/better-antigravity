@@ -49,7 +49,7 @@ export function createSteamSelectionService(deps = {}) {
           const liveResult = await runner.startLiveBridge({
             workshopId: id, projectJsonPath: info.projectJsonPath, projectDir: item.itemRealDir || '',
             weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe,
-            preferredEncoder: envInfo?.preferredEncoder || 'libx264', ...resolveSceneSize(payload), fps: payload.fps || 60,
+            preferredEncoder: envInfo?.preferredEncoder || 'libx264', ...resolveSceneSize(payload), fps: payload.fps || 30,
             savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length ? { wePayload: diffApplyProps } : {}),
             previewUrl: getSteamSlotMediaUrl(slotKey) || '', windowTitle: payload.windowTitle,
           }).catch((error) => {

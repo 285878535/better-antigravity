@@ -406,6 +406,62 @@ export function createWeSceneRpcHelper(deps) {
       return handleBakeAction(act, input, { cfg, hookTheme, hostTheme, resolveTargetSlot, isActiveSlot, notifyBroadcast });
     }
 
+    const validateControlTarget = (br) => {
+      const activeLive = typeof getLiveSceneState === 'function' ? getLiveSceneState() : null;
+      if (!br || br.exited) {
+        return { ok: false, code: 'wgc_not_running', reason: 'wgc_not_running', state: wgcRunner?.getState?.()?.state || 'IDLE' };
+      }
+      const reqWid = typeof input.workshopId === 'string' ? input.workshopId.trim() : (typeof input.steamId === 'string' ? input.steamId.trim() : '');
+      const activeWid = String(br.workshopId || activeLive?.workshopId || '').trim();
+      if (reqWid && activeWid && reqWid !== activeWid) {
+        return { ok: false, stale: true, code: 'stale_scene_control', reason: 'workshop_id_mismatch', activeWorkshopId: activeWid };
+      }
+      const rawSeq = input.switchSeq;
+      const reqSeq = rawSeq !== undefined && rawSeq !== null && rawSeq !== '' ? Number(rawSeq) : NaN;
+      const activeSeq = Math.max(Number(br.switchSeq) || 0, Number(activeLive?.switchSeq) || 0);
+      if (Number.isFinite(reqSeq) && reqSeq > 0 && activeSeq > 0 && reqSeq < activeSeq) {
+        return { ok: false, stale: true, code: 'stale_scene_control', reason: 'switch_seq_stale', activeSwitchSeq: activeSeq };
+      }
+      return null;
+    };
+
+    if (act === 'we-scene-pause') {
+      if (!wgcRunner || typeof wgcRunner.setPaused !== 'function') {
+        return { ok: false, code: 'wgc_runner_unavailable', error: 'WGC runner is unavailable' };
+      }
+      const br = wgcRunner.getActiveBridge?.() || null;
+      const staleErr = validateControlTarget(br);
+      if (staleErr) return staleErr;
+      const reqWid = typeof input.workshopId === 'string' ? input.workshopId.trim() : '';
+      const reqSeq = Number(input.switchSeq);
+      return await wgcRunner.setPaused(Boolean(input.paused), {
+        standby: input.standby === true,
+        ...(reqWid ? { workshopId: reqWid } : {}),
+        ...(Number.isFinite(reqSeq) && reqSeq > 0 ? { switchSeq: reqSeq } : {}),
+        ...(typeof input.reason === 'string' && input.reason.trim() ? { reason: input.reason.trim() } : {}),
+      });
+    }
+
+    if (act === 'we-scene-throttle') {
+      if (!wgcRunner || typeof wgcRunner.setThrottle !== 'function') {
+        return { ok: false, code: 'wgc_runner_unavailable', error: 'WGC runner is unavailable' };
+      }
+      const br = wgcRunner.getActiveBridge?.() || null;
+      const staleErr = validateControlTarget(br);
+      if (staleErr) return staleErr;
+      const reqWid = typeof input.workshopId === 'string' ? input.workshopId.trim() : '';
+      const reqSeq = Number(input.switchSeq);
+      const baseFps = Number(br?.fps) > 0 ? Number(br.fps) : 30;
+      const hasFps = input.fps !== undefined && input.fps !== null && input.fps !== '';
+      const resolvedFps = hasFps ? Number(input.fps) : (input.throttled === true ? Math.min(12, baseFps) : baseFps);
+      return await wgcRunner.setThrottle({
+        fps: Number.isFinite(resolvedFps) ? resolvedFps : baseFps,
+        ...(input.throttled !== undefined ? { throttled: Boolean(input.throttled) } : {}),
+        ...(reqWid ? { workshopId: reqWid } : {}),
+        ...(Number.isFinite(reqSeq) && reqSeq > 0 ? { switchSeq: reqSeq } : {}),
+      });
+    }
+
     if (act === 'we-scene-close') {
       if (input.cancelRender === true) { wgcRunner?.cancelBake?.('we_scene_close'); await weBridge.cancelRender(); }
       clearLiveSlotState?.();

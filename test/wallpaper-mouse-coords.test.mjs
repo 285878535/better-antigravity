@@ -400,17 +400,20 @@ test('live-scene-stage 指针热路径跨 500ms+ 与多帧同分辨率解码 0 �
   assert.equal(roInstances[0].disconnected, true, 'destroy() must disconnect ResizeObserver to prevent leaks');
 });
 
-test('computeAspectMatchedSceneSize: 偶数对齐、边界钳位与缺失参数回退 1920x1080', () => {
-  assert.deepEqual(computeAspectMatchedSceneSize(1804, 1196), { width: 1628, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(1920, 1080), { width: 1920, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(1920, 1149), { width: 1804, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(2560, 1080), { width: 1920, height: 810 });
-  assert.deepEqual(computeAspectMatchedSceneSize(800, 1200), { width: 720, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(300, 2000), { width: 640, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(4000, 300), { width: 1920, height: 360 });
-  assert.deepEqual(computeAspectMatchedSceneSize(undefined, undefined), { width: 1920, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(0, -100), { width: 1920, height: 1080 });
-  assert.deepEqual(computeAspectMatchedSceneSize(NaN, 1080), { width: 1920, height: 1080 });
+test('computeAspectMatchedSceneSize: 偶数对齐、1280x720 封顶不放大与缺失参数回退 1280x720', () => {
+  assert.deepEqual(computeAspectMatchedSceneSize(1804, 1196), { width: 1086, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(1920, 1080), { width: 1280, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(1280, 720), { width: 1280, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(960, 540), { width: 960, height: 540 });
+  assert.deepEqual(computeAspectMatchedSceneSize(1920, 1080, 1920, 1080), { width: 1920, height: 1080 });
+  assert.deepEqual(computeAspectMatchedSceneSize(1920, 1149), { width: 1202, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(2560, 1080), { width: 1280, height: 540 });
+  assert.deepEqual(computeAspectMatchedSceneSize(800, 1200), { width: 480, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(300, 2000), { width: 160, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(4000, 300), { width: 1280, height: 96 });
+  assert.deepEqual(computeAspectMatchedSceneSize(undefined, undefined), { width: 1280, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(0, -100), { width: 1280, height: 720 });
+  assert.deepEqual(computeAspectMatchedSceneSize(NaN, 1080), { width: 1280, height: 720 });
 });
 
 test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-steam / we-scene-viewport / we-scene-switch-mode）', async () => {
@@ -472,21 +475,21 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
 
     const vpRes = await svc.handleRpc('we-scene-viewport', { viewportWidth: 1804, viewportHeight: 1196 });
     assert.equal(vpRes.ok, true);
-    assert.equal(vpRes.width, 1628);
-    assert.equal(vpRes.height, 1080);
+    assert.equal(vpRes.width, 1086);
+    assert.equal(vpRes.height, 720);
 
     const selRes = await svc.handleRpc('select-steam', { workshopId: '300001', slot: 'dark', autoEnable: true });
     assert.equal(selRes.ok, true);
-    assert.equal(startCalls[0].width, 1628);
-    assert.equal(startCalls[0].height, 1080);
+    assert.equal(startCalls[0].width, 1086);
+    assert.equal(startCalls[0].height, 720);
 
     // 小幅度窗口微调（aspect delta < 0.12）热切不改分辨率，保护编码器不重启
     const swRes = await svc.handleRpc('we-scene-switch-mode', {
       mode: 'live-wgc', workshopId: '300001', slot: 'dark', viewportWidth: 1820, viewportHeight: 1196,
     });
     assert.equal(swRes.ok, true);
-    assert.equal(startCalls[1].width, 1628);
-    assert.equal(startCalls[1].height, 1080);
+    assert.equal(startCalls[1].width, 1086);
+    assert.equal(startCalls[1].height, 720);
 
     // 校验 we-scene-viewport 全链路白名单与 prism-dock-rpc 穿透
     const { WALLPAPER_ALLOWED_ACTIONS, WALLPAPER_MUTATING_ACTIONS } = await import('../src/daemon/constants.mjs');
@@ -501,8 +504,8 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
       rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
     });
     assert.equal(dockVpRes.ok, true);
-    assert.equal(dockVpRes.width, 1920);
-    assert.equal(dockVpRes.height, 1080);
+    assert.equal(dockVpRes.width, 1280);
+    assert.equal(dockVpRes.height, 720);
   } finally {
     await svc.dispose();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -70,6 +70,8 @@ export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'we-scene-apply-baked',
   'we-scene-switch-mode',
   'we-scene-viewport',
+  'we-scene-pause',
+  'we-scene-throttle',
 ]);
 
 export const WALLPAPER_MUTATING_ACTIONS = new Set([

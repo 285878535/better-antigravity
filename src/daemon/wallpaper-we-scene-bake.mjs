@@ -292,7 +292,7 @@ export function createWeSceneBakeHandler(deps) {
         const startRes = await wgcRunner.startLiveBridge({
           workshopId: item.id, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
           weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-          width: sz.width, height: sz.height, fps: input.fps || 60, savedProps: diffApplyProps,
+          width: sz.width, height: sz.height, fps: input.fps || 30, savedProps: diffApplyProps,
           x: input.x ?? -32000, y: input.y ?? -32000,
           ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
         });
