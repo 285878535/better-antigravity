@@ -211,13 +211,23 @@ internal sealed class WindowManager
     public bool EnsureReadyForCapture(IntPtr hwnd, string? expectedTitle = null)
     {
         if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd)) return false;
+        var trusted = string.IsNullOrWhiteSpace(expectedTitle)
+            ? IsWallpaperEngineProcess(hwnd)
+            : IsTrustedTargetWindow(hwnd, expectedTitle, requireTitleMatch: true);
+        if (!trusted) return false;
+
         if (NativeInterop.IsIconic(hwnd))
         {
             NativeInterop.ShowWindow(hwnd, NativeInterop.SW_SHOWNOACTIVATE);
+            var sw = Stopwatch.StartNew();
+            while (!IsNonIconicReadyTargetWindow(hwnd) && sw.ElapsedMilliseconds < 160)
+            {
+                Thread.Sleep(10);
+            }
             ApplyPreCaptureStealth(hwnd, expectedTitle);
             RestoreHostForegroundIfNeeded(hwnd, expectedTitle, allowOverlappedDuringSwitch: false);
         }
-        return IsReadyTargetWindow(hwnd, MainHwnd);
+        return IsNonIconicReadyTargetWindow(hwnd);
     }
 
     public void RestoreHostForegroundIfNeeded(IntPtr stolenHwnd = default, string? expectedTitle = null, bool allowOverlappedDuringSwitch = false)
@@ -509,6 +519,21 @@ internal sealed class WindowManager
         }, IntPtr.Zero);
 
         return exactMatch != IntPtr.Zero ? exactMatch : containsMatch;
+    }
+
+    public static bool IsNonIconicReadyTargetWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd) || !NativeInterop.IsWindowVisible(hwnd))
+        {
+            return false;
+        }
+        if (NativeInterop.IsIconic(hwnd))
+        {
+            return false;
+        }
+        return NativeInterop.GetClientRect(hwnd, out var rect)
+            && (rect.Right - rect.Left) >= 64
+            && (rect.Bottom - rect.Top) >= 64;
     }
 
     public static bool IsReadyTargetWindow(IntPtr hwnd, IntPtr boundHwnd = default)

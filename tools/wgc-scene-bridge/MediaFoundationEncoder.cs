@@ -19,6 +19,8 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
     private readonly int _height;
     private int _targetFps;
     private uint _currentGopFrames;
+    private bool _dynamicGopUnsupported, _forceKeyFrameUnsupported, _forceKeyFramePending;
+    private long _lastKeyframeEmitTickMs, _lastForceKeyFrameTickMs;
     private long _nextSampleTime100ns;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly object _sync = new();
@@ -66,13 +68,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
     public event Action<byte[], bool>? AccessUnitReady;
     public event Action<string>? EncoderFailed;
 
-    public MediaFoundationEncoder(
-        ICaptureSource captureSource,
-        string ffmpegPath,
-        string preferredEncoder,
-        int width,
-        int height,
-        int fps)
+    public MediaFoundationEncoder(ICaptureSource captureSource, string ffmpegPath, string preferredEncoder, int width, int height, int fps)
     {
         _captureSource = captureSource;
         _ffmpegPath = ffmpegPath;
@@ -92,24 +88,13 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             if (_disposed || _initialized) return;
             _initialized = true;
             _parentCt = parentCt;
-            if (!TryInitializeHardwareMft())
-            {
-                CleanupMfResources();
-                ActivateFallbackLocked("init_failed", parentCt);
-                return;
-            }
+            if (!TryInitializeHardwareMft()) { CleanupMfResources(); ActivateFallbackLocked("init_failed", parentCt); return; }
             _boundD3dDevice = _captureSource.D3D11Device;
             _boundDeviceGeneration = _captureSource.DeviceGeneration;
-
             if (_isAsyncMft)
             {
                 _loopCts = CancellationTokenSource.CreateLinkedTokenSource(parentCt);
-                _eventThread = new Thread(() => RunAsyncEventLoop(_loopCts.Token))
-                {
-                    IsBackground = true,
-                    Name = "MfHwEncoderLoop",
-                    Priority = ThreadPriority.AboveNormal
-                };
+                _eventThread = new Thread(() => RunAsyncEventLoop(_loopCts.Token)) { IsBackground = true, Name = "MfHwEncoderLoop", Priority = ThreadPriority.AboveNormal };
                 _eventThread.Start();
             }
         }
@@ -128,14 +113,39 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             Volatile.Write(ref _targetFps, nextFps);
             if (_useFallback || _transform == IntPtr.Zero) return;
             var nextGop = (uint)ComputeGopFrames(nextFps);
-            if (nextGop == _currentGopFrames) return;
-            _currentGopFrames = nextGop;
-            var iid = MediaFoundationInterop.IID_ICodecAPI;
-            if (Marshal.QueryInterface(_transform, ref iid, out var codecApi) == 0 && codecApi != IntPtr.Zero)
+            if (nextGop == _currentGopFrames && !_dynamicGopUnsupported) return;
+            if (!_dynamicGopUnsupported && TrySetCodecApiUInt32(_transform, MediaFoundationInterop.CODECAPI_AVEncMPVGOPSize, nextGop))
             {
-                try { MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncMPVGOPSize, nextGop); }
-                finally { MediaFoundationInterop.Release(ref codecApi); }
+                _currentGopFrames = nextGop;
+                _forceKeyFramePending = false;
+                return;
             }
+            _dynamicGopUnsupported = true;
+            if (_currentGopFrames == 0 || nextGop < _currentGopFrames) _forceKeyFramePending = true;
+        }
+    }
+
+    private static bool TrySetCodecApiUInt32(IntPtr transform, Guid key, uint value)
+    {
+        var iid = MediaFoundationInterop.IID_ICodecAPI;
+        if (Marshal.QueryInterface(transform, ref iid, out var codecApi) != 0 || codecApi == IntPtr.Zero) return false;
+        try { return MediaFoundationInterop.SetCodecApiUInt32(codecApi, key, value) >= 0; }
+        finally { MediaFoundationInterop.Release(ref codecApi); }
+    }
+
+    private void MaybeForceKeyFrameLocked(int curFps)
+    {
+        if (_forceKeyFrameUnsupported || _transform == IntPtr.Zero) return;
+        var desiredGop = (uint)ComputeGopFrames(curFps);
+        var now = Environment.TickCount64;
+        var lastKey = Volatile.Read(ref _lastKeyframeEmitTickMs);
+        var longGopRisk = _dynamicGopUnsupported && (_currentGopFrames == 0 || _currentGopFrames > desiredGop) && lastKey > 0 && now - lastKey >= 1000;
+        if (!_forceKeyFramePending && (!longGopRisk || now - _lastForceKeyFrameTickMs < 950)) return;
+        _forceKeyFramePending = false;
+        _lastForceKeyFrameTickMs = now;
+        if (!TrySetCodecApiUInt32(_transform, MediaFoundationInterop.CODECAPI_AVEncVideoForceKeyFrame, 1))
+        {
+            _forceKeyFrameUnsupported = true;
         }
     }
 
@@ -246,6 +256,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             return false;
         }
         var curFps = Math.Max(1, Volatile.Read(ref _targetFps));
+        MaybeForceKeyFrameLocked(curFps);
         var dur100ns = 10_000_000L / curFps;
         var ts100ns = _nextSampleTime100ns;
         _nextSampleTime100ns += dur100ns;
@@ -409,8 +420,11 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncCommonRateControlMode, 0); // CBR
             MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncCommonMeanBitRate, 10_000_000);
             MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            _currentGopFrames = (uint)ComputeGopFrames(Volatile.Read(ref _targetFps));
-            MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncMPVGOPSize, _currentGopFrames);
+            var initialGop = (uint)ComputeGopFrames(Volatile.Read(ref _targetFps));
+            if (MediaFoundationInterop.SetCodecApiUInt32(codecApi, MediaFoundationInterop.CODECAPI_AVEncMPVGOPSize, initialGop) >= 0)
+            {
+                _currentGopFrames = initialGop;
+            }
         }
         finally
         {
@@ -675,6 +689,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         if (ppsPrefix is not null) { Buffer.BlockCopy(ppsPrefix, 0, packet, offset, ppsPrefix.Length); offset += ppsPrefix.Length; }
         Buffer.BlockCopy(auBytes, 0, packet, offset, auBytes.Length);
 
+        if (isKey) Volatile.Write(ref _lastKeyframeEmitTickMs, Environment.TickCount64);
         if (isKey && _lastSps is not null && _lastPps is not null)
         {
             lock (_cacheLock) _latestKeyframePacket = packet;

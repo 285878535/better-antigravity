@@ -12,6 +12,7 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     private ICaptureSource _active;
     private long _deviceGeneration = 1;
     private int _targetFps = 60;
+    private long _fpsGen;
     private bool _disposed;
 
     public CaptureSourceRouter(string mode, int width, int height)
@@ -23,13 +24,13 @@ internal sealed class CaptureSourceRouter : ICaptureSource
         Hook(_active);
     }
 
-    public string BackendName => _active.BackendName;
-    public bool BorderDisabled => _active.BorderDisabled;
-    public IntPtr CurrentHwnd => _active.CurrentHwnd;
-    public bool IsPaused => _active.IsPaused;
-    public long FrameCounter => _active.FrameCounter;
+    public string BackendName { get { lock (_switchLock) return _active.BackendName; } }
+    public bool BorderDisabled { get { lock (_switchLock) return !_disposed && _active.BorderDisabled; } }
+    public IntPtr CurrentHwnd { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.CurrentHwnd; } }
+    public bool IsPaused { get { lock (_switchLock) return _disposed || _active.IsPaused; } }
+    public long FrameCounter { get { lock (_switchLock) return _disposed ? 0 : _active.FrameCounter; } }
     public long LastFrameTick { get { lock (_switchLock) return _disposed ? 0 : _active.LastFrameTick; } }
-    public bool HasRealFrame => _active.HasRealFrame;
+    public bool HasRealFrame { get { lock (_switchLock) return !_disposed && _active.HasRealFrame; } }
     public IntPtr D3D11Device { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Device; } }
     public IntPtr D3D11Context { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Context; } }
     public long DeviceGeneration => Volatile.Read(ref _deviceGeneration);
@@ -40,24 +41,31 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     public void SetTargetFps(int fps)
     {
         var next = fps <= 0 ? 0 : Math.Clamp(fps, 1, 120);
-        Volatile.Write(ref _targetFps, next);
-        _active.SetTargetFps(next);
+        lock (_switchLock)
+        {
+            if (_disposed) return;
+            _targetFps = next;
+            _fpsGen++;
+            _active.SetTargetFps(next);
+        }
     }
 
     public void Start(IntPtr hwnd)
     {
+        var cur = GetActiveSnapshot();
+        if (cur is null) return;
         try
         {
-            _active.Start(hwnd);
+            cur.Start(hwnd);
         }
-        catch when (_mode == "auto" && IsWgcActive())
+        catch when (_mode == "auto" && IsWgcSource(cur))
         {
             Console.Error.WriteLine("[capture-router] wgc_start_failed switching=printwindow-renderfull");
             SwitchToPrintWindow(hwnd);
             return;
         }
 
-        if (_mode == "auto" && IsWgcActive() && !_active.BorderDisabled)
+        if (_mode == "auto" && IsWgcSource(cur) && !cur.BorderDisabled)
         {
             Console.Error.WriteLine("[capture-router] wgc_borderless_unavailable switching=printwindow-renderfull");
             SwitchToPrintWindow(hwnd);
@@ -66,27 +74,42 @@ internal sealed class CaptureSourceRouter : ICaptureSource
 
     public void Rebind(IntPtr newHwnd)
     {
+        var cur = GetActiveSnapshot();
+        if (cur is null) return;
         try
         {
-            _active.Rebind(newHwnd);
+            cur.Rebind(newHwnd);
         }
-        catch when (_mode == "auto" && IsWgcActive())
+        catch when (_mode == "auto" && IsWgcSource(cur))
         {
             Console.Error.WriteLine("[capture-router] wgc_rebind_failed switching=printwindow-renderfull");
             SwitchToPrintWindow(newHwnd);
             return;
         }
 
-        if (_mode == "auto" && IsWgcActive() && !_active.BorderDisabled)
+        if (_mode == "auto" && IsWgcSource(cur) && !cur.BorderDisabled)
         {
             Console.Error.WriteLine("[capture-router] wgc_borderless_unavailable_on_rebind switching=printwindow-renderfull");
             SwitchToPrintWindow(newHwnd);
         }
     }
 
-    public void PauseCapture() => _active.PauseCapture();
-    public bool ResumeCapture(IntPtr fallbackHwnd = default) => _active.ResumeCapture(fallbackHwnd);
-    public void ResetFrameState() => _active.ResetFrameState();
+    public void PauseCapture()
+    {
+        GetActiveSnapshot()?.PauseCapture();
+    }
+
+    public bool ResumeCapture(IntPtr fallbackHwnd = default)
+    {
+        var cur = GetActiveSnapshot();
+        return cur is not null && cur.ResumeCapture(fallbackHwnd);
+    }
+
+    public void ResetFrameState()
+    {
+        GetActiveSnapshot()?.ResetFrameState();
+    }
+
     public bool TryCopyLatestFrame(byte[] destination)
     {
         lock (_switchLock) return !_disposed && _active.TryCopyLatestFrame(destination);
@@ -103,7 +126,10 @@ internal sealed class CaptureSourceRouter : ICaptureSource
 
     public bool TryUsePrintWindowFallback(IntPtr hwnd)
     {
-        if (_mode != "auto" || !IsWgcActive()) return false;
+        lock (_switchLock)
+        {
+            if (_disposed || _mode != "auto" || !IsWgcSource(_active)) return false;
+        }
         SwitchToPrintWindow(hwnd);
         return true;
     }
@@ -113,13 +139,19 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     {
         lock (_switchLock)
         {
-            if (_disposed || !_active.BackendName.StartsWith("wgc", StringComparison.Ordinal)) return false;
+            if (_disposed || !IsWgcSource(_active)) return false;
             var lastTick = _active.LastFrameTick;
             return lastTick > 0 && Environment.TickCount64 - lastTick > Math.Max(1, stallMs);
         }
     }
 
-    private bool IsWgcActive() => _active.BackendName.StartsWith("wgc", StringComparison.Ordinal);
+    private ICaptureSource? GetActiveSnapshot()
+    {
+        lock (_switchLock) return _disposed ? null : _active;
+    }
+
+    private static bool IsWgcSource(ICaptureSource source) =>
+        source.BackendName.StartsWith("wgc", StringComparison.Ordinal);
 
     private ICaptureSource CreateInitialSource()
     {
@@ -130,20 +162,50 @@ internal sealed class CaptureSourceRouter : ICaptureSource
 
     private void SwitchToPrintWindow(IntPtr hwnd)
     {
+        int initialFps;
+        long buildFpsGen;
+        lock (_switchLock)
+        {
+            if (_disposed || !IsWgcSource(_active)) return;
+            initialFps = _targetFps;
+            buildFpsGen = _fpsGen;
+        }
+
         var next = new PrintWindowCapturer(_width, _height);
-        next.SetTargetFps(Volatile.Read(ref _targetFps));
+        next.SetTargetFps(initialFps);
+
         ICaptureSource prev;
         lock (_switchLock)
         {
-            if (_disposed) { next.Dispose(); return; }
+            if (_disposed || !IsWgcSource(_active))
+            {
+                next.Dispose();
+                return;
+            }
             prev = _active;
             Unhook(prev);
             _active = next;
+            if (_fpsGen != buildFpsGen || _targetFps != initialFps)
+            {
+                next.SetTargetFps(_targetFps);
+            }
             Interlocked.Increment(ref _deviceGeneration);
             Hook(next);
-            try { prev.Dispose(); } catch { }
+        }
+
+        try { prev.Dispose(); } catch { }
+        lock (_switchLock)
+        {
+            if (_disposed || !ReferenceEquals(_active, next)) return;
         }
         next.Start(hwnd);
+        lock (_switchLock)
+        {
+            if (!_disposed && ReferenceEquals(_active, next) && _fpsGen != buildFpsGen)
+            {
+                next.SetTargetFps(_targetFps);
+            }
+        }
     }
 
     private void Hook(ICaptureSource source)
@@ -163,9 +225,14 @@ internal sealed class CaptureSourceRouter : ICaptureSource
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        Unhook(_active);
-        _active.Dispose();
+        ICaptureSource toDispose;
+        lock (_switchLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            toDispose = _active;
+            Unhook(toDispose);
+        }
+        try { toDispose.Dispose(); } catch { }
     }
 }
