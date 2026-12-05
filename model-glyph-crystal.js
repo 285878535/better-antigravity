@@ -168,8 +168,13 @@
       const d = docOf();
       let p = G.__agPrismModelSync?.findOpenPanel?.(d, '[data-testid="model-selector-panel"]') || null;
       if (!p && d?.querySelectorAll) {
+        const ok = (el) => el && el.isConnected !== false && !el.hidden && !el.hasAttribute?.('hidden') && !el.hasAttribute?.('inert') && el.getAttribute?.('aria-hidden') !== 'true' && el.getAttribute?.('data-state') !== 'closed';
         for (const el of d.querySelectorAll('[data-testid="model-selector-panel"]')) {
-          if (el && el.isConnected !== false && !el.hidden && !el.hasAttribute?.('hidden') && !el.hasAttribute?.('inert') && el.getAttribute?.('aria-hidden') !== 'true' && el.getAttribute?.('data-state') !== 'closed') { p = el; break; }
+          if (ok(el)) { p = el; break; }
+        }
+        if (!p && d?.querySelector) {
+          const one = d.querySelector('[data-testid="model-selector-panel"]');
+          if (ok(one)) p = one;
         }
       }
       syncModelMenuAttrs(p);

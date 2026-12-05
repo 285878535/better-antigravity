@@ -882,8 +882,10 @@ return q;
 const qsOpenMdl = (d) => {
 const ms = W.__agPrismModelSync;
 if (ms?.findOpenPanel) return ms.findOpenPanel(d || D, MODEL_PANEL_SEL);
-for (const p of qa(d || D, MODEL_PANEL_SEL)) if (p && !p.hidden && !ha(p, 'hidden') && !ha(p, 'inert') && ga(p, 'aria-hidden') !== 'true' && ga(p, 'data-state') !== 'closed') return p;
-return null;
+const ok = (p) => p && !p.hidden && !ha(p, 'hidden') && !ha(p, 'inert') && ga(p, 'aria-hidden') !== 'true' && ga(p, 'data-state') !== 'closed';
+for (const p of qa(d || D, MODEL_PANEL_SEL)) if (ok(p)) return p;
+const one = (d || D)?.querySelector?.(MODEL_PANEL_SEL);
+return ok(one) ? one : null;
 };
 const syncModelMenuRootAttrs = (panel) => {
 const h = de();

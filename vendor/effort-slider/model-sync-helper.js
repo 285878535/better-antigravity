@@ -40,7 +40,7 @@
         if (!fb) fb = p;
         if (typeof p.querySelector === 'function' && p.querySelector(PANEL_ITEM_SEL)) return p;
       }
-      return fb;
+      if (fb) return fb;
     }
     var one = typeof doc.querySelector === 'function' ? doc.querySelector(q) : null;
     return isPanelOpenCandidate(one) ? one : null;
