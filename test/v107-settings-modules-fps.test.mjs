@@ -658,7 +658,7 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
   assert.equal(strokeCount, 1, '1.0px fine move must trigger crisp rim redraw');
   px += 1.3;
 
-  // 3f) #8b + Wave J Light mode RIM_PALETTES.*.light: white specular core at stop 0 + luminous watercolor hue at stop 1
+  // 3f) Daytime Optical Crystal Prism RIM_PALETTES.*.light: crisp chromatic dispersion on light surfaces (0 pure white)
   isDark = false;
   accentTone = 'follow';
   html.setAttribute('data-ag-cs-accent', 'follow');
@@ -668,35 +668,40 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light obsidian + alabaster must use white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light obsidian + alabaster must use pearlescent halo at stop 1');
-  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light obsidian + alabaster must carry luminous warm pearl hue at stop 2');
+  assert.equal(lastGradientStops[0][1], '#F59E0B', 'Light obsidian + alabaster must start with sunlit amber core #F59E0B');
+  assert.equal(lastGradientStops[1][1], '#D97706', 'Light obsidian + alabaster must carry burnished amber stop 1');
+  assert.equal(lastGradientStops[2][1], '#EA580C', 'Light obsidian + alabaster must carry warm caramel stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'host');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light host + alabaster must use white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light host + alabaster must use pearlescent halo at stop 1');
-  assert.equal(lastGradientStops[2][1], '#C8DDF5', 'Light host + alabaster must stay default cool blue pearl hue at stop 2');
+  assert.equal(lastGradientStops[0][1], '#0EA5E9', 'Light host + alabaster must stay default crystal sky core #0EA5E9');
+  assert.equal(lastGradientStops[1][1], '#2563EB', 'Light host + alabaster must carry sapphire cobalt stop 1');
+  assert.equal(lastGradientStops[2][1], '#7C3AED', 'Light host + alabaster must carry iris violet stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'warm');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light warm palette must keep white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light warm palette must keep pearlescent halo at stop 1');
-  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light warm palette must keep luminous warm pearl hue at stop 2');
+  assert.equal(lastGradientStops[0][1], '#F59E0B', 'Light warm palette must start with sunlit amber core #F59E0B');
+  assert.equal(lastGradientStops[1][1], '#D97706', 'Light warm palette must carry burnished amber stop 1');
+  assert.equal(lastGradientStops[2][1], '#EA580C', 'Light warm palette must carry warm caramel stop 2');
 
-  for (const [tone, expectedHue] of [['cobalt', '#C5E2F5'], ['iris', '#DCD2F5'], ['amber', '#F3E4BC'], ['mono', '#DCE2EA']]) {
+  for (const [tone, s0, s1, s2] of [
+    ['cobalt', '#0EA5E9', '#0284C7', '#2563EB'],
+    ['iris', '#8B5CF6', '#7C3AED', '#9333EA'],
+    ['amber', '#F59E0B', '#D97706', '#EA580C'],
+    ['mono', '#334155', '#475569', '#64748B'],
+  ]) {
     accentTone = tone;
     html.setAttribute('data-ag-cs-accent', tone);
     px += 12;
     ctl.onPointerMove({ clientX: px, clientY: 140 });
     clock.flushRafs(5);
-    assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', `Light ${tone} must use white specular core at stop 0`);
-    assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', `Light ${tone} must use pearlescent halo at stop 1`);
-    assert.equal(lastGradientStops[2][1], expectedHue, `Light ${tone} must carry luminous pearl hue ${expectedHue} at stop 2`);
+    assert.equal(lastGradientStops[0][1], s0, `Light ${tone} must use crisp core ${s0} (0 pure white)`);
+    assert.equal(lastGradientStops[1][1], s1, `Light ${tone} must carry mid tone ${s1} at stop 1`);
+    assert.equal(lastGradientStops[2][1], s2, `Light ${tone} must carry dispersion hue ${s2} at stop 2`);
   }
   accentTone = 'follow';
   html.setAttribute('data-ag-cs-accent', 'follow');

@@ -723,18 +723,19 @@ test('prism-rim-canvas: unified dark 4-color jewel prism + 120fps ceiling + non-
     assert.equal(timers.length, 0, 'Native 300Hz wallpaper mode must NOT arm setTimeout double-hop timer');
     assert.ok(ops.filter((o) => o[0] === 'stroke').length > strokesBefore300, 'Native 300Hz wallpaper mode must paint 1:1 on 3.3ms frame');
 
-    // 3) Non-wallpaper light theme preserves native light Nacreous Pearl RIM_PALETTES compatibility
+    // 3) Non-wallpaper light theme uses crisp Daytime Optical Crystal Prism (0 pure white, 0.86 alpha, 220px radius)
     html.removeAttribute('data-ag-prism-wallpaper');
     dark = false; ops.length = 0; timers.length = 0; now += 50;
     ctl.markDirty();
     ctl.onPointerMove({ clientX: 260, clientY: 120, target: compCard });
     while (rafs.length) rafs.shift()(now += 16);
     const lightStroke = ops.find((o) => o[0] === 'stroke');
-    assert.ok(lightStroke && lightStroke[2] > 0 && lightStroke[2] <= 0.42, `Non-wallpaper light theme alpha must stay <= 0.42 (got ${lightStroke?.[2]})`);
-    const lightRad = ops.find((o) => o[0] === 'radial' && o[2][0]?.[1] === 'rgba(255,255,255,.98)');
-    assert.ok(lightRad && lightRad[1] >= 95 && lightRad[1] <= 130, `Non-wallpaper light theme radius must stay 95..130px (got ${lightRad?.[1]})`);
-    assert.ok(lightRad[2][1][0] >= 0.33 && lightRad[2][1][0] <= 0.36 && lightRad[2][1][1] === 'rgba(255,255,255,.92)');
-    assert.ok(Math.abs(lightRad[2][4][0] - 0.85) < 0.01);
+    assert.ok(lightStroke && lightStroke[2] >= 0.78 && lightStroke[2] <= 0.92, `Non-wallpaper light theme alpha must stay crisp 0.78..0.92 (got ${lightStroke?.[2]})`);
+    const lightRad = ops.find((o) => o[0] === 'radial' && o[2][0]?.[1] === '#0EA5E9');
+    assert.ok(lightRad && lightRad[1] >= 200 && lightRad[1] <= 240, `Non-wallpaper light theme radius must stay 200..240px (got ${lightRad?.[1]})`);
+    assert.deepEqual(lightRad[2][1], [0.24, '#2563EB']);
+    assert.equal(lightRad[2].some(([, c]) => String(c).includes('255,255,255')), false, 'Non-wallpaper light prism must not paint invisible white');
+    assert.equal(lightRad[2][5][0], 1);
   } finally {
     ctl.teardown();
     globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.getComputedStyle = prevGcs;
