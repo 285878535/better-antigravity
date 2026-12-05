@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLlmProfilesService, validateOutboundProfileUrl } from '../../src/daemon/llm-profiles-service.mjs';
-import { cleanProfileInput, parseModels, requestModelsViaProxy, resolveConfiguredProxy } from '../../src/daemon/llm-profiles-ops.mjs';
+import { cleanProfileInput, parseModels, requestModelsViaProxy, resolveConfiguredProxy, resolveConfiguredProxyMode } from '../../src/daemon/llm-profiles-ops.mjs';
 import { assertNoSymlink, atomicWriteFileExclusiveSync, BLOCKED_AI_PORTS, isBlockedSsrfHost, isClashFakeIp, isExplicitLoopbackHost, isPrivateOrReservedIp, verifyOutboundUrlSafety } from '../../src/security/net-guard.mjs';
 import { createProxyFetch } from '../../sidecars/daemon/proxy-fetch.mjs';
 import {
@@ -69,6 +69,10 @@ export class PromptEnhancerService {
     this._fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : null;
     this._requestImpl = typeof o.requestImpl === 'function' ? o.requestImpl : null;
     this._dnsLookup = typeof o.dnsLookup === 'function' ? o.dnsLookup : null;
+    this._networkInterfacesFn = typeof o.networkInterfacesFn === 'function' ? o.networkInterfacesFn : null;
+    this._env = o.env || null;
+    this._platform = o.platform || null;
+    this._execFileAsyncFn = typeof o.execFileAsyncFn === 'function' ? o.execFileAsyncFn : null;
     this._proxyResolver = o.proxyResolver || null;
     this._proxyFetch = typeof o.proxyFetch === 'function' ? o.proxyFetch : null;
     this._getEnabled = typeof o.getEnabled === 'function' ? o.getEnabled : null;
@@ -174,28 +178,51 @@ export class PromptEnhancerService {
 
     const t0 = performance.now(); let proxy = null;
     try {
-      const pOpts = { configDir: this.configDir, legacyConfigDir: this.legacyConfigDir, proxyResolver: this._proxyResolver || undefined, proxyFetch: this._proxyFetch || undefined, dnsLookup, signal: ctl.signal, env: opts.env, platform: opts.platform, tlsOptions: opts.tlsOptions, maxResponseBytes: maxBytes };
+      const pOpts = {
+        configDir: this.configDir,
+        legacyConfigDir: this.legacyConfigDir,
+        proxyResolver: this._proxyResolver || undefined,
+        proxyFetch: this._proxyFetch || undefined,
+        dnsLookup,
+        signal: ctl.signal,
+        env: opts.env ?? this._env ?? undefined,
+        platform: opts.platform ?? this._platform ?? undefined,
+        execFileAsyncFn: opts.execFileAsyncFn ?? this._execFileAsyncFn ?? undefined,
+        tlsOptions: opts.tlsOptions,
+        maxResponseBytes: maxBytes,
+      };
       const useProxy = profile?.useProxy !== false;
       proxy = !customFetch && !customReq && useProxy ? await resolveConfiguredProxy(cleanUrl, pOpts) : null;
+      const effectiveProxyMode = !useProxy ? 'direct' : await resolveConfiguredProxyMode(pOpts);
       const opaque = !customFetch && !customReq && useProxy && this._proxyFetch && typeof this._proxyFetch.resolveProxyForUrl !== 'function';
       if ((proxy || opaque) && (isExplicitLoopbackHost(host) || (net.isIP(host) && isPrivateOrReservedIp(host)))) {
         this._log('outbound-blocked', 'Blocked proxy target (SSRF protection)', secrets, proxy);
         return blk('ssrf_blocked', 'Blocked proxy target (SSRF protection)');
       }
       let safety;
-      try { safety = await validateOutboundProfileUrl(cleanUrl, { dnsLookup, skipDnsLookup: Boolean(opts.skipDnsLookup), allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxy), allowInsecureHttp: allowHttp }); }
+      try {
+        safety = await validateOutboundProfileUrl(cleanUrl, {
+          dnsLookup,
+          skipDnsLookup: Boolean(opts.skipDnsLookup),
+          allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxy),
+          proxyMode: effectiveProxyMode,
+          networkInterfacesFn: opts.networkInterfacesFn || this._networkInterfacesFn || undefined,
+          platform: opts.platform ?? this._platform ?? undefined,
+          allowInsecureHttp: allowHttp,
+        });
+      }
       catch (e) { const out = blkErr(e, proxy, true); this._log('outbound-blocked', out.error, secrets, proxy); return out; }
 
       const addrs = (Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses : []).map((a) => String(a || '').trim().replace(/^\[|\]$/g, '')).filter(Boolean);
       const ip = (proxy ? addrs.filter((a) => !isClashFakeIp(a)) : addrs)[0] || '', fam = net.isIP(ip);
-      if (!customFetch && !opaque && !opts.allowUnresolvedForProxy && (!proxy || !isExplicitLoopbackHost(host)) && fam !== 4 && fam !== 6 && !opts.skipDnsLookup) {
+      if (!customFetch && !opaque && !opts.allowUnresolvedForProxy && !proxy && fam !== 4 && fam !== 6 && !opts.skipDnsLookup) {
         this._log('outbound-blocked', 'Blocked outbound request: no validated IP for DNS pinning', secrets);
         return blk('ssrf_blocked', 'Blocked outbound request: no validated IP for DNS pinning');
       }
 
       const reqInit = { ...init, redirect: 'error', signal: ctl.signal };
       const res = customFetch ? await customFetch(cleanUrl, reqInit)
-        : proxy ? (await requestModelsViaProxy(cleanUrl, reqInit, ip, { ...pOpts, proxy }) || await createProxyFetch({ env: {}, config: { proxyMode: 'custom', customProxyUrl: proxy.href || `${proxy.protocol}//${proxy.hostname}:${proxy.port}/` }, dnsLookup, tlsOptions: opts.tlsOptions, maxResponseBytes: maxBytes, directFetchFn: () => { throw new Error('Proxy unavailable'); } })(cleanUrl, reqInit))
+        : proxy ? (await requestModelsViaProxy(cleanUrl, reqInit, ip, { ...pOpts, proxy, allowInsecureHttp: allowHttp, allowPrivateIp: false }) || await createProxyFetch({ env: {}, config: { proxyMode: 'custom', customProxyUrl: proxy.href || `${proxy.protocol}//${proxy.hostname}:${proxy.port}/` }, dnsLookup, tlsOptions: opts.tlsOptions, maxResponseBytes: maxBytes, allowInsecureHttp: allowHttp, allowPrivateIp: false, directFetchFn: () => { throw new Error('Proxy unavailable'); } })(cleanUrl, reqInit))
         : opaque ? await this._proxyFetch(cleanUrl, reqInit)
         : await pinnedDirectReq(cleanUrl, reqInit, ip, fam, { timeoutMs, signal: ctl.signal, requestImpl: customReq, maxResponseBytes: maxBytes });
 
@@ -293,7 +320,7 @@ export class PromptEnhancerService {
     const incCtx = payload?.includeRecentContext !== undefined ? Boolean(payload.includeRecentContext) : Boolean(r.cfg.includeRecentContext);
     const ctxCnt = Number.isFinite(Number(payload?.recentContextCount)) ? Math.max(1, Math.min(10, Math.round(Number(payload.recentContextCount)))) : r.cfg.recentContextCount;
     const rawTurns = payload?.turns ?? payload?.recentContext ?? payload?.contextTurns;
-    const turns = incCtx && Array.isArray(rawTurns) && rawTurns.length ? sanitizeEnhancerTurns(rawTurns, { secretKeys: r.secrets, maxTurns: ctxCnt }) : [];
+    const turns = incCtx && Array.isArray(rawTurns) && rawTurns.length ? sanitizeEnhancerTurns(rawTurns, { secretKeys: r.secrets, maxTurns: ctxCnt * 2 }) : [];
     const taskType = classifyEnhancementTask(original);
     const systemPrompt = buildEnhancementSystemPrompt(taskType, { lang: payload?.lang, includeRecentContext: turns.length > 0 });
     const safeOutboundPrompt = redactAll(original, r.secrets, null);
@@ -323,7 +350,8 @@ export class PromptEnhancerService {
       const issue = detectOutputIssue(original, enhanced, ex);
       if (issue && ISSUE_MAP[issue]) return fail(ISSUE_MAP[issue][0], ISSUE_MAP[issue][1]);
       const tokensPreserved = issue !== 'missing-tokens';
-      return { ok: true, enhanced, original, taskType, model: r.model, protocol, profileId: r.profileId, profileName: r.profileName, latencyMs: res.latencyMs, tokensPreserved, ...(!tokensPreserved && { warning: 'missing-tokens' }), ...(ex.finishReason && { finishReason: ex.finishReason }) };
+      const warning = issue === 'missing-tokens' || issue === 'language-mismatch' ? issue : '';
+      return { ok: true, enhanced, original, taskType, model: r.model, protocol, profileId: r.profileId, profileName: r.profileName, latencyMs: res.latencyMs, tokensPreserved, ...(warning && { warning }), ...(ex.finishReason && { finishReason: ex.finishReason }) };
     } finally {
       if (ext) try { ext.removeEventListener('abort', onExt); } catch {}
       if (this._inflight.get(reqId) === ctl) this._inflight.delete(reqId);

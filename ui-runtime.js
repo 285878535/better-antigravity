@@ -656,6 +656,8 @@ let lastMetricsKey = '';
 let lastAbsorbedSyncKey = '';
 let lastCrystalPrismCore = null;
 const MOTION_OFF_STYLE_ID = 'ag-prism-motion-off-css';
+const TELEMETRY_EXT_GUARD_STYLE_ID = 'ag-prism-telemetry-ext-guard';
+const TELEMETRY_EXT_GUARD_CSS = 'html[data-ag-cs-style][data-ag-cs-telemetry="off"] :is(#ag-pulse-status-bar,[data-ag-pulse-bar="true"]):not([data-ag-prism-fallback="1"]):not([hidden]):not([data-ag-prism-hidden="1"]):not([data-layout="blocked"]):not([style*="display:none"]):not([style*="display: none"]){display:inline-flex!important}';
 
 function flattenMainStyleSheet() {
 if (typeof CSS !== 'undefined' && CSS.supports?.('selector(&)')) return;
@@ -719,17 +721,18 @@ try { const flat = walk(rules, '').join('\n'); if (flat) runGuardedMut(() => { e
 
 const qCaret = (a, b, c, d) => smoothCaretCtl.queue?.(a, b, c, d);
 const invCaretLay = () => { const c = smoothCaretCtl; c.invalidateSelection?.(); (c.invalidateLayout || c.invalidateRects)?.(); };
-const syncMotionOffStyle = (isOff) => {
-const el = byId(MOTION_OFF_STYLE_ID);
-if (!isOff) return el?.remove?.();
-const css = getDomBus()?.MOTION_OFF_SCOPED_CSS;
-const s = !el && css && mkEl('style');
-if (s) {
-s.id = MOTION_OFF_STYLE_ID; sa(s, 'data-ag-owned', '1');
+const syncOwnedStyle = (id, on, css) => {
+const el = byId(id);
+if (!on) return el?.remove?.();
+if (!el && css) {
+const s = mkEl('style');
+s.id = id; sa(s, 'data-ag-owned', '1');
 s.textContent = css;
 (D.head || de())?.appendChild?.(s);
 }
 };
+const syncMotionOffStyle = (isOff) => syncOwnedStyle(MOTION_OFF_STYLE_ID, isOff, getDomBus()?.MOTION_OFF_SCOPED_CSS);
+const syncTelemetryExtGuardStyle = (isOff) => syncOwnedStyle(TELEMETRY_EXT_GUARD_STYLE_ID, isOff, TELEMETRY_EXT_GUARD_CSS);
 const refreshOpenUiForLanguage = () => {
 const inHero = !!(qsD(`.agy-home ${S_HG}`));
 if (inHero && isStudioHome() && !hsMod()) reqHsCh();
@@ -801,6 +804,7 @@ if (cfg.sidebarRestyle === false) { tA(html, 'data-ag-cs-sidebar-collapsed', fal
 tA(html, 'data-ag-cs-cjk', isFn(i18nCore?.isCjkLanguage) ? i18nCore.isCjkLanguage(lang) : isZh());
 tA(html, 'data-ag-cs-doc-hidden', !!D.hidden);
 syncMotionOffStyle(mLv === 'off');
+syncTelemetryExtGuardStyle(tel === 'off');
 syncBlurCss(html);
 if (D.hidden) setAttrIfChanged(html, 'data-ag-cs-blur-p', '1');
 getDomBus()?.applyPerformanceMode?.(cfg.performanceMode, D, W);
@@ -886,6 +890,14 @@ const q = tidOf(el) === T_QM ? el : qs(el, _ts(T_QM));
 if (!q || isHidEl(q, lay, m)) return null;
 for (let c = q[K_PE]; c && c !== el; c = c[K_PE]) if (isHidEl(c, lay, m)) return null;
 return q;
+};
+const qsOpenMdl = (d) => {
+const ms = W.__agPrismModelSync;
+if (ms?.findOpenPanel) return ms.findOpenPanel(d || D, MODEL_PANEL_SEL);
+const ok = (p) => p && !p.hidden && !ha(p, 'hidden') && !ha(p, 'inert') && ga(p, 'aria-hidden') !== 'true' && ga(p, 'data-state') !== 'closed';
+for (const p of qa(d || D, MODEL_PANEL_SEL)) if (ok(p)) return p;
+const one = (d || D)?.querySelector?.(MODEL_PANEL_SEL);
+return ok(one) ? one : null;
 };
 const syncModelMenuRootAttrs = (panel) => {
 const h = de();
@@ -1016,7 +1028,7 @@ if (!force && nc === lastNotifiedPaneCard && nv === lastNotifiedConvView) return
 lastNotifiedPaneCard = nc; lastNotifiedConvView = nv;
 const anc = nv || nc;
 if (nv) safe(() => convAuraCtl.setActiveView?.(nv));
-if (anc) {
+if (anc && getTelemetryMode() !== 'off') {
 const bar = safe(() => { const tel = getTel(); return tel?.setActiveBar?.(anc) || tel?.getBarForView?.(anc) || null; }) || null;
 setPbHost(bar || anc);
 }
@@ -1126,7 +1138,7 @@ safe(() => { snCtl?.syncOverlays?.(); chg && snCtl?.invalidateRects?.(); });
 } else if (!measured?.cp) { hasSnowOff = false; safe(() => snCtl?.syncOverlays?.()); }
 if (!bc && hadCrabClearance) { clearCrabClearance(); ra(de(), A_TKO); }
 hadCrabClearance = mascotOn;
-if (!measured) syncModelMenuRootAttrs(qsD(MODEL_PANEL_SEL));
+if (!measured) syncModelMenuRootAttrs(qsOpenMdl(D));
 if (!primaryCard || cl(primaryCard, S_SUB)) tA(de(), A_TKO, false);
 const inHomeCtx = !!qsD(S_HM), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
 let primaryModelInfo = null;
@@ -1197,7 +1209,7 @@ return svg;
 return null;
 };
 
-const EXT_ZH_UI_SEL = '[data-agy-hans-ui],#agy-theme-switcher,#agy-theme-menu,#antigravity-quota-widget,#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal';
+const EXT_ZH_UI_SEL = '[data-agy-hans-ui],#agy-theme-switcher,#agy-theme-menu,#antigravity-quota-widget,#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal, #ag-pulse-status-bar, [data-ag-pulse-bar="true"], [data-testid="agy-context-ring-trigger"], [data-testid="agy-speed-stats-trigger"], [data-testid="agy-context-popup"], [data-testid="agy-subagent-popover"], [data-testid="agy-stats-popup"]';
 
 const TID_ICON_MAP = { 'sidebar-search-button': 'search', 'conversation-filter-button': 'search', 'new-conversation-button': 'sparkles-pen', 'automations-button': 'zap-bolt', 'input-send-button': 'arrow-up-launch' };
 const detectHostIconTarget = (btn) => {
@@ -1361,7 +1373,7 @@ const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel',
     return out;
   };
   const healBlockedExternalPulseBar = () => {
-    if (destroyed) return;
+    if (destroyed || getTelemetryMode() === 'off') return;
     const list = [...qaD('#ag-pulse-status-bar,[data-ag-pulse-bar="true"]')], p0 = byId('ag-pulse-status-bar');
     if (p0 && !incS(list, p0)) list.unshift(p0);
     for (const bar of list) {
@@ -1382,6 +1394,7 @@ const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel',
   };
   const actPulse = (h) => { safe(() => getTel()?.setActiveBar?.(h)); setPbHost(h); };
   const syncContextCardOpenNotify = () => {
+    if (destroyed || getTelemetryMode() === 'off') { wasContextCardOpen = false; return; }
     const { o, h } = readOpenPulseCardState();
     if (h) actPulse(h);
     const changed = o !== wasContextCardOpen;
@@ -1395,9 +1408,12 @@ const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel',
     pbInst = pulseBridgeModRef = null;
   }
   const ensurePulseBridge = (forceSync = false) => {
+    const isOff = destroyed || getTelemetryMode() === 'off';
+    syncTelemetryExtGuardStyle(!destroyed && getTelemetryMode() === 'off');
+    if (isOff) { detachPulseBridge(); wasContextCardOpen = false; return; }
     healBlockedExternalPulseBar(); syncContextCardOpenNotify();
     const mod = gMod('__agCsPulseVialBridge');
-    if (destroyed || !isFn(mod?.mountPulseVialBridge) || getTelemetryMode() === 'off') { detachPulseBridge(); return; }
+    if (!isFn(mod?.mountPulseVialBridge)) { detachPulseBridge(); return; }
     if (!pbInst || pulseBridgeModRef !== mod) { detachPulseBridge(); pulseBridgeModRef = mod; pbInst = safe(() => mod.mountPulseVialBridge({ win: W, doc: D })) || null; }
     else if (forceSync && isFn(pbInst.sync)) safe(() => void pbInst.sync());
   };
@@ -1835,7 +1851,7 @@ if (hb) dirtyAddedRoots.add(el);
     const lo = (flags.f || flags.o) && isMotionStandardOrUltra() ? sc.measureNewLensOverlays?.() || [] : [];
     if (!ae && (flags.f || flags.c) && (flags.a || flags.s || flags.r || sw)) invCaretLay();
     const clList = !ae && (flags.f || flags.c) && isCaretOn() ? smoothCaretCtl.measureSnapshot?.(false, false) : null;
-    const mp = isFullSync || flags.c || flags.o ? qsD(MODEL_PANEL_SEL) : null;
+    const mp = isFullSync || flags.c || flags.o ? qsOpenMdl(D) : null;
     const mc = !!(flags.o) && (!!mp || hadModelPanelOpen);
     const cp = isFullSync || flags.c ? measureCrabClearanceAll(sw) : null;
     if (flags.f || flags.r || flags.c || flags.t) convAuraCtl.prime?.();
@@ -2125,9 +2141,11 @@ return cv;
   const onWinClick = (ev) => safe(() => {
     const t = ev?.target, sc = scCtl;
     if (destroyed || !t?.closest || isThoughtIsolatedNode(t)) return;
-    const hitPulse = isPulseHostNode(t) ? t : cl(t, PULSE_HOST_SEL) || (isFn(ev.composedPath) ? ev.composedPath().find(isPulseHostNode) : null);
-    if (hitPulse) actPulse(hitPulse);
-    if (hitPulse || wasContextCardOpen) ST(() => !destroyed && syncContextCardOpenNotify(), 28);
+    if (getTelemetryMode() !== 'off') {
+      const hitPulse = isPulseHostNode(t) ? t : cl(t, PULSE_HOST_SEL) || (isFn(ev.composedPath) ? ev.composedPath().find(isPulseHostNode) : null);
+      if (hitPulse) actPulse(hitPulse);
+      if (hitPulse || wasContextCardOpen) ST(() => !destroyed && syncContextCardOpenNotify(), 28);
+    }
     if (cl(t, S_TKT)) ST(scanTh, 25);
     const sendBtn = cl(t, `${_ts('input-send-button')},${_ts('send-button')}`);
     if (sendBtn && !sendBtn.disabled) {
@@ -2458,7 +2476,7 @@ blRaf = cAF(blRaf); pendBlVps.clear(); clrS(bleedEls); dirtyTableRemoved = false
 clearWinBlur(); finishResizing(false); unmountCrab();
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);
 for (const t of pulseHealTimers) CT(t);
-pulseHealTimers.clear(); syncMotionOffStyle(false); scCtl.disconnectStreamObserver?.();
+pulseHealTimers.clear(); syncMotionOffStyle(false); syncTelemetryExtGuardStyle(false); scCtl.disconnectStreamObserver?.();
 cPoll(); cancelHostEnhancerSync(); resetEnhancerDirty();
 storeDebounce = cT(storeDebounce) || null;
 caretFrameRaf = cAF(caretFrameRaf); wpVarsRaf = wpVarsRaf > 1 ? cAF(wpVarsRaf) : 0; caretTypingFrame = 0; caretTypingEd = caretTypingNode = null; mascotTypeTm = cT(mascotTypeTm); pendMascotTail = ''; lastRootSig = '';
@@ -2585,7 +2603,7 @@ qaE(D, `${S_OVL},.agy-fastpick,${_ts('context-menu-popup')},${_ts('context-menu-
 raCs('placeholder|orch-active|model-overlay|aux-dual|overview-shell|prism-mirror|prism-reflect|settings-dlg|settings-nav|nav-active|conv-seat|conv-ripple-host|vp-wrap|swapping|vp-live|home-sheet|row-running|menu-open|auto-unfolded|outer-open|caustic|fiber-camp|pane-camp|sonar|stage-glide|liftoff-bubble|thought-streaming|spark-streaming|prism-cv|code-folded|bg-cmd-wrap|input-layer|hdr-open|rich-pre|glide-item|crab-anchor|bleed|rz');
 for (const a of spB('has-sep|pv-warn|ag-sp-running|ag-no-thead')) raAll('data-' + a);
 safe(() => { getDomBus()?.dispose?.(D, W); getMascotHop()?.dispose?.(D); for (const k of ['FontCustomizer', 'ReducedMotionGuard', 'StrictInputFocus']) wMod('__agPrism' + k)?.dispose?.(D, W); });
-rmAll(pfx('#ag-prism-', 'theme-toggle,overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',.ag-prism-theme-toast,[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,' + pfx('.ag-', 'omni-dock,omni-menu,prism-omni-menu,prism-omni-pane') + ',[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,snow-shed-cv,model-glyph,thinking-spark,perf-backdrop') + ',' + S_OEB + ',.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
+rmAll(pfx('#ag-prism-', 'theme-toggle,overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,telemetry-ext-guard,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',.ag-prism-theme-toast,[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,' + pfx('.ag-', 'omni-dock,omni-menu,prism-omni-menu,prism-omni-pane') + ',[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,snow-shed-cv,model-glyph,thinking-spark,perf-backdrop') + ',' + S_OEB + ',.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
 if (D.body) raCs('theme|theme-override', D.body);
 const html = de();
 if (html) {

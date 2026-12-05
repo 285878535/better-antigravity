@@ -1,21 +1,233 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareDlcZipInstall } from '../src/dlc/dlc-paradigm.mjs';
-import { validateDlcPackManifest, sha256Hex } from '../src/dlc/dlc-integrity.mjs';
+import { DLC_PARADIGM_REGISTRY, OFFICIAL_PACK_KINDS, prepareDlcZipInstall } from '../src/dlc/dlc-paradigm.mjs';
+import { DLC_PACK_ID_RE, SHA256_HEX_RE, validateDlcPackManifest, sha256Hex } from '../src/dlc/dlc-integrity.mjs';
 import { parseSafeZipBuffer, validateZipEntryPath } from '../src/dlc/dlc-zip.mjs';
 import { assertNoSymlink } from '../src/security/net-guard.mjs';
 
 import { buildZip } from './build-common.mjs';
 import { PERIODIC_3D_ONLY_FILES } from '../src/channels/builders-studio.cjs';
 
+export const DLC_CATALOG_SCHEMA_VERSION = 1;
 const PACK_ID = 'periodic-keyboard-3d';
 const PACK_VERSION = '1.1.0';
 const ENGINE_PACK_ID = 'wallpaper-scene-engine';
 const ENGINE_PACK_VERSION = '1.1.0';
 const ENGINE_BRIDGE_REL = 'bin/obsidian-prism-wgc-bridge.exe';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SEMVER_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const isPlainObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
+function buildZipEntriesSummary(entries) {
+  return entries
+    .map((entry) => ({
+      path: entry.name ?? entry.path,
+      sha256: sha256Hex(entry.data),
+      bytes: entry.data.length,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function writeJsonAtomicLf(filePath, payload) {
+  const resolved = assertNoSymlink(filePath);
+  const dir = path.dirname(resolved);
+  fs.mkdirSync(dir, { recursive: true });
+  assertNoSymlink(dir, { expectDir: true });
+  const tmpPath = path.join(dir, `.${path.basename(resolved)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(tmpPath, resolved);
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+}
+
+function findExistingZipForEntry(pack, searchDirs) {
+  const candidates = [];
+  try {
+    const base = path.posix.basename(new URL(pack.url).pathname);
+    if (base && base.endsWith('.zip')) candidates.push(base);
+  } catch {}
+  const canonicalName = `${pack.id}-v${pack.version}.zip`;
+  if (!candidates.includes(canonicalName)) candidates.push(canonicalName);
+  for (const dir of searchDirs) {
+    if (!dir) continue;
+    for (const name of candidates) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function validatePreservedCatalogPack(rawPack, searchDirs) {
+  if (!isPlainObj(rawPack)) throw new Error('invalid_existing_dlc_pack');
+  const id = typeof rawPack.id === 'string' ? rawPack.id.trim() : '';
+  if (!DLC_PACK_ID_RE.test(id) || id === 'classic') throw new Error(`invalid_existing_dlc_pack_id:${id}`);
+  const kind = typeof rawPack.kind === 'string' ? rawPack.kind.trim() : '';
+  if (!Object.hasOwn(DLC_PARADIGM_REGISTRY, kind)) throw new Error(`invalid_existing_dlc_pack_kind:${id}`);
+  const official = OFFICIAL_PACK_KINDS[id];
+  if (official && kind !== official.kind) throw new Error(`invalid_existing_dlc_pack_kind:${id}`);
+  const version = typeof rawPack.version === 'string' ? rawPack.version.trim() : '';
+  if (!SEMVER_RE.test(version)) throw new Error(`invalid_existing_dlc_pack_version:${id}`);
+  const minPrismVersion = typeof rawPack.minPrismVersion === 'string' ? rawPack.minPrismVersion.trim() : '';
+  if (!SEMVER_RE.test(minPrismVersion)) throw new Error(`invalid_existing_dlc_pack_min_version:${id}`);
+  const license = typeof rawPack.license === 'string' ? rawPack.license.trim() : '';
+  if (!license || license.length > 80) throw new Error(`invalid_existing_dlc_pack_license:${id}`);
+  const url = typeof rawPack.url === 'string' ? rawPack.url.trim() : '';
+  let parsedUrl;
+  try { parsedUrl = new URL(url); } catch { parsedUrl = null; }
+  if (!parsedUrl || parsedUrl.protocol !== 'https:') throw new Error(`invalid_existing_dlc_pack_url:${id}`);
+  const sha256 = typeof rawPack.sha256 === 'string' ? rawPack.sha256.trim().toLowerCase() : '';
+  if (!SHA256_HEX_RE.test(sha256)) throw new Error(`invalid_existing_dlc_pack_sha256:${id}`);
+
+  const hasSizeBytes = rawPack.sizeBytes !== undefined;
+  const hasBytes = rawPack.bytes !== undefined;
+  if (!hasSizeBytes && !hasBytes) throw new Error(`invalid_existing_dlc_pack_bytes:${id}`);
+  const sizeVal = hasSizeBytes ? rawPack.sizeBytes : rawPack.bytes;
+  const bytesVal = hasBytes ? rawPack.bytes : rawPack.sizeBytes;
+  if (!Number.isSafeInteger(sizeVal) || sizeVal <= 0 || !Number.isSafeInteger(bytesVal) || bytesVal <= 0 || sizeVal !== bytesVal) {
+    throw new Error(`invalid_existing_dlc_pack_bytes:${id}`);
+  }
+
+  if (!Array.isArray(rawPack.files) || rawPack.files.length === 0) throw new Error(`invalid_existing_dlc_pack_files:${id}`);
+  const seenFiles = new Set();
+  for (const rel of rawPack.files) {
+    if (typeof rel !== 'string' || seenFiles.has(rel)) throw new Error(`invalid_existing_dlc_pack_files:${id}`);
+    const pathCheck = validateZipEntryPath(rel, { kind });
+    if (!pathCheck.ok) throw new Error(`invalid_existing_dlc_pack_files:${id}:${rel}`);
+    seenFiles.add(rel);
+  }
+
+  let normalizedEntries = null;
+  if (rawPack.entries !== undefined) {
+    if (!Array.isArray(rawPack.entries) || rawPack.entries.length === 0) throw new Error(`invalid_existing_dlc_pack_entries:${id}`);
+    const entryMap = new Map();
+    for (const ent of rawPack.entries) {
+      if (!isPlainObj(ent) || typeof ent.path !== 'string') throw new Error(`invalid_existing_dlc_pack_entries:${id}`);
+      const entSha = typeof ent.sha256 === 'string' ? ent.sha256.trim().toLowerCase() : '';
+      if (!SHA256_HEX_RE.test(entSha) || !Number.isSafeInteger(ent.bytes) || ent.bytes < 0) {
+        throw new Error(`invalid_existing_dlc_pack_entries:${id}:${ent.path}`);
+      }
+      if (ent.path !== 'dlc.manifest.json') {
+        const pc = validateZipEntryPath(ent.path, { kind });
+        if (!pc.ok) throw new Error(`invalid_existing_dlc_pack_entries:${id}:${ent.path}`);
+      }
+      if (entryMap.has(ent.path)) throw new Error(`duplicate_existing_dlc_pack_entry:${id}:${ent.path}`);
+      entryMap.set(ent.path, { path: ent.path, sha256: entSha, bytes: ent.bytes });
+    }
+    for (const rel of seenFiles) {
+      if (!entryMap.has(rel)) throw new Error(`missing_existing_dlc_pack_entry:${id}:${rel}`);
+    }
+    normalizedEntries = [...entryMap.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  const localZipPath = findExistingZipForEntry({ id, version, url }, searchDirs);
+  if (localZipPath) {
+    const resolvedZip = assertNoSymlink(localZipPath);
+    const st = fs.lstatSync(resolvedZip);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error(`invalid_existing_dlc_zip:${id}`);
+    const zipBuf = fs.readFileSync(resolvedZip);
+    if (zipBuf.length !== sizeVal) throw new Error(`existing_pack_size_mismatch:${id}`);
+    if (sha256Hex(zipBuf) !== sha256) throw new Error(`existing_pack_sha256_mismatch:${id}`);
+    const parsedZip = parseSafeZipBuffer(zipBuf, { kind });
+    if (!parsedZip.ok) throw new Error(`existing_pack_zip_invalid:${id}:${parsedZip.error}`);
+    const manifestEntry = parsedZip.entries.find((e) => e.path === 'dlc.manifest.json') || parsedZip.entries.find((e) => e.path === 'manifest.json');
+    if (!manifestEntry) throw new Error(`existing_pack_missing_manifest:${id}`);
+    const innerManifest = JSON.parse(manifestEntry.data.toString('utf8').replace(/^\uFEFF/, ''));
+    const mCheck = validateDlcPackManifest(innerManifest, {
+      expectedPackId: id,
+      expectedKind: kind,
+      currentPrismVersion: minPrismVersion,
+      ...(Array.isArray(innerManifest?.compat?.platforms) && innerManifest.compat.platforms.length ? { platform: innerManifest.compat.platforms[0] } : {}),
+      ...(Array.isArray(innerManifest?.compat?.arch) && innerManifest.compat.arch.length ? { arch: innerManifest.compat.arch[0] } : {}),
+    });
+    if (!mCheck.ok || mCheck.manifest.version !== version) throw new Error(`existing_pack_manifest_mismatch:${id}`);
+    const actualEntries = buildZipEntriesSummary(parsedZip.entries);
+    const actualMap = new Map(actualEntries.map((e) => [e.path, e]));
+    for (const rel of seenFiles) {
+      const actual = actualMap.get(rel);
+      if (!actual || innerManifest.integrity.files[rel] !== actual.sha256) {
+        throw new Error(`existing_pack_entry_sha256_mismatch:${id}:${rel}`);
+      }
+    }
+    if (normalizedEntries) {
+      if (normalizedEntries.length !== actualEntries.length) throw new Error(`existing_pack_entries_mismatch:${id}`);
+      for (let i = 0; i < actualEntries.length; i += 1) {
+        if (
+          normalizedEntries[i].path !== actualEntries[i].path ||
+          normalizedEntries[i].sha256 !== actualEntries[i].sha256 ||
+          normalizedEntries[i].bytes !== actualEntries[i].bytes
+        ) {
+          throw new Error(`existing_pack_entries_mismatch:${id}:${actualEntries[i].path}`);
+        }
+      }
+    } else {
+      normalizedEntries = actualEntries;
+    }
+  }
+
+  return {
+    ...rawPack,
+    id,
+    kind,
+    version,
+    minPrismVersion,
+    license,
+    url,
+    sha256,
+    sizeBytes: sizeVal,
+    bytes: sizeVal,
+    ...(normalizedEntries ? { entries: normalizedEntries } : {}),
+  };
+}
+
+export function mergeCatalogManifest({ resolvedOut, newSummary, mergeManifest = true, mergeManifestPath = '' } = {}) {
+  const outManifestPath = path.join(resolvedOut, 'manifest.json');
+  const explicitSource = typeof mergeManifestPath === 'string' && mergeManifestPath.trim()
+    ? path.resolve(mergeManifestPath.trim())
+    : '';
+  const sourcePath = mergeManifest === false ? '' : (explicitSource || (fs.existsSync(outManifestPath) ? outManifestPath : ''));
+
+  const preserved = [];
+  if (sourcePath) {
+    const resolvedSource = assertNoSymlink(sourcePath);
+    if (!fs.existsSync(resolvedSource)) throw new Error(`missing_merge_manifest:${resolvedSource}`);
+    const st = fs.lstatSync(resolvedSource);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error(`invalid_merge_manifest:${resolvedSource}`);
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(resolvedSource, 'utf8').replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error(`invalid_existing_dlc_manifest:${resolvedSource}`);
+    }
+    if (!isPlainObj(parsed) || !Array.isArray(parsed.packs)) {
+      throw new Error(`invalid_existing_dlc_manifest:${resolvedSource}`);
+    }
+    if (parsed.schemaVersion !== undefined && parsed.schemaVersion !== DLC_CATALOG_SCHEMA_VERSION) {
+      throw new Error(`unsupported_existing_dlc_manifest_schema:${parsed.schemaVersion}`);
+    }
+    const searchDirs = [...new Set([path.dirname(resolvedSource), resolvedOut])];
+    const seenPreservedIds = new Set();
+    for (const rawPack of parsed.packs) {
+      const candidateId = isPlainObj(rawPack) && typeof rawPack.id === 'string' ? rawPack.id.trim() : '';
+      if (candidateId === newSummary.id) continue;
+      const valid = validatePreservedCatalogPack(rawPack, searchDirs);
+      if (seenPreservedIds.has(valid.id)) throw new Error(`duplicate_existing_dlc_pack:${valid.id}`);
+      seenPreservedIds.add(valid.id);
+      preserved.push(valid);
+    }
+  }
+
+  const packs = [newSummary, ...preserved].sort((a, b) => a.id.localeCompare(b.id));
+  const catalog = { schemaVersion: DLC_CATALOG_SCHEMA_VERSION, packs };
+  writeJsonAtomicLf(outManifestPath, catalog);
+  return { manifestPath: outManifestPath, catalog };
+}
 
 function readSources(rootDir) {
   const sourceDir = path.join(rootDir, 'vendor', 'periodic-picker');
@@ -48,7 +260,7 @@ function makeManifest(files) {
   };
 }
 
-export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
+export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null, mergeManifest = true, mergeManifestPath = '' } = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedOut = path.resolve(outDir || path.join(resolvedRoot, 'dist', 'dlc'));
   const files = readSources(resolvedRoot);
@@ -73,11 +285,11 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
     repository: manifest.repository, description: manifest.description,
     minPrismVersion: manifest.compat.minPrismVersion,
     url: `https://rmvdesi.github.io/obsidian-prism/dlc/${path.basename(zipPath)}`,
-    sha256: packageSha256, sizeBytes: zip.length, files: [...files.keys()],
+    sha256: packageSha256, sizeBytes: zip.length, bytes: zip.length, files: [...files.keys()],
+    entries: buildZipEntriesSummary(entries),
   };
-  const manifestPath = path.join(resolvedOut, 'manifest.json');
-  fs.writeFileSync(manifestPath, `${JSON.stringify({ packs: [summary] }, null, 2)}\n`);
-  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
+  const { manifestPath, catalog } = mergeCatalogManifest({ resolvedOut, newSummary: summary, mergeManifest, mergeManifestPath });
+  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath, schemaVersion: catalog.schemaVersion, packs: catalog.packs };
 }
 
 const TRUST_ROOTS_REL = path.join('src', 'config', 'dlc-trust-roots.cjs');
@@ -138,6 +350,8 @@ export function buildWallpaperSceneEngineZip({
   releaseTag = '',
   url = '',
   allowUnregisteredDevExe = false,
+  mergeManifest = true,
+  mergeManifestPath = '',
 } = {}) {
   if (typeof exePath !== 'string' || !exePath.trim() || exePath.includes('\0')) {
     throw new Error('missing_wgc_bridge_exe');
@@ -215,11 +429,12 @@ export function buildWallpaperSceneEngineZip({
     url: resolvedUrl,
     sha256: prepared.actualSha,
     sizeBytes: zip.length,
+    bytes: zip.length,
     files: [ENGINE_BRIDGE_REL],
+    entries: buildZipEntriesSummary(entries),
   };
-  const manifestPath = path.join(resolvedOut, 'wallpaper-scene-engine.manifest.json');
-  fs.writeFileSync(manifestPath, `${JSON.stringify({ packs: [summary] }, null, 2)}\n`);
-  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
+  const { manifestPath, catalog } = mergeCatalogManifest({ resolvedOut, newSummary: summary, mergeManifest, mergeManifestPath });
+  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath, schemaVersion: catalog.schemaVersion, packs: catalog.packs };
 }
 
 function parseCliArgs(args) {
@@ -233,6 +448,8 @@ function parseCliArgs(args) {
     else if (arg === '--release-tag') opts.releaseTag = args[++i] || '';
     else if (arg === '--url') opts.url = args[++i] || '';
     else if (arg === '--root-dir') opts.rootDir = args[++i] || '';
+    else if (arg === '--merge-manifest') opts.mergeManifestPath = args[++i] || '';
+    else if (arg === '--no-merge') opts.mergeManifest = false;
     else if (arg === '--register-wgc-exe') opts.registerWgcExe = args[++i] || '';
     else if (arg === '--register-wgc-sha256') opts.registerWgcSha256 = args[++i] || '';
     else if (arg === '--allow-unregistered-dev-exe') opts.allowUnregisteredDevExe = true;
@@ -242,6 +459,10 @@ function parseCliArgs(args) {
 
 function cli() {
   const opts = parseCliArgs(process.argv.slice(2));
+  const mergeOpts = {
+    ...(opts.mergeManifest === false ? { mergeManifest: false } : {}),
+    ...(opts.mergeManifestPath ? { mergeManifestPath: opts.mergeManifestPath } : {}),
+  };
   let result;
   if (opts.registerWgcExe) {
     const sha256 = computeExeSha256(opts.registerWgcExe);
@@ -250,9 +471,12 @@ function cli() {
   } else if (opts.registerWgcSha256) {
     const registered = registerWgcTrustedExeSha256(opts.registerWgcSha256, opts.rootDir ? { rootDir: opts.rootDir } : {});
     result = { ok: true, sha256: registered.sha256 };
-  } else if (opts.pack === PACK_ID) {
-    result = buildPeriodic3dZip({ ...(opts.outDir ? { outDir: opts.outDir } : {}) });
-  } else if (opts.pack === ENGINE_PACK_ID) {
+  } else if (opts.pack === PACK_ID || opts.pack === 'periodic-3d') {
+    result = buildPeriodic3dZip({
+      ...(opts.outDir ? { outDir: opts.outDir } : {}),
+      ...mergeOpts,
+    });
+  } else if (opts.pack === ENGINE_PACK_ID || opts.pack === 'we-scene') {
     result = buildWallpaperSceneEngineZip({
       exePath: opts.exePath,
       ...(opts.outDir ? { outDir: opts.outDir } : {}),
@@ -260,6 +484,7 @@ function cli() {
       ...(opts.releaseTag ? { releaseTag: opts.releaseTag } : {}),
       ...(opts.url ? { url: opts.url } : {}),
       allowUnregisteredDevExe: opts.allowUnregisteredDevExe === true,
+      ...mergeOpts,
     });
   } else {
     throw new Error(`unsupported_pack:${opts.pack || ''}`);

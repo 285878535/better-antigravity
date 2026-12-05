@@ -215,7 +215,7 @@
         ? olb.resolveLiveOrchBadge(btn, { doc: doc, root: rt, catalog: cat, hostBridge: br, slotByZ: slotByZ })
         : null;
     };
-    var comAux = env.getComAux ? env.getComAux() : null;
+    var comAux = env.getComAux ? env.getComAux(btn) : null;
     if (comAux) {
       var mBtn = cln && cln === comAux.label;
       var mCtx = (!cln || cln === cLbl) && cLbl && cLbl === comAux.label;
@@ -228,11 +228,11 @@
           liveModel: lv0 ? lv0.liveModel : '',
         };
       }
-      if (!env.isOpen() && (cln || cLbl) && env.clearComAux) env.clearComAux();
+      if (!env.isOpen() && (cln || cLbl) && env.clearComAux) env.clearComAux(btn);
     }
     var mkAux = function (raw, mid) {
       var ah = vw.classifyDirectAuxBadge(raw, mid, function () {
-        return inferOrchBadge(ctx, raw, cat, br, slotByZ, env.getComZ ? env.getComZ() : null);
+        return inferOrchBadge(ctx, raw, cat, br, slotByZ, env.getComZ ? env.getComZ(btn) : null);
       });
       if (ah && ah.auxId === 'orchestrator') {
         var lv = getLive();

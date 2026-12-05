@@ -19,7 +19,7 @@ import {
 import {
   changeProfileAvailability, cleanProfileInput, clearAllProfileApiKeys, commitBindings, fetchModels,
   isNonLoopbackHttpUrl, maskApiKey, PAUSED_NEEDS_PROFILE, pinnedProbeRequest, reconcileProfileModelOverrides,
-  redactProfileSecrets, requestModelsViaProxy, resolveConfiguredProxy, undoDeleteProfile, validateAndSaveProfile,
+  redactProfileSecrets, requestModelsViaProxy, resolveConfiguredProxy, resolveConfiguredProxyMode, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
 import {
   captureFileSnapshot, fileStamp, LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
@@ -32,7 +32,7 @@ export const VALID_PROTOCOLS = Object.freeze(['openai-compat', 'gemini', 'anthro
 export const VALID_THOUGHT_MODES = Object.freeze(['off', 'machine', 'llm']);
 export const BINDING_KEYS = Object.freeze(['thought', 'suggester', 'promptEnhancer']);
 
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 60000;
 const MIN_TIMEOUT_MS = 1000;
 const MAX_TIMEOUT_MS = 120000;
 const MAX_PROFILES = 32;
@@ -267,6 +267,10 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
     dnsLookup: opts.dnsLookup,
     skipDnsLookup: opts.skipDnsLookup,
     allowUnresolvedForProxy: opts.allowUnresolvedForProxy,
+    proxyMode: opts.proxyMode,
+    allowTunFakeIp: opts.allowTunFakeIp,
+    networkInterfacesFn: opts.networkInterfacesFn,
+    platform: opts.platform,
   });
   let resolvedAddresses = Array.isArray(safety.resolvedAddresses) ? safety.resolvedAddresses : [];
   if (resolvedAddresses.length === 0 && safety.loopback) {
@@ -320,6 +324,7 @@ export class LlmProfilesService {
     this._legacySearchDirs = [...new Set([this.legacyConfigDir, path.dirname(this.filePath)])];
     this._fetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : null;
     this._dnsLookup = typeof opts.dnsLookup === 'function' ? opts.dnsLookup : null;
+    this._networkInterfacesFn = typeof opts.networkInterfacesFn === 'function' ? opts.networkInterfacesFn : null;
     this._logger = typeof opts.logger === 'function' ? opts.logger : null;
     this._onLegacyConfigSynced = typeof opts.onLegacyConfigSynced === 'function' ? opts.onLegacyConfigSynced : null;
     this._store = null;
@@ -647,6 +652,7 @@ export class LlmProfilesService {
       const activeProxy = !customFetch && !opts.requestImpl && target.useProxy
         ? await resolveConfiguredProxy(probe.url, proxyOpts)
         : null;
+      const effectiveProxyMode = !target.useProxy ? 'direct' : await resolveConfiguredProxyMode(proxyOpts);
       const probeHost = new URL(probe.url).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
       if (activeProxy && (isExplicitLoopbackHost(probeHost) || (net.isIP(probeHost) && isPrivateOrReservedIp(probeHost)))) {
         const safeErr = 'Blocked proxy target (SSRF protection)';
@@ -658,6 +664,9 @@ export class LlmProfilesService {
           dnsLookup: proxyOpts.dnsLookup,
           skipDnsLookup: Boolean(opts.skipDnsLookup),
           allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || activeProxy),
+          proxyMode: effectiveProxyMode,
+          networkInterfacesFn: opts.networkInterfacesFn || this._networkInterfacesFn || undefined,
+          platform: opts.platform,
           allowInsecureHttp,
           signal: controller.signal,
         });

@@ -7,6 +7,8 @@ if (root && typeof root === "object") root.AntigravityCodexEffortSlider = export
 } catch (err) {}
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function (globalRoot) {
 var STYLE_ELEMENT_ID = "ag-codex-effort-slider-styles", KNOB_RADIUS = 14, ENERGY_START = 0, ENERGY_END = 0.5;
+var _MS = globalRoot?.__agPrismModelSync;
+if (!_MS && typeof require === "function") try { _MS = require("./model-sync-helper.js"); } catch {}
 var _A_HP = "data-ces-hide-panel", _A_EG = "data-ces-effort-group-item", _A_HI = "data-ces-has-icon", _A_L2 = "data-ag-cs-orch-l2", _A_L3 = "data-ag-cs-orch-l3", _A_SUB = "data-ag-cs-model-submenu", _A_OR = "data-ces-orch-row", _A_SEL = "data-ces-model-selected", _A_OT = "data-ces-orch-tunable", PANEL_SHELL_ATTR = "data-ces-panel-shell", _S_MP = '[data-testid="model-selector-panel"]', _S_EG = '[data-testid="model-selector-effort-group"]', _S_ER = '[data-testid="model-selector-effort-group-row"]', _S_EH = '[data-testid="model-selector-effort-header"]', _S_EOPT = '[data-testid="model-selector-effort-option"]', _S_MI = '[data-testid="model-selector-item"]', _S_MO = '[data-testid="model-selector-orchestrator"]';
 var AG_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 var AG_EFFORT_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
@@ -690,7 +692,7 @@ if (tr.disabled === true || tr.hasAttribute?.("disabled") || tr.getAttribute?.("
 var dd = tr.getAttribute?.("data-disabled");
 return dd !== null && dd !== undefined && dd !== "false";
 }
-var findAntigravityPanel = (doc) => (doc || _doc())?.querySelector?.(_S_MP) || null;
+var findAntigravityPanel = (doc) => { var d = doc || _doc(); return _MS ? _MS.findOpenPanel(d, _S_MP) : d?.querySelector?.(_S_MP) || null; };
 function findInferenceRow(doc) {
 var d = doc || _doc();
 if (!d?.querySelectorAll) return null;
@@ -926,7 +928,7 @@ ctx.setModelConfigByLabelForConversation(targetOption.label, ctx.conversationId,
 return true;
 }
 if (_isF(ctx.unwrappedSetSelectedModel)) {
-var d = typeof document !== "undefined" ? document : null;
+var d = triggerEl?.ownerDocument || (typeof document !== "undefined" ? document : null);
 var pScope = triggerEl && triggerEl.closest ? triggerEl.closest('[data-testid="agent-input-box"],[data-testid="conversation-view"]') : null;
 var ed = pScope?.querySelector?.('[contenteditable="true"]') || d?.querySelector?.('[contenteditable="true"]');
 var prevFocus = d?.activeElement, onFocus = (ev) => { ev?.stopPropagation?.(); try { ed?.blur?.(); } catch {} };
@@ -1522,7 +1524,7 @@ var _effMap = _loadedMem.models, _orchEffMap = _loadedMem.orch;
 var _curEffMap = () => (rememberEffort ? _effMap : null);
 var _recEff = (m, b, e) => { if (!rememberEffort || !b || !e || !_EFF_V[e] || m.get(b) === e) return; m.set(b, e); _saveEffMem(win, _effMap, _orchEffMap); };
 var lk = null, qM = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
-var activeMount = null, activePanel = null, activeShell = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
+var activeMount = null, activePanel = null, activeShell = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _ovrTrig = null, _mntTrig = null, _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
 function findPanelShell(panel) {
 if (!panel) return null;
 var parent = panel.parentElement || panel.parentNode;
@@ -1547,54 +1549,25 @@ activeShell.setAttribute(PANEL_SHELL_ATTR, "1");
 }
 function _trackTarget(ev) {
 try {
-var t = ev && ev.target;
-if (!t || typeof t.closest !== "function") return;
-var trig = t.closest(_AG_TRIG_SEL);
-if (trig && !_isSubTrigger(trig)) {
-trackedTrigger = trig;
-var p0 = trig.closest(_AG_PANE_SEL);
-if (p0 && !_isSubTrigger(p0)) trackedPane = p0;
+var t = ev?.target;
+if (!t?.closest) return;
+var pv = trackedTrigger, tr = t.closest(_AG_TRIG_SEL), pn = !tr ? t.closest(_AG_PANE_SEL) : null;
+if (tr && !_isSubTrigger(tr)) { trackedTrigger = tr; var p0 = tr.closest(_AG_PANE_SEL); if (p0 && !_isSubTrigger(p0)) trackedPane = p0; }
+else if (pn && !_isSubTrigger(pn)) { trackedPane = pn; var it = _findTriggerInNode(pn); if (it) trackedTrigger = it; }
+else return;
 _rememberActiveTrigger(doc, trackedTrigger, trackedPane);
-return;
-}
-var pane = t.closest(_AG_PANE_SEL);
-if (pane && !_isSubTrigger(pane)) {
-trackedPane = pane;
-var innerTrig = _findTriggerInNode(pane);
-if (innerTrig) trackedTrigger = innerTrig;
-_rememberActiveTrigger(doc, trackedTrigger, trackedPane);
-}
-} catch (e) {}
+if (pv && pv !== trackedTrigger && observer) qM(scan);
+} catch {}
 }
 var _trackOpts = { capture: true, passive: true };
 doc.addEventListener?.("pointerdown", _trackTarget, _trackOpts);
 doc.addEventListener?.("focusin", _trackTarget, _trackOpts);
 function _resolveCurTrigger() {
-var allM = _mainTrigs(doc);
-if (allM.length === 1) { trackedTrigger = allM[0]; return allM[0]; }
-var p = findAntigravityPanel(doc);
-if (p) {
-var fromOpen = findAntigravityTrigger(doc);
-if (fromOpen && _isTrigExpanded(fromOpen)) { trackedTrigger = fromOpen; return fromOpen; }
-var pCtx = _rdAgFiber(p);
-if (pCtx && pCtx.conversationId && doc.querySelectorAll) {
-var allTr = doc.querySelectorAll(_AG_TRIG_SEL);
-for (var i = 0; i < allTr.length; i += 1) {
-var cTr = allTr[i];
-if (!cTr || _isSubTrigger(cTr) || !_isTrigVisible(cTr)) continue;
-var tc = _rdAgFiber(cTr);
-if (tc && tc.conversationId === pCtx.conversationId) { trackedTrigger = cTr; return cTr; }
-}
-}
-}
-if (trackedTrigger && trackedTrigger.isConnected !== false && !_isSubTrigger(trackedTrigger) && _isTrigVisible(trackedTrigger)) {
-return trackedTrigger;
-}
-if (trackedPane && trackedPane.isConnected !== false && !_isSubTrigger(trackedPane)) {
-var pt = _findTriggerInNode(trackedPane);
-if (pt && _isTrigVisible(pt)) { trackedTrigger = pt; return pt; }
-}
-return findAntigravityTrigger(doc);
+var c = _MS
+? _MS.resolveActiveTrigger(doc, { mainTrigs: _mainTrigs, openPanel: findAntigravityPanel(doc), rdFiber: _rdAgFiber, isSub: _isSubTrigger, isVis: _isTrigVisible, isExp: _isTrigExpanded, findTrInNode: _findTriggerInNode, trackedTrigger, trackedPane, lastStateByDoc: _lastTrigStateByDoc, findFallback: findAntigravityTrigger })
+: (trackedTrigger?.isConnected !== false && !_isSubTrigger(trackedTrigger) && _isTrigVisible(trackedTrigger) ? trackedTrigger : findAntigravityTrigger(doc));
+if (c) trackedTrigger = c;
+return c;
 }
 function _setTxt(el, s) { _setTxtNode(el, s, doc); }
 function _setEffTxt(el, s) { _setEffTxtNode(el, s, doc); }
@@ -1624,47 +1597,28 @@ return c;
 function getActiveProfile(ctx) {
 return ctx ? resolveModelEffortProfile(ctx, _actOptOvr || activeBaseOverride || ctx.selectedModel, _curEffMap(), _orchPlanOvr) : null;
 }
-function _syncAgDom(ctx, activeProfile) {
+function _syncAgDom(ctx, activeProfile, propagateOpt) {
 var profile = ctx && (activeProfile || getActiveProfile(ctx));
 if (!profile) return;
-if (!profile.locked && profile.baseName && profile.currentEffort) {
-if (profile.isOrchestrator) _recEff(_orchEffMap, profile.baseName, profile.currentEffort);
-else _recEff(_effMap, profile.baseName, profile.currentEffort);
-}
-var count = profile.levels.length, idx = profile.currentIndex, isMax = !profile.locked && count > 1 && idx === count - 1 && !isOffLevel(profile.currentLabel);
-var _sa = (el, k, v) => { if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
-var triggerBtn = _resolveCurTrigger();
-if (triggerBtn) {
-if (profile.isOrchestrator && profile.orchestratorTunable) _sa(triggerBtn, "data-ces-orch-b", profile.isClaude ? "claude" : "gemini");
-else triggerBtn.removeAttribute("data-ces-orch-b");
-var outerSpan = !profile.isOrchestrator && triggerBtn.querySelector("span.min-w-0");
-if (outerSpan) {
-var effortSpan = outerSpan.querySelector("span.opacity-70, [data-ces-part='trigger-effort']"), firstNode = outerSpan.firstChild, expBase = "", expEff = "", hasExp = false;
-if (!profile.locked && profile.baseName) { expBase = profile.baseName; expEff = " " + profile.currentLabel; hasExp = true; }
-else if (profile.locked) {
-var lp = profile.modelOption && parseModelLabel(profile.modelOption.label);
-expBase = lp ? lp.base : profile.modelOption?.label || profile.baseName || "";
-expEff = lp ? " " + lp.effortLabel : "";
-hasExp = true;
-}
-if (hasExp) {
-var selMatch = !_actOptOvr && !activeBaseOverride && ctx.selectedModel && (((!expBase || (firstNode?.nodeType === 3 && firstNode.nodeValue.trim() === expBase.trim())) && (!effortSpan || _sameEffTxt(effortSpan.textContent, expEff))) || String(outerSpan.textContent || "").replace(/\s+/g, " ").trim() === (expBase + expEff).replace(/\s+/g, " ").trim());
-if (selMatch) { if (effortSpan) effortSpan.__cesLastText = expEff; }
+if (!profile.locked && profile.baseName && profile.currentEffort) _recEff(profile.isOrchestrator ? _orchEffMap : _effMap, profile.baseName, profile.currentEffort);
+var trig = _resolveCurTrigger(), count = profile.levels.length, idx = profile.currentIndex, isMax = !profile.locked && count > 1 && idx === count - 1 && !isOffLevel(profile.currentLabel);
+if (_MS) { _MS.syncAllVisibleTriggers(doc, trig, ctx, profile, { hasOverride: Boolean(_actOptOvr || activeBaseOverride), propagateOpt, isOffLevel, parseModelLabel, sameEffTxt: _sameEffTxt, setEffTxt: _setEffTxt, syncTriggerColor, mainTrigs: _mainTrigs, isVis: _isTrigVisible, rdFiber: _rdAgFiber, resolveProfile: resolveModelEffortProfile, curEffMap: _curEffMap }); }
 else {
-if (expBase && firstNode?.nodeType === 3 && firstNode.nodeValue !== expBase) firstNode.nodeValue = expBase;
-if (effortSpan) _setEffTxt(effortSpan, expEff);
+var lp = profile.locked && profile.modelOption && parseModelLabel(profile.modelOption.label), os = trig && !profile.isOrchestrator && trig.querySelector("span.min-w-0"), es = os?.querySelector("span.opacity-70,[data-ces-part='trigger-effort']"), fn = os?.firstChild;
+if (os) {
+var eb = !profile.locked ? profile.baseName : (lp ? lp.base : profile.modelOption?.label || profile.baseName || ""), ee = !profile.locked ? " " + profile.currentLabel : (lp ? " " + lp.effortLabel : "");
+if (eb && fn?.nodeType === 3 && fn.nodeValue !== eb) fn.nodeValue = eb;
+if (es) _setEffTxt(es, ee);
 }
+syncTriggerColor(doc, profile.locked && !lp ? "" : profile.currentLabel, idx, count, isMax, false, Boolean(profile.isClaude), trig);
 }
-}
-}
-var trigLbl = profile.locked ? (profile.modelOption && parseModelLabel(profile.modelOption.label) ? profile.currentLabel : "") : profile.currentLabel;
-syncTriggerColor(doc, trigLbl, idx, count, isMax, false, Boolean(profile.isClaude), triggerBtn);
 var panel = findAntigravityPanel(doc);
 if (!panel) return;
+var _sa = (e, k, v) => e && e.getAttribute(k) !== v && e.setAttribute(k, v);
 var _s = (st, c) => { var o = c ? "1" : "", w = c ? "600" : ""; if (st.color !== c) st.color = c; if (st.opacity !== o) st.opacity = o; if (st.fontWeight !== w) st.fontWeight = w; };
-var _mkSel = (el, on) => { if (!el) return; _sa(el, _A_SEL, String(on)); el.classList.toggle("text-foreground", on); el.classList.toggle("text-secondary-foreground", !on); };
+var _mkSel = (e, on) => e && (_sa(e, _A_SEL, "" + on), e.classList.toggle("text-foreground", on), e.classList.toggle("text-secondary-foreground", !on));
 var ob = panel.querySelector('[data-testid="orchestrator-effort-bar"]'), ot = !!(profile.isOrchestrator && profile.orchestratorTunable && !profile.locked), ao = !!(profile.isOrchestrator && !ot);
-var _sh = (e, h) => { _sa(e, "data-row-hidden", "" + h); _sa(e, "aria-hidden", "" + h); };
+var _sh = (e, h) => (_sa(e, "data-row-hidden", "" + h), _sa(e, "aria-hidden", "" + h));
 ot ? _sa(panel, _A_OT, "true") : panel.removeAttribute(_A_OT);
 ao ? _sa(panel, "data-ag-cs-orch-active", "1") : panel.removeAttribute("data-ag-cs-orch-active");
 _sh(activeRow, ao); _sh(ob, !ao);
@@ -1692,7 +1646,7 @@ _mkSel(sItem, !profile.isOrchestrator && (profile.modelOption?.label === sLabel 
 }
 }
 function _curProf() { return getActiveProfile(getLiveContext()); }
-function _syP() { try { win?.__agPrism?.sync?.(); } catch {} }
+function _syP() { try { win?.__agPrism?.sync?.(); win?.__agPrismPeriodicPicker?.onHostTriggerChanged?.(); } catch {} }
 var agSeatAdapter = {
 _read: function () { var p = _curProf(); return p && _isTrigLocked(doc, _resolveCurTrigger()) ? Object.assign({}, p, { locked: true }) : p; },
 get effortLevels() { return _curProf()?.levels || []; },
@@ -1710,19 +1664,19 @@ var curProf = getActiveProfile(ctx);
 if (curProf?.isOrchestrator && curProf.orchestratorTunable) {
 var opP = parseModelLabel(targetOpt.label);
 if (opP) _recEff(_orchEffMap, opP.base, opP.effort);
-_orchPlanOvr = targetOpt;
+_orchPlanOvr = targetOpt; _ovrTrig = curTrig;
 _commitAgOpt(ctx, targetOpt, true, true, curTrig);
 _withMut(() => { var np = resolveModelEffortProfile(ctx, _actOptOvr || ctx.selectedModel, _curEffMap(), targetOpt); _syncAgDom(ctx, np); _sySubs(activePanel, ctx, np); notifySeatListeners(); _syP(); });
 return;
 }
 var parsed = parseModelLabel(targetOpt.label);
 if (parsed) { _recEff(_effMap, parsed.base, parsed.effort); activeBaseOverride = parsed.base; }
-_actOptOvr = targetOpt;
+_actOptOvr = targetOpt; _ovrTrig = curTrig;
 _lastHostLbl = (ctx.selectedModel && ctx.selectedModel.label) || "";
 _orchPlanOvr = null;
 _commitAgOpt(ctx, targetOpt, false, true, curTrig);
 _withMut(function () {
-_syncAgDom(ctx, resolveModelEffortProfile(ctx, targetOpt, _curEffMap()));
+_syncAgDom(ctx, resolveModelEffortProfile(ctx, targetOpt, _curEffMap()), targetOpt);
 _syP();
 });
 },
@@ -1870,7 +1824,7 @@ m.setAttribute(_A_SUB, "1"); m.setAttribute(_A_L2, "1"); m.removeAttribute(_A_HP
 for (var w of ovs) if (w && w !== m) { w.setAttribute(_A_SUB, "1"); w.removeAttribute(_A_L3); w.removeAttribute(_A_HP); }
 } catch (e) {}
 function rAct(t) {
-if (_isTrigLocked(doc) || !t || typeof t.closest !== "function" || t.closest('button[aria-label="Edit Model"],a[href]')) return null;
+if (_isTrigLocked(doc, _resolveCurTrigger()) || !t || typeof t.closest !== "function" || t.closest('button[aria-label="Edit Model"],a[href]')) return null;
 var it = t.closest(_SUB_IT);
 if (!it || !m.contains(it)) it = t.closest("button,[tabindex]");
 if (!it || it === m || _isBox(it) || !m.contains(it) || _isDis(t, it)) return null;
@@ -1890,10 +1844,11 @@ function onCk(ev) {
 var a = rAct(ev.target);
 if (!a || (a.need && !_commitAgOpt(a.ctx, a.oo, false)) || !_commitAgOpt(a.ctx, a.po, true)) return;
 ev.preventDefault(); _stp(ev);
-activeBaseOverride = null; _actOptOvr = a.oo; _lastHostLbl = (a.ctx.selectedModel && a.ctx.selectedModel.label) || ""; _orchPlanOvr = a.po;
+var curTr = _resolveCurTrigger();
+activeBaseOverride = null; _actOptOvr = a.oo; _lastHostLbl = (a.ctx.selectedModel && a.ctx.selectedModel.label) || ""; _orchPlanOvr = a.po; _ovrTrig = curTr;
 _withMut(() => {
 var p = resolveModelEffortProfile(a.ctx, a.oo, _curEffMap(), a.po);
-_syncAgDom(a.ctx, p); _sySubDom(m, a.ctx, p); _sySubs(activePanel, a.ctx, p); notifySeatListeners(); _syP();
+_syncAgDom(a.ctx, p, a.need ? a.oo : null); _sySubDom(m, a.ctx, p); _sySubs(activePanel, a.ctx, p); notifySeatListeners(); _syP();
 });
 }
 var evs = [["pointerenter", onHv], ["pointerover", onHv], ["pointermove", onHv], ["mouseenter", onHv], ["mouseover", onHv], ["mousemove", onHv], ["keydown", onKd], ["pointerdown", onUp], ["mousedown", onMd], ["pointerup", onUp], ["mouseup", onUp], ["click", onCk]], i;
@@ -1960,7 +1915,7 @@ function _bindPnl(panel) {
 if (!panel || panel.__cesAgBound) return;
 panel.__cesAgBound = true;
 function rKeep(target) {
-if (_isTrigLocked(doc) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"]')) return null;
+if (_isTrigLocked(doc, _resolveCurTrigger()) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"]')) return null;
 var menuItem = target.closest('[role^="menuitem"]');
 if (_isDis(target, menuItem)) return null;
 var oe = target.closest(_S_MO) || (menuItem?.querySelector?.(_S_MO));
@@ -2011,13 +1966,14 @@ function onCkC(ev) {
 var act = rKeep(ev.target);
 if (!act || !_commitAgOpt(act.ctx, act.targetOption)) return;
 ev.preventDefault(); _stp(ev);
+var curTr = _resolveCurTrigger();
 activeBaseOverride = act.isOrch ? null : act.base;
-_actOptOvr = act.targetOption;
+_actOptOvr = act.targetOption; _ovrTrig = curTr;
 _lastHostLbl = (act.ctx.selectedModel && act.ctx.selectedModel.label) || "";
 _orchPlanOvr = null;
 _withMut(() => {
 var nextProf = resolveModelEffortProfile(act.ctx, act.targetOption, _curEffMap());
-_syncAgDom(act.ctx, nextProf); _sySubs(panel, act.ctx, nextProf); notifySeatListeners();
+_syncAgDom(act.ctx, nextProf, act.targetOption); _sySubs(panel, act.ctx, nextProf); notifySeatListeners(); _syP();
 });
 }
 var uTm = null, uEl = null, uOpenEl = null, uOk = false, uSyn = false, uTrk = false;
@@ -2199,9 +2155,10 @@ if (activeValueEl) { delete activeValueEl.__cesLastLabel; delete activeValueEl._
 _clrSibs(activePanel);
 if (activeMount) { activeMount.unmount(); activeMount = null; }
 if (activeSection && activeSection.parentNode) activeSection.parentNode.removeChild(activeSection);
-activeSection = activeRow = activeValueEl = activeHostEl = activePanel = activeBaseOverride = _actOptOvr = _orchPlanOvr = null;
+activeSection = activeRow = activeValueEl = activeHostEl = activePanel = activeBaseOverride = _actOptOvr = _orchPlanOvr = _ovrTrig = _mntTrig = null;
 }
-function _mntSec(panel, ctx) {
+function _mntSec(panel, ctx, mTrig) {
+_mntTrig = mTrig || _resolveCurTrigger();
 panel.classList.add("ces-ag-panel-enhanced");
 syncPanelShell(panel);
 _bindPnl(panel);
@@ -2267,8 +2224,12 @@ if (os) _setEffTxt(os, AG_EFFORT_LABELS[or] || or);
 }
 return;
 }
-var curLbl = ctx?.selectedModel?.label || "";
-if ((_actOptOvr || activeBaseOverride) && (!curLbl || (_actOptOvr && curLbl === _actOptOvr.label) || curLbl !== _lastHostLbl)) _actOptOvr = activeBaseOverride = null;
+var curLbl = ctx?.selectedModel?.label || "", curTr = _resolveCurTrigger();
+if (_ovrTrig && curTr && _ovrTrig !== curTr && (!_MS || !_MS.areLinkedTriggers(_ovrTrig, curTr, null, ctx, _rdAgFiber))) {
+_actOptOvr = activeBaseOverride = _orchPlanOvr = _ovrTrig = null;
+_lastHostLbl = curLbl;
+}
+if ((_actOptOvr || activeBaseOverride) && (!curLbl || (_actOptOvr && curLbl === _actOptOvr.label) || curLbl !== _lastHostLbl)) { _actOptOvr = activeBaseOverride = _ovrTrig = null; }
 _lastHostLbl = curLbl;
 if (_orchPlanOvr) {
 var effModel = _actOptOvr || ctx?.selectedModel, lp = ctx && _isOrch(effModel) ? _resOrch(ctx) : null;
@@ -2281,7 +2242,8 @@ if (ctx) _syncAgDom(ctx, getActiveProfile(ctx));
 return;
 }
 if (!_hasValidCtx(ctx)) { activeSection || activePanel ? _unmntSec() : _setReady(false); return; }
-if (activePanel !== panel || !activeSection || !panel.contains(activeSection)) { _unmntSec(); _mntSec(panel, ctx); }
+var trigChanged = Boolean(_mntTrig && curTr && _mntTrig !== curTr && (!_MS || !_MS.areLinkedTriggers(_mntTrig, curTr, null, ctx, _rdAgFiber)));
+if (activePanel !== panel || !activeSection || !panel.contains(activeSection) || trigChanged) { _unmntSec(); _mntSec(panel, ctx, curTr); }
 else {
 syncPanelShell(panel);
 _setTxt(activeSection.querySelector(".ces-ag-effort-title"), resolveEffortTitle(doc, win));
@@ -2300,7 +2262,7 @@ var rd=_orchDef(c),dp=rd&&parseModelLabel(rd.label),dE=dp&&_slug(dp.base)===_slu
 if(ot&&_okOpt(ot)&&or!==dE){lk={o:true,b:ob,t:ot,u:Date.now()+300};qM(()=>{if(!_isTrigLocked(doc))_commitAgOpt(c,ot,true,false);});}
 };
 onMC=(ev)=>{
-var t=ev?.target;if(!t?.closest||_isTrigLocked(doc)||_isDis(t))return;
+var t=ev?.target,cTr=_resolveCurTrigger();if(!t?.closest||_isTrigLocked(doc,cTr)||_isDis(t))return;
 if(t.closest(_S_EOPT+","+_S_OE)){lk=null;return;}
 if(t.closest('button[aria-label="Edit Model"],a[href]'))return;
 var oR=t.closest(_S_OR+"[data-model-base]");if(oR){qO(getLiveContext(),(oR.getAttribute("data-model-base")||"").trim());return;}
@@ -2319,7 +2281,7 @@ var b=(g.getAttribute("data-model-base")||g.textContent||"").trim();b=parseModel
 var r=b?_effMap.get(b):"",c=r?getLiveContext():null;if(!c)return;
 var cP=c.selectedModel&&!_isOrch(c.selectedModel)?parseModelLabel(c.selectedModel.label):null;if(cP?.base===b)return;
 var tgt=_luEff(c.effortIndex,b)?.get(r);
-if(tgt&&_okOpt(tgt)){lk={o:false,b,t:tgt,u:Date.now()+300};qM(()=>{if(_isTrigLocked(doc)){lk=null;return;}var lv=getLiveContext()||c;if(lv?.selectedModel?.label===tgt.label){lk=null;return;}_commitAgOpt(lv,tgt,false,false);});}
+if(tgt&&_okOpt(tgt)){lk={o:false,b,t:tgt,u:Date.now()+300};qM(()=>{var tr2=_resolveCurTrigger();if(_isTrigLocked(doc,tr2)){lk=null;return;}var lv=getLiveContext()||c;if(lv?.selectedModel?.label===tgt.label){lk=null;return;}_commitAgOpt(lv,tgt,false,false,tr2);});}
 };
 doc.addEventListener?.("click",onMC,true);
 }
@@ -2328,8 +2290,8 @@ var MO=opts.MutationObserver||win?.MutationObserver||(typeof MutationObserver===
 if(_isF(MO)){
 var cS=_AG_TRIG_SEL+","+_S_MP+',[role="menu"]',nS='[data-testid="autoscroll-viewport"],.toast-viewport,[data-testid="sidebar-split"]>div:first-child,aside,[data-hover-card-popup]';
 var oCfg={childList:true,subtree:true,characterData:false,attributes:true,attributeFilter:["aria-expanded","data-state","hidden","data-selected","disabled","aria-disabled","data-disabled"]};
-var oP=null,sR=trackedTrigger?.closest?.('[data-testid="composer"],.surface-composer-card,[data-ag-cs-conv-seat="1"],form')||doc.querySelector?.('.surface-composer-card');
-var bP=()=>{if(sR&&activePanel&&activePanel!==oP&&!sR.contains?.(activePanel)){oP=activePanel;try{observer.observe(activePanel,oCfg);}catch{}}};
+var oP=null,oS=new Set(),sR=trackedTrigger?.closest?.('[data-testid="composer"],.surface-composer-card,[data-ag-cs-conv-seat="1"],form')||doc.querySelector?.('.surface-composer-card');
+var bP=()=>{if(sR&&activePanel&&activePanel!==oP&&!sR.contains?.(activePanel)){oP=activePanel;try{observer.observe(activePanel,oCfg);}catch{}}_MS?.observeMultiSeats?.(doc,observer,oCfg,sR,oS,_mainTrigs);};
 observer=new MO((recs)=>{
 if(_intMut)return;
 if(Array.isArray(recs)&&recs.length){
@@ -2343,8 +2305,8 @@ else observer.observe(doc.body,oCfg);
 }
 return{
 stop:()=>{
-observer?.disconnect();observer=null;doc.removeEventListener?.("pointerdown",_trackTarget,_trackOpts);doc.removeEventListener?.("focusin",_trackTarget,_trackOpts);
-trackedTrigger=trackedPane=null;if(_lastTrigStateByDoc)_lastTrigStateByDoc.delete(doc);
+observer?.disconnect();observer=null;oS?.clear?.();doc.removeEventListener?.("pointerdown",_trackTarget,_trackOpts);doc.removeEventListener?.("focusin",_trackTarget,_trackOpts);
+trackedTrigger=trackedPane=_ovrTrig=_mntTrig=null;if(_lastTrigStateByDoc)_lastTrigStateByDoc.delete(doc);
 if(memOnly){if(onMC)doc.removeEventListener?.("click",onMC,true);lk=null;_clrSibs(doc);}else{_unmntSec();_clrAgDom(doc);}
 },
 rescan:scan,

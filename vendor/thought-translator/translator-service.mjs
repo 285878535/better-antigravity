@@ -971,6 +971,7 @@ export class ThoughtTranslatorService {
     this._proxyExecFileAsync = typeof opts.proxyExecFileAsync === 'function' ? opts.proxyExecFileAsync : null;
     this._proxyTlsOptions = opts.proxyTlsOptions || null;
     this._dnsLookup = typeof opts.dnsLookup === 'function' ? opts.dnsLookup : null;
+    this._networkInterfacesFn = typeof opts.networkInterfacesFn === 'function' ? opts.networkInterfacesFn : null;
     this._allowInsecureHttp = opts.allowInsecureHttp !== false;
     this._allowPrivateIp = opts.allowPrivateIp !== false;
     this._socks5HandshakeTimeoutMs = Number(opts.socks5HandshakeTimeoutMs) || 0;
@@ -1009,8 +1010,8 @@ export class ThoughtTranslatorService {
         return store.proxyMode || 'auto';
       },
       resolveProxy: (url, overrideOpts) => this._resolveProxyForUrlAsync(url, overrideOpts),
-      sendRequest: ({ url, init, channel, proxy, engine, routeId }) =>
-        this._requestMachineRoute({ url, init, channel, proxy, engine, routeId }),
+      sendRequest: ({ url, init, channel, proxy, engine, routeId, proxyMode }) =>
+        this._requestMachineRoute({ url, init, channel, proxy, engine, routeId, proxyMode }),
       readResponseTextBounded: (res, maxBytes) => this._readResponseTextBounded(res, maxBytes),
       composeAbortSignal: (ms, ext) => composeAbortSignal(ms, ext),
       redactText: (s) => redactSecrets(s),
@@ -1586,20 +1587,40 @@ export class ThoughtTranslatorService {
     }
   }
 
-  async _requestMachineRoute({ url, init = {}, channel = 'direct', proxy = null, engine = 'google', routeId = '' }) {
+  _resolveEffectiveProxyMode(overrideOpts = null) {
+    const store = this.loadStore();
+    if (overrideOpts && overrideOpts.proxyMode !== undefined && ['auto', 'custom', 'direct'].includes(overrideOpts.proxyMode)) {
+      return overrideOpts.proxyMode;
+    }
+    if (overrideOpts && typeof overrideOpts.customProxyUrl === 'string' && overrideOpts.customProxyUrl.trim()) {
+      return 'custom';
+    }
+    return store.proxyMode || 'auto';
+  }
+
+  async _requestMachineRoute({ url, init = {}, channel = 'direct', proxy = null, engine = 'google', routeId = '', proxyMode = '' }) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
     const useProxy = channel === 'proxy' && Boolean(proxy);
+    const effectiveProxyMode = proxyMode || this.loadStore().proxyMode || 'auto';
     const isSocks5h = Boolean(useProxy && proxy.protocol === 'socks5h:');
     const isSocks5Plain = Boolean(useProxy && proxy.protocol === 'socks5:');
     const skipDns = isSocks5h || (!isSocks5Plain && (this._hasCustomFetch || Boolean(this._machineTransport)) && !this._dnsLookup);
-    const safety = await verifyOutboundUrlSafety(url, { dnsLookup: this._dnsLookup, skipDnsLookup: skipDns, allowUnresolvedForProxy: useProxy, allowPrivateIp: this._allowPrivateIp });
+    const safety = await verifyOutboundUrlSafety(url, {
+      dnsLookup: this._dnsLookup,
+      skipDnsLookup: skipDns,
+      allowUnresolvedForProxy: useProxy,
+      allowPrivateIp: this._allowPrivateIp,
+      ...(!useProxy ? { proxyMode: effectiveProxyMode, networkInterfacesFn: this._networkInterfacesFn, platform: this._proxyPlatform || process.platform } : {}),
+    });
     if (this._machineTransport) return this._machineTransport({ url, init: safeInit, channel, proxy: useProxy ? proxy : null, engine, routeId });
     const pinnedIp = Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses[0] || '' : '';
     if (useProxy && !this._hasCustomFetch) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy));
     const directPin = pinnedIp && !isExplicitLoopbackHost(safety.host)
       ? pinnedIp
       : (safety?.loopback && net.isIP(safety.host) === 0 ? '127.0.0.1' : '');
-    if (!this._hasCustomFetch && directPin) return this._fetchPinnedDirect(url, safeInit, directPin);
+    if (!this._hasCustomFetch && directPin) {
+      return this._fetchPinnedDirect(url, safeInit, directPin, { allowTunFakeIp: Boolean(safety?.tunFakeIp) });
+    }
     if (!this.fetchImpl) throw new Error('Fetch unavailable in runtime');
     return this.fetchImpl(url, safeInit);
   }
@@ -1610,6 +1631,7 @@ export class ThoughtTranslatorService {
       const res = await fetchPinnedDirect(targetUrl, init, pinnedIp, {
         allowInsecureHttp: allowHttp,
         allowPrivateIp: this._allowPrivateIp,
+        allowTunFakeIp: reqOpts?.allowTunFakeIp === true,
         tlsOptions: this._proxyTlsOptions,
         maxResponseBytes: MAX_STREAM_BYTES,
       });
@@ -1623,19 +1645,23 @@ export class ThoughtTranslatorService {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
     const allowHttp = reqOpts?.allowInsecureHttp !== undefined ? Boolean(reqOpts.allowInsecureHttp) : this._allowInsecureHttp;
     const proxy = !this._hasCustomFetch ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
+    const effectiveProxyMode = this._resolveEffectiveProxyMode(proxyOverride);
     const isSocks5h = Boolean(proxy && proxy.protocol === 'socks5h:');
     const isSocks5Plain = Boolean(proxy && proxy.protocol === 'socks5:');
     const skipDns = isSocks5h || (!isSocks5Plain && this._hasCustomFetch && !this._dnsLookup);
     const safety = await verifyOutboundUrlSafety(url, {
       dnsLookup: this._dnsLookup, skipDnsLookup: skipDns,
       allowUnresolvedForProxy: Boolean(proxy), allowPrivateIp: this._allowPrivateIp,
+      ...(!proxy ? { proxyMode: effectiveProxyMode, networkInterfacesFn: this._networkInterfacesFn, platform: this._proxyPlatform || process.platform } : {}),
     });
     const pinnedIp = Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses[0] || '' : '';
     if (proxy) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy), { allowInsecureHttp: allowHttp });
     const directPin = pinnedIp && !isExplicitLoopbackHost(safety.host)
       ? pinnedIp
       : (safety?.loopback && net.isIP(safety.host) === 0 ? '127.0.0.1' : '');
-    if (!this._hasCustomFetch && directPin) return this._fetchPinnedDirect(url, safeInit, directPin, { allowInsecureHttp: allowHttp });
+    if (!this._hasCustomFetch && directPin) {
+      return this._fetchPinnedDirect(url, safeInit, directPin, { allowInsecureHttp: allowHttp, allowTunFakeIp: Boolean(safety?.tunFakeIp) });
+    }
     if (!this.fetchImpl) throw new Error('Fetch unavailable in runtime');
     return this.fetchImpl(url, safeInit);
   }
