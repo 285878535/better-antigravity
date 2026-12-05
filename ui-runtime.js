@@ -879,6 +879,12 @@ if (!q || isHidEl(q, lay, m)) return null;
 for (let c = q[K_PE]; c && c !== el; c = c[K_PE]) if (isHidEl(c, lay, m)) return null;
 return q;
 };
+const qsOpenMdl = (d) => {
+const ms = W.__agPrismModelSync;
+if (ms?.findOpenPanel) return ms.findOpenPanel(d || D, MODEL_PANEL_SEL);
+for (const p of qa(d || D, MODEL_PANEL_SEL)) if (p && !p.hidden && !ha(p, 'hidden') && !ha(p, 'inert') && ga(p, 'aria-hidden') !== 'true' && ga(p, 'data-state') !== 'closed') return p;
+return null;
+};
 const syncModelMenuRootAttrs = (panel) => {
 const h = de();
 if (panel) { h && setAttrIfChanged(h, 'data-ag-cs-model-menu', '1'); const ov = cl(panel, S_OVL); ov && setAttrIfChanged(ov, 'data-ag-cs-model-overlay', '1'); }
@@ -1118,7 +1124,7 @@ safe(() => { snCtl?.syncOverlays?.(); chg && snCtl?.invalidateRects?.(); });
 } else if (!measured?.cp) { hasSnowOff = false; safe(() => snCtl?.syncOverlays?.()); }
 if (!bc && hadCrabClearance) { clearCrabClearance(); ra(de(), A_TKO); }
 hadCrabClearance = mascotOn;
-if (!measured) syncModelMenuRootAttrs(qsD(MODEL_PANEL_SEL));
+if (!measured) syncModelMenuRootAttrs(qsOpenMdl(D));
 if (!primaryCard || cl(primaryCard, S_SUB)) tA(de(), A_TKO, false);
 const inHomeCtx = !!qsD(S_HM), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
 let primaryModelInfo = null;
@@ -1809,7 +1815,7 @@ if (hb) dirtyAddedRoots.add(el);
     const lo = (flags.f || flags.o) && isMotionStandardOrUltra() ? sc.measureNewLensOverlays?.() || [] : [];
     if (!ae && (flags.f || flags.c) && (flags.a || flags.s || flags.r || sw)) invCaretLay();
     const clList = !ae && (flags.f || flags.c) && isCaretOn() ? smoothCaretCtl.measureSnapshot?.(false, false) : null;
-    const mp = isFullSync || flags.c || flags.o ? qsD(MODEL_PANEL_SEL) : null;
+    const mp = isFullSync || flags.c || flags.o ? qsOpenMdl(D) : null;
     const mc = !!(flags.o) && (!!mp || hadModelPanelOpen);
     const cp = isFullSync || flags.c ? measureCrabClearanceAll(sw) : null;
     if (flags.f || flags.r || flags.c || flags.t) convAuraCtl.prime?.();
