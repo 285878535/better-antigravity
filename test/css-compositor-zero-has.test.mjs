@@ -424,6 +424,7 @@ test('5. style.css .agy-overlay button sizing rule uses zero :has(), skips palet
     ':not([data-testid="agy-stats-popup"])',
     ':not([data-testid^="agy-subagent-ctx-"])',
     ':not([data-testid="agy-subagent-open-btn"])',
+    ':not([role="switch"]):not([role="checkbox"],[aria-checked],[data-state],.rounded-full)',
     ':not(:is([data-testid="agy-context-popup"],[data-testid="agy-subagent-popover"],[data-testid="agy-stats-popup"]) :is(.agy-overlay-item,[role],button))',
   ]) {
     assert.ok(rawRuleLine.includes(requiredExcl), `style.css .agy-overlay rule missing exclusion: ${requiredExcl}`);
@@ -438,7 +439,12 @@ test('5. style.css .agy-overlay button sizing rule uses zero :has(), skips palet
     flatSel.includes(':not([data-testid="agy-context-popup"]):not([data-testid="agy-subagent-popover"]):not([data-testid="agy-stats-popup"])'),
     'flattened selector must exempt all 3 agy-powertools popup containers'
   );
-  assert.ok(flatSel.includes('button:not(.ces-knob):not([data-testid^="permissions-"]):not([data-testid^="agy-subagent-ctx-"]):not([data-testid="agy-subagent-open-btn"]):not([role="switch"])'), 'flattened selector must exempt agy-powertools subagent buttons and host [role="switch"] toggles');
+  assert.ok(
+    flatSel.includes(
+      'button:not(.ces-knob):not([data-testid^="permissions-"]):not([data-testid^="agy-subagent-ctx-"]):not([data-testid="agy-subagent-open-btn"]):not([role="switch"]):not([role="checkbox"],[aria-checked],[data-state],.rounded-full)'
+    ),
+    'flattened selector must exempt agy-powertools subagent buttons, host [role="switch"]/checkbox/aria-checked/data-state toggles, and .rounded-full circular icon buttons (PR #310)'
+  );
   assert.ok(
     flatSel.includes(':not(:is([data-testid="agy-context-popup"],[data-testid="agy-subagent-popover"],[data-testid="agy-stats-popup"]) :is(.agy-overlay-item,[role],button))'),
     'flattened selector must preserve all 3 agy-powertools descendant exclusions using explicit tags/attrs without universal *'
