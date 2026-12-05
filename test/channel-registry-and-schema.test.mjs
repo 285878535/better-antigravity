@@ -217,6 +217,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'visualAccents',
     'promptEnhancer',
     'contextGuard',
+    'hostPerf',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -571,10 +572,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 78 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 79 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 78, 'CONFIG_SCHEMA expected 78 keys');
+  assert.equal(allSchemaKeys.length, 79, 'CONFIG_SCHEMA expected 79 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -748,7 +749,7 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
     'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
     'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
-    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard',
+    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf',
   ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching

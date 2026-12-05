@@ -4162,11 +4162,11 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
     }
   }
 
-  // B) Backend retains all 14 DOCK_CATALOG_MODULES while System Modules UI renders only the 3 primary rail modules + standalone packs across locales with zero raw camelCase IDs
+  // B) Backend retains all 15 DOCK_CATALOG_MODULES while System Modules UI renders only the 3 primary rail modules + standalone packs across locales with zero raw camelCase IDs
   {
-    assert.equal(DOCK_CATALOG_MODULES.length, 14);
+    assert.equal(DOCK_CATALOG_MODULES.length, 15);
     const RAW_CAMEL_IDS = [
-      'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard',
+      'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'hostPerf',
       'periodicModelPicker', 'effortSlider', 'sidebarStudio', 'projectPartitions', 'omniViewer',
     ];
     const { doc, sandbox } = loadDockScripts([

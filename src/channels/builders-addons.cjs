@@ -121,6 +121,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     };
     const cleanupThought = () => {
       try { window.__agPrismThought?.destroy?.(); } catch {}
+      try { document.getElementById?.('ag-prism-thought-css')?.remove?.(); } catch {}
       try { document.querySelectorAll?.('[data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"]')?.forEach?.((el) => el.remove()); } catch {}
       try { delete window.__agPrismThought; } catch {}
       try { delete globalThis.__agPrismThought; } catch {}

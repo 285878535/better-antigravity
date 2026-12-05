@@ -605,7 +605,7 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   assert.deepEqual(catalog.modules.map(({ id }) => id), [
     'wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'effortSlider', 'telemetry',
     'sidebarStudio', 'projectPartitions', 'omniViewer',
-    'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard',
+    'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'hostPerf',
   ]);
   const initial = await picker();
   assert.equal(initial.group, 'embedded');

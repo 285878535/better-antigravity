@@ -1,4 +1,4 @@
-// 声明式多通道微内核注册表（全仓 24 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
+// 声明式多通道微内核注册表（全仓 25 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
 'use strict';
 
 const fs = require('fs');
@@ -70,7 +70,7 @@ const stdProbe = (hasKey, hashKey, g, extra = '') => [
   `${hashKey}: String(${gExpr(g)}?.__prismCodeHash || '')`,
 ];
 
-// 静态元数据清单（全部 24 条延迟/按需通道 Ch2~Ch24 唯一真相源）
+// 静态元数据清单（全部 25 条延迟/按需通道 Ch2~Ch26 唯一真相源）
 const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'omni', cacheFormat: 'minCode', channelNumber: 2, order: 20, tier: 'core', topLevelPack: true,
@@ -503,6 +503,16 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     defaultShouldEnable: (cfg) => cfg?.contextGuard === 'on' || cfg?.contextGuard === true,
     cfgSig: (cfg) => (cfg?.contextGuard === 'on' || cfg?.contextGuard === true ? `on:${String(cfg?.compactThreshold || '80')}:${resolveChannelLocaleSig(cfg)}` : 'off'),
   }),
+  defineSpec({
+    id: 'hostPerf', channelNumber: 26, order: 260, tier: 'runtime', topLevelPack: true,
+    label: 'Antigravity Host Performance Accelerator', configKeys: ['hostPerf', 'motionLevel', 'performanceMode'],
+    files: ['src/runtime/host-perf-accelerator.js'],
+    mountGlobal: '__agPrismHostPerf', respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 32 * 1024,
+    probeLines: stdProbe('hasHostPerf', 'hostPerfCodeHash', '__agPrismHostPerf', "!$g.getDebugState?.()?.destroyed && $g.getStatus?.()?.status !== 'destroyed'"),
+    fieldOverrides: { skippedField: 'hostPerfSkipped', cdpShouldFn: 'shouldEnableHostPerf', cdpBuildFn: 'buildHostPerfChannel', cdpRemoveConst: 'HOST_PERF_REMOVE_EXPRESSION' },
+    defaultShouldEnable: (cfg) => cfg?.hostPerf !== 'off' && cfg?.hostPerf !== false,
+    cfgSig: (cfg) => (cfg?.hostPerf === 'off' || cfg?.hostPerf === false ? 'off' : `on:${String(cfg?.motionLevel || 'ultra')}:${String(cfg?.performanceMode || 'balanced')}`),
+  }),
 ]);
 
 // 从唯一真相源自动派生：磁盘缓存键清单、缓存格式映射、Runtime 下沉通道 ID 清单
@@ -577,6 +587,7 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
     bindEntry('visualAccents', builders.shouldEnableVisualAccents, builders.buildVisualAccentsExpression),
     bindEntry('promptEnhancer', builders.shouldEnablePromptEnhancer, builders.buildPromptEnhancerChannel),
     bindEntry('contextGuard', builders.shouldEnableContextGuard, builders.buildContextGuardChannel),
+    bindEntry('hostPerf', builders.shouldEnableHostPerf, builders.buildHostPerfChannel),
   ]);
 
   const registryById = new Map(CHANNEL_REGISTRY.map((ch) => [ch.id, ch]));

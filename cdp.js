@@ -39,6 +39,7 @@ const { createRuntimeChannelBuilders } = require('./src/channels/builders-runtim
 const { createPrismDockChannelBuilders } = require('./src/channels/builders-prism-dock.cjs');
 const { createCh18Ch19ChannelBuilders } = require('./src/channels/builders-ch18-ch19.cjs');
 const { createCh23Ch24Builders } = require('./src/channels/builders-ch23-ch24.cjs');
+const { createCh26Builders } = require('./src/channels/builders-ch26.cjs');
 const { createMascotBondBuilder } = require('./src/channels/builders-mascot-bond.cjs');
 const { createChannelRegistry } = require('./src/channels/registry.cjs');
 
@@ -111,9 +112,10 @@ const prismDockBuilders = createPrismDockChannelBuilders({
 });
 const ch18Ch19Builders = createCh18Ch19ChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const ch23Ch24Builders = createCh23Ch24Builders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
+const ch26Builders = createCh26Builders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const mascotBondBuilders = createMascotBondBuilder({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const channelRegistry = createChannelRegistry({
-  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders, ...ch18Ch19Builders, ...ch23Ch24Builders, ...mascotBondBuilders },
+  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders, ...ch18Ch19Builders, ...ch23Ch24Builders, ...ch26Builders, ...mascotBondBuilders },
   readConfig: configStore.readConfig,
   teardownMap: teardown.CHANNEL_TEARDOWN_MAP,
 });
@@ -269,6 +271,7 @@ module.exports = {
   ...prismDockBuilders,
   ...ch18Ch19Builders,
   ...ch23Ch24Builders,
+  ...ch26Builders,
   ...mascotBondBuilders,
   ...publicChannelRegistry,
 };

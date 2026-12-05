@@ -186,6 +186,7 @@ const SWARM_I18N_REMOVE_EXPRESSION = `(() => {
 
 const THOUGHT_REMOVE_EXPRESSION = `(() => {
   try { window.__agPrismThought?.destroy?.(); } catch {}
+  try { document.getElementById?.('ag-prism-thought-css')?.remove?.(); } catch {}
   try { document.querySelectorAll?.('[data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"]')?.forEach?.((el) => el.remove()); } catch {}
   try { delete window.__agPrismThought; } catch {}
   try { delete globalThis.__agPrismThought; } catch {}
@@ -698,6 +699,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   visualAccents: VISUAL_ACCENTS_REMOVE_EXPRESSION,
   promptEnhancer: PROMPT_ENHANCER_REMOVE_EXPRESSION,
   contextGuard: CONTEXT_GUARD_REMOVE_EXPRESSION,
+  hostPerf: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
 });
 
 module.exports = {
@@ -727,5 +729,6 @@ module.exports = {
   VISUAL_ACCENTS_REMOVE_EXPRESSION,
   PROMPT_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_GUARD_REMOVE_EXPRESSION,
+  HOST_PERF_REMOVE_EXPRESSION: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };

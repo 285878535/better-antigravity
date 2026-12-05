@@ -81,6 +81,7 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
     const bootCfgJson = serializeJsonForEval({
       userBubbleStyle: cfg.userBubbleStyle || 'classic',
       permissionIconTone: cfg.permissionIconTone || 'off',
+      themeOverride: cfg.themeOverride || 'auto',
       palette: cfg.palette || 'obsidian',
       lightPreset: cfg.lightPreset || 'crystal',
       accentTone: cfg.accentTone || 'follow',

@@ -61,7 +61,7 @@
 To prevent channel collisions and core bundle bloat, every injected module is governed by [`src/channels/registry.cjs`](../src/channels/registry.cjs) as the single source of truth and enforced by [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs):
 
 - **Core Entry `Ch1` (Core Runtime)**: Hard ceiling **`< 390,000 B`** (W6 ratchet `<= 389,200 B`; `crystal-prism-core.js` resides in `Ch14`, current baseline `auto = 378,896 B`). Non-first-paint heavy modules must never be added to `Ch1`. *(主入口硬上限 `< 390,000 B`，严禁塞入非首屏重模块)*
-- **Allocated On-Demand / Deferred Channels (24 channels total: `Ch2`–`Ch20` (incl. `Ch4.5`, `Ch10.5`), `Ch22` (`visualAccents`), `Ch23` (`promptEnhancer`), & `Ch24` (`contextGuard`))**:
+- **Allocated On-Demand / Deferred Channels (25 channels total: `Ch2`–`Ch20` (incl. `Ch4.5`, `Ch10.5`), `Ch22` (`visualAccents`), `Ch23` (`promptEnhancer`), `Ch24` (`contextGuard`), & `Ch26` (`hostPerf`))**:
 
 | Channel | ID | Module Label | Tier | Primary Config Keys | Budget (`budgetBytes`) | Default State |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -89,6 +89,7 @@ To prevent channel collisions and core bundle bloat, every injected module is go
 | `Ch22` | `visualAccents` | Visual Accents (User Bubbles & Duotone Permission Icons) | `addon` | `userBubbleStyle`, `permissionIconTone` | `40,960 B` (`40 KB`) | `classic` / `off` (`0 B`) |
 | `Ch23` | `promptEnhancer` | Prompt Enhancer | `addon` | `promptEnhancer`, `hiddenDockTabs`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
 | `Ch24` | `contextGuard` | Context Guard & Auto-Compact | `addon` | `contextGuard`, `compactThreshold`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
+| `Ch26` | `hostPerf` | Antigravity Host Performance Accelerator | `runtime` | `hostPerf`, `motionLevel`, `performanceMode` | `32,768 B` (`32 KB`) | `on` (`0 B` when `off`) |
 
 ### `Ch18+` Reserved Channel Slot Registry / `Ch18+` 预留通道槽位表 & 准入规则
 
@@ -103,7 +104,9 @@ To prevent channel slot collisions across parallel backlog PRs and upcoming arch
 | `Ch22` | `visualAccents` | Core Team (`Allocated / Active`) | On-demand user bubble styles (`prism` / `aura`) & duotone flat permission icons (`duotone`); default `classic` + `off` = `0 B` *(按需气泡质感与双色棱镜权限图标，默认关闭态 `0 B`)* |
 | `Ch23` | `promptEnhancer` | `v1.0.9` Shipped / 已在 `v1.0.9` 实装 ([PR #118](https://github.com/RMvdesi/obsidian-prism/pull/118)) | Prompt enhancer on-demand channel; default `off` (`0 B`) *(提示词一键增强按需通道，已在 `v1.0.9` 实装，默认关闭态 `0 B`)* |
 | `Ch24` | `contextGuard` | `v1.0.9` Shipped / 已在 `v1.0.9` 实装 ([PR #141](https://github.com/RMvdesi/obsidian-prism/pull/141)) | Context guard & auto-compact shield; default `off` (`0 B`) *(上下文临界守护与自动压缩通道，已在 `v1.0.9` 实装，默认关闭态 `0 B`)* |
-| `Ch25+` | *TBD / 待议* | Queue / New RFCs | Reserved for future approved RFC channel reservations *(预留给后续已对齐 RFC 领号，待议)* |
+| `Ch25` | `composerDrafts` | Reserved / 预留槽位 | Reserved composer draft persistence slot *(输入框草稿持久化预留通道)* |
+| `Ch26` | `hostPerf` | Core Team (`Allocated / Active`) | Antigravity host performance accelerator (safe containment, IO offscreen pause, streaming turn offload); default `on` (`0 B` when `off`) *(宿主性能加速引擎：安全隔离、离屏动画休眠、长对话流式历史减载，关闭态 `0 B`)* |
+| `Ch27+` | *TBD / 待议* | Queue / New RFCs | Reserved for future approved RFC channel reservations *(预留给后续已对齐 RFC 领号，待议)* |
 
 1. **Issue / RFC First**: Any proposal touching **> 3 files** or adding a **`Ch18+` on-demand channel** **MUST first submit a GitHub Issue / RFC** to align on product necessity, Non-Goals, config keys, and byte budget before implementation, and receive an assigned channel slot from maintainers (see [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205)). *(先领号，再开工：>3 文件新功能或新增 `Ch18+` 通道须先提 Issue/RFC 对齐并领号)*
 2. **Pause Policy for Unaligned Large PRs**: Large feature PRs opened without prior direction alignment and slot reservation will be paused without a review schedule to protect architecture hygiene and maintainer bandwidth. *(未对齐大 PR 暂停评审且不承诺排期)*

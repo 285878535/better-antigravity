@@ -79,6 +79,8 @@
   const C_CK = 'ag-prism-thought-chunk';
   const C_TRG = 'ag-prism-thought-trigger-badge';
   const C_TRC = 'ag-prism-thought-trunc-badge';
+  const THOUGHT_STYLE_ID = 'ag-prism-thought-css';
+  const THOUGHT_CH5_CSS = `html[data-ag-cs-style] .${C_PH}:not([hidden]){display:inline-flex;align-items:center;gap:6px;padding:1px 8px;margin-bottom:5px;border-radius:999px;font-size:11.5px!important;line-height:18px!important;color:var(--secondary-foreground)!important;background:var(--ag-cs-pill-bg);border:1px solid var(--ag-cs-border-1)}`;
 
   const MAX_SAFE_THOUGHT_CHARS = 48000;
   const SAFE_TRUNCATE_BUDGET = 46000;
@@ -999,7 +1001,24 @@ trackedWaitPanels.delete(panel);
     return tagChanged;
   }
 
+  function ensureThoughtStyle() {
+    try {
+      const d = typeof document !== 'undefined' ? document : null;
+      if (!d?.head) return;
+      let el = d.getElementById?.(THOUGHT_STYLE_ID);
+      if (!el && d.createElement) {
+        el = d.createElement('style');
+        el.id = THOUGHT_STYLE_ID;
+        el.textContent = THOUGHT_CH5_CSS;
+        d.head.appendChild(el);
+      } else if (el && el.textContent !== THOUGHT_CH5_CSS) {
+        el.textContent = THOUGHT_CH5_CSS;
+      }
+    } catch {}
+  }
+
   function ensureInitialized() {
+    ensureThoughtStyle();
     loadLocalStorageCache();
     loadViewModePreference();
     const rootEl = docRoot();
@@ -1176,6 +1195,7 @@ trackedWaitPanels.delete(panel);
     qsa(`.${C_TRG}, [data-testid="prism-thought-general-config"]`).forEach((n) => n.remove());
     const rootEl = docRoot();
     ra(rootEl, 'data-ag-prism-thought-owner'); ra(rootEl, 'data-ag-prism-thought-view');
+    try { document.getElementById?.(THOUGHT_STYLE_ID)?.remove?.(); } catch {}
   }
 
   function isTriggerStreaming(btn) {

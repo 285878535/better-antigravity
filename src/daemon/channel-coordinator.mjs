@@ -179,6 +179,10 @@ export function computeSpecCfgSig(spec, cfg, exprHash = '') {
     if (spec.id === 'contextGuard') {
       return `${exprHash}:${cfg?.compactThreshold || '80'}`;
     }
+    if (spec.id === 'hostPerf') {
+      const base = typeof spec.cfgSig === 'function' ? spec.cfgSig(cfg) : 'on';
+      return exprHash ? `${base}:${exprHash}` : base;
+    }
     if (spec.tracksSkippedNonHost) {
       return exprHash;
     }
