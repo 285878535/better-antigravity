@@ -72,32 +72,32 @@
 /* Light mode locked OKLCH value ladder */
 :host([data-theme="light"]) {
   color-scheme: light;
-  --rail-bg: oklch(0.892 0.006 250);
-  --dock-bg: oklch(0.945 0.004 250 / 0.90);
-  --dock-solid: oklch(0.945 0.004 250);
-  --group-bg: oklch(0.990 0.002 250 / 0.94);
-  --group-hover: oklch(0.976 0.004 250 / 0.98);
-  --recessed: oklch(0.905 0.006 250);
-  --recessed-focus: oklch(0.888 0.008 250);
+  --rail-bg: oklch(0.934 0.007 248);
+  --dock-bg: oklch(0.962 0.005 248 / 0.92);
+  --dock-solid: oklch(0.962 0.005 248);
+  --group-bg: oklch(0.996 0.002 250 / 0.96);
+  --group-hover: oklch(0.984 0.004 248 / 0.98);
+  --recessed: oklch(0.938 0.006 248);
+  --recessed-focus: oklch(0.924 0.008 248);
 
-  --ink-primary: oklch(0.195 0.008 255);
-  --ink-secondary: oklch(0.340 0.008 255);
-  --ink-muted: oklch(0.455 0.010 255);
-  --ink-on-accent: oklch(0.985 0.003 250);
+  --ink-primary: oklch(0.190 0.010 255);
+  --ink-secondary: oklch(0.335 0.010 255);
+  --ink-muted: oklch(0.450 0.012 255);
+  --ink-on-accent: oklch(0.990 0.002 250);
 
-  --seg-active-bg: oklch(0.996 0.001 250);
-  --seg-active-ink: oklch(0.195 0.008 255);
-  --seg-active-shadow: 0 1px 3px oklch(0.20 0.01 250 / 0.12), inset 0 1px 0 oklch(1 0 0 / 0.8);
+  --seg-active-bg: oklch(0.999 0.001 250);
+  --seg-active-ink: oklch(0.190 0.010 255);
+  --seg-active-shadow: 0 1px 2px oklch(0.22 0.015 250 / 0.10), 0 0 0 1px oklch(0.22 0.012 250 / 0.07), inset 0 1px 0 oklch(1 0 0 / 0.92);
 
-  --accent: oklch(0.35 0.08 242);
-  --accent-soft: oklch(0.38 0.08 242 / 0.13);
-  --accent-edge: oklch(0.38 0.09 242 / 0.85);
+  --accent: oklch(0.46 0.15 256);
+  --accent-soft: oklch(0.48 0.14 256 / 0.11);
+  --accent-edge: oklch(0.48 0.15 256 / 0.82);
   --prism-blade: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, oklch(0.68 0.17 228) 45%, oklch(0.72 0.16 292) 100%);
   --prism-blade-glow: oklch(0.70 0.16 238 / 0.55);
   --prism-top-sheen: linear-gradient(90deg, transparent 4%, oklch(0.72 0.16 226 / 0.85) 30%, rgba(255, 255, 255, 0.95) 50%, oklch(0.70 0.17 290 / 0.85) 70%, transparent 96%);
   --sheen-opacity: 0.64;
-  --hairline: oklch(0.22 0.008 255 / 0.075);
-  --hairline-strong: oklch(0.22 0.008 255 / 0.14);
+  --hairline: oklch(0.22 0.010 255 / 0.085);
+  --hairline-strong: oklch(0.22 0.010 255 / 0.15);
 
   --danger: oklch(0.48 0.17 24);
   --danger-soft: oklch(0.52 0.16 24 / 0.12);
@@ -106,8 +106,8 @@
   --warn: oklch(0.48 0.12 75);
   --warn-soft: oklch(0.54 0.12 75 / 0.14);
 
-  --dock-shadow: 0 20px 54px oklch(0.25 0.015 250 / 0.16), -1px 0 0 oklch(0.30 0.01 250 / 0.08);
-  --dock-blur: blur(18px) saturate(1.08);
+  --dock-shadow: 0 20px 54px oklch(0.25 0.015 250 / 0.15), -1px 0 0 oklch(0.28 0.012 250 / 0.10);
+  --dock-blur: blur(18px) saturate(1.10);
 }
 
 /* Accent palettes aligned 1:1 with host style.css accentTone (follow|cobalt|iris|amber|mono) */
@@ -195,11 +195,21 @@
 /* Light paper tint (crystal default | alabaster warm paper) */
 :host([data-theme="light"][data-light-paper="alabaster"]),
 :host([data-theme="light"][data-light-paper="warm"]) {
-  --rail-bg: oklch(0.896 0.009 82);
-  --dock-bg: oklch(0.948 0.007 82 / 0.90);
-  --dock-solid: oklch(0.948 0.007 82);
-  --group-bg: oklch(0.990 0.005 82 / 0.94);
-  --recessed: oklch(0.908 0.009 82);
+  --rail-bg: oklch(0.928 0.012 80);
+  --dock-bg: oklch(0.958 0.009 80 / 0.92);
+  --dock-solid: oklch(0.958 0.009 80);
+  --group-bg: oklch(0.994 0.005 80 / 0.96);
+  --group-hover: oklch(0.982 0.008 80 / 0.98);
+  --recessed: oklch(0.934 0.011 80);
+  --recessed-focus: oklch(0.918 0.014 80);
+  --hairline: oklch(0.26 0.016 70 / 0.09);
+  --hairline-strong: oklch(0.26 0.018 70 / 0.16);
+}
+:host([data-theme="light"][data-light-paper="alabaster"][data-accent="follow"]),
+:host([data-theme="light"][data-light-paper="warm"][data-accent="follow"]) {
+  --accent: oklch(0.47 0.13 42);
+  --accent-soft: oklch(0.47 0.13 42 / 0.12);
+  --accent-edge: oklch(0.47 0.14 42 / 0.80);
 }
 
 /* Dual-mood darkroom shift when Wallpaper Studio tab is active */
@@ -210,10 +220,10 @@
   --recessed: oklch(0.118 0.005 260);
 }
 :host([data-theme="light"]) .prism-dock[data-active-tab="wallpaper"] {
-  --dock-bg: oklch(0.934 0.005 250 / 0.92);
-  --dock-solid: oklch(0.934 0.005 250);
-  --group-bg: oklch(0.984 0.003 250 / 0.94);
-  --recessed: oklch(0.896 0.006 250);
+  --dock-bg: oklch(0.952 0.006 248 / 0.94);
+  --dock-solid: oklch(0.952 0.006 248);
+  --group-bg: oklch(0.992 0.003 250 / 0.96);
+  --recessed: oklch(0.928 0.007 248);
 }
 
 /* Performance / solid glass degradation */

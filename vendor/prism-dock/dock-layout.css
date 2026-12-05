@@ -251,6 +251,8 @@
 }
 .rail-btn:hover { background: var(--group-bg); color: var(--ink-primary); }
 .rail-btn.is-active { background: var(--accent-soft); color: var(--ink-primary); }
+:host([data-theme="light"]) .dock-rail { border-left: 1px solid var(--hairline); }
+:host([data-theme="light"]) .rail-btn.is-active { background: var(--seg-active-bg); color: var(--accent); box-shadow: 0 1px 3px oklch(0.22 0.015 250 / 0.10), inset 0 0 0 1px var(--hairline); }
 
 /* 2px cool prism edge blade on left side of active rail icon */
 .rail-btn.is-active::before {
@@ -346,7 +348,16 @@
   border-radius: var(--radius-control);
   background: var(--recessed);
   min-width: 0;
-  transition: background 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+:host([data-theme="light"]) .dock-search-wrap {
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 2px oklch(0.22 0.015 250 / 0.04);
+}
+:host([data-theme="light"]) .dock-search-wrap:focus-within {
+  background: var(--seg-active-bg);
+  border-color: var(--accent-edge);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .dock-search-input {
   flex: 1 1 auto;
@@ -388,6 +399,9 @@
 }
 .modified-pill:hover,
 .modified-pill.is-active { background: var(--accent); color: var(--ink-on-accent); }
+:host([data-theme="light"]) .modified-pill { color: var(--accent); font-weight: 500; box-shadow: inset 0 0 0 1px var(--accent-soft); }
+:host([data-theme="light"]) .modified-pill:hover,
+:host([data-theme="light"]) .modified-pill.is-active { color: var(--ink-on-accent); box-shadow: none; }
 .modified-pill.is-hidden { display: none; }
 
 /* Main scroll canvas & value-grouped sections (zero hard-bordered card walls) */
@@ -415,6 +429,13 @@
   background: var(--group-bg); border-radius: var(--radius-group); padding: 15px 16px;
   display: flex; flex-direction: column; gap: 13px; min-width: 0;
   transition: background 180ms ease, opacity 180ms ease;
+}
+:host([data-theme="light"]) .dock-group,
+:host([data-theme="light"]) .prism-group,
+:host([data-theme="light"]) .dock-card,
+:host([data-theme="light"]) .prism-card {
+  border: 1px solid var(--hairline);
+  box-shadow: 0 1px 2px oklch(0.22 0.015 250 / 0.05), inset 0 1px 0 oklch(1 0 0 / 0.88);
 }
 .prism-card-featured { box-shadow: inset 0 0 0 1px var(--accent-soft); }
 .dock-group.is-highlight-flash, .dock-card.is-highlight-flash, .prism-card.is-highlight-flash { animation: groupFlash 1100ms var(--ease-dock); }
