@@ -516,7 +516,7 @@ test('4. End-to-end Dock UI roundtrip: AI translation/cache/diagnose/suggester, 
     assert.equal(dock.getState().config.ambientIntensity, '0');
     assert.equal(dock.getState().config.smoothCaret, false);
 
-    // C2) Workspace -> Models & Input -> Interaction & Reading: inlineDiff binary switch toggles 'on' <-> 'off'
+    // C2) Workspace -> Models & Input -> Interaction & Reading: inlineDiff & strictInputFocus binary switches toggle 'on' <-> 'off'
     dock.switchTab('workspace', 'models');
     await new Promise((r) => setTimeout(r, 20));
     const inlineDiffRow = mainEl.querySelector('[data-prism-key="inlineDiff"]');
@@ -529,7 +529,17 @@ test('4. End-to-end Dock UI roundtrip: AI translation/cache/diagnose/suggester, 
     inlineDiffSw.click();
     assert.equal(dock.getState().config.inlineDiff, 'on', 'Clicking inlineDiff switch again must patch inlineDiff=on');
 
-    // D) Topbar search direct routing for all 7 new search keywords + inlineDiff
+    const strictFocusRow = mainEl.querySelector('[data-prism-key="strictInputFocus"]');
+    assert.ok(strictFocusRow, 'Workspace models subtab must render strictInputFocus switch row');
+    const strictFocusSw = strictFocusRow.querySelector('[role="switch"]');
+    assert.ok(strictFocusSw, 'strictInputFocus row must contain a switch control');
+    assert.equal(strictFocusSw.getAttribute('aria-checked'), 'true', 'strictInputFocus must default to on');
+    strictFocusSw.click();
+    assert.equal(dock.getState().config.strictInputFocus, 'off', 'Clicking strictInputFocus switch must patch strictInputFocus=off');
+    strictFocusSw.click();
+    assert.equal(dock.getState().config.strictInputFocus, 'on', 'Clicking strictInputFocus switch again must patch strictInputFocus=on');
+
+    // D) Topbar search direct routing for all 7 new search keywords + inlineDiff + strictInputFocus
     const searchInp = shadow.querySelector('.dock-search-input');
     const searchTargets = [
       ['工具调用翻译', 'ai', ''],
@@ -540,6 +550,7 @@ test('4. End-to-end Dock UI roundtrip: AI translation/cache/diagnose/suggester, 
       ['还原归档', 'system', 'general'],
       ['场景预设', 'appearance', ''],
       ['行内差异预览', 'workspace', 'models'],
+      ['输入框防自动抢焦点', 'workspace', 'models'],
     ];
     for (const [qStr, expTab, expSub] of searchTargets) {
       searchInp.value = qStr;

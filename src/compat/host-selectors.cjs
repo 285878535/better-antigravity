@@ -308,6 +308,10 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   holidayFrostDismissButton: '[data-testid="holiday-frost-dismiss-button"]',
   conversationNavigator: '[data-testid="conversation-navigator"]',
   voiceLivePill: '[data-testid="voice-live-pill"]',
+  // W11-U2 strictInputFocus 输入框与发送按钮锚点（@host-compat）
+  composerContainer: '[data-testid="agent-input-box"], [data-testid="composer-editor"], [data-testid="subagent-tab-composer"], .surface-composer-card, .agy-composer, .surface-composer, #antigravity\\.agentSidePanelInputBox',
+  composerInputTargets: '[data-testid="composer-editor"] [contenteditable="true"], [data-testid="composer-editor"] textarea, [data-testid="composer-editor"] input, [data-testid="agent-input-box"] [contenteditable="true"], [data-testid="agent-input-box"] textarea, [data-testid="agent-input-box"] input, [data-testid="subagent-tab-composer"] [contenteditable="true"], [data-testid="subagent-tab-composer"] textarea, [data-testid="subagent-tab-composer"] input, .surface-composer-card [contenteditable="true"], .surface-composer-card textarea, .surface-composer-card input, .agy-composer [contenteditable="true"], .agy-composer textarea, .agy-composer input, .surface-composer [contenteditable="true"], .surface-composer textarea, .surface-composer input, .ProseMirror[contenteditable="true"], #antigravity\\.agentSidePanelInputBox',
+  composerSendButtons: '[data-testid="input-send-button"], [data-testid="send-button"], [data-testid="agent-input-box"] button[type="submit"], [data-testid="composer-editor"] button[type="submit"], [data-testid="subagent-tab-composer"] button[type="submit"], .surface-composer-card button[type="submit"], .agy-composer button[type="submit"], .surface-composer button[type="submit"]',
 });
 
 module.exports = {

@@ -77,5 +77,6 @@
   "storageGuard": "on",
   "hostPerf": "on",
   "composerDrafts": "off",
-  "inlineDiff": "on"
+  "inlineDiff": "on",
+  "strictInputFocus": "on"
 }
