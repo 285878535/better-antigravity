@@ -42,6 +42,7 @@ const RUNTIME_PARTS = [
   'src/runtime/titlebar-overlay.js',
   'src/runtime/holiday-snow-enhancer.js',
   'src/runtime/ripple-worker.js',
+  'src/runtime/strict-input-focus.js',
   'i18n-core.js',
   'animated-icons.js',
   'motion-engine.js',

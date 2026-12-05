@@ -61,7 +61,7 @@
 To prevent channel collisions and core bundle bloat, every injected module is governed by [`src/channels/registry.cjs`](../src/channels/registry.cjs) as the single source of truth and enforced by [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs):
 
 - **Core Entry `Ch1` (Core Runtime)**: Hard ceiling **`< 390,000 B`** (W6 ratchet `<= 389,200 B`; `crystal-prism-core.js` resides in `Ch14`, current baseline `auto = 378,896 B`). Non-first-paint heavy modules must never be added to `Ch1`. *(主入口硬上限 `< 390,000 B`，严禁塞入非首屏重模块)*
-- **Allocated On-Demand / Deferred Channels (25 channels total: `Ch2`–`Ch20` (incl. `Ch4.5`, `Ch10.5`), `Ch22` (`visualAccents`), `Ch23` (`promptEnhancer`), `Ch24` (`contextGuard`), & `Ch26` (`hostPerf`))**:
+- **Allocated On-Demand / Deferred Channels (26 channels total: `Ch2`–`Ch20` (incl. `Ch4.5`, `Ch10.5`), `Ch22` (`visualAccents`), `Ch23` (`promptEnhancer`), `Ch24` (`contextGuard`), `Ch25` (`composerDrafts`), & `Ch26` (`hostPerf`))**:
 
 | Channel | ID | Module Label | Tier | Primary Config Keys | Budget (`budgetBytes`) | Default State |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ To prevent channel collisions and core bundle bloat, every injected module is go
 | `Ch4` | `hostI18n` | Host UI Localization | `i18n` | `hostLocalization`, `language` | `573,440 B` (`560 KB`) | `auto` (on-demand) |
 | `Ch4.5` | `swarmI18n` | Swarm Board Localization (`oopif-swarm`) | `i18n` | `hostLocalization`, `language` | `49,152 B` (`48 KB`) | `auto` (on-demand) |
 | `Ch5` | `thought` | Thought Stream Translator | `addon` | `thoughtTranslate`, `thoughtTrigger`, `thoughtView` | `163,840 B` (`160 KB`) | `off` |
-| `Ch6` | `inlineDiff` | Inline Diff Preview | `core` | — | `57,344 B` (`56 KB`) | `on` |
+| `Ch6` | `inlineDiff` | Inline Diff Preview | `core` | `inlineDiff` | `57,344 B` (`56 KB`) | `on` |
 | `Ch7` | `wallpaper` | Background Wallpaper Studio | `studio` | — | `65,536 B` (`64 KB`) | On-demand mount |
 | `Ch8` | `periodicPicker` | Periodic Model Picker (2D default / 3D optional) | `studio` | `periodicModelPicker` | `839,680 B` (`820 KB`) | `on` (`standard` 2D) |
 | `Ch9` | `settings` | Settings Panel & Full Locales (`on-demand-rpc`) | `addon` | `language`, `performanceMode`, `homeGlow`, `projectPartitions`, etc. | `512,000 B` (`500 KB`) | Modal on-demand |
@@ -89,6 +89,7 @@ To prevent channel collisions and core bundle bloat, every injected module is go
 | `Ch22` | `visualAccents` | Visual Accents (User Bubbles & Duotone Permission Icons) | `addon` | `userBubbleStyle`, `permissionIconTone` | `40,960 B` (`40 KB`) | `classic` / `off` (`0 B`) |
 | `Ch23` | `promptEnhancer` | Prompt Enhancer | `addon` | `promptEnhancer`, `hiddenDockTabs`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
 | `Ch24` | `contextGuard` | Context Guard & Auto-Compact | `addon` | `contextGuard`, `compactThreshold`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
+| `Ch25` | `composerDrafts` | Composer Draft Persistence | `addon` | `composerDrafts`, `language` | `32,768 B` (`32 KB`) | `off` (`0 B`) |
 | `Ch26` | `hostPerf` | Antigravity Host Performance Accelerator | `runtime` | `hostPerf`, `motionLevel`, `performanceMode` | `32,768 B` (`32 KB`) | `on` (`0 B` when `off`) |
 
 ### `Ch18+` Reserved Channel Slot Registry / `Ch18+` 预留通道槽位表 & 准入规则
@@ -104,7 +105,7 @@ To prevent channel slot collisions across parallel backlog PRs and upcoming arch
 | `Ch22` | `visualAccents` | Core Team (`Allocated / Active`) | On-demand user bubble styles (`prism` / `aura`) & duotone flat permission icons (`duotone`); default `classic` + `off` = `0 B` *(按需气泡质感与双色棱镜权限图标，默认关闭态 `0 B`)* |
 | `Ch23` | `promptEnhancer` | `v1.0.9` Shipped / 已在 `v1.0.9` 实装 ([PR #118](https://github.com/RMvdesi/obsidian-prism/pull/118)) | Prompt enhancer on-demand channel; default `off` (`0 B`) *(提示词一键增强按需通道，已在 `v1.0.9` 实装，默认关闭态 `0 B`)* |
 | `Ch24` | `contextGuard` | `v1.0.9` Shipped / 已在 `v1.0.9` 实装 ([PR #141](https://github.com/RMvdesi/obsidian-prism/pull/141)) | Context guard & auto-compact shield; default `off` (`0 B`) *(上下文临界守护与自动压缩通道，已在 `v1.0.9` 实装，默认关闭态 `0 B`)* |
-| `Ch25` | `composerDrafts` | Reserved / 预留槽位 | Reserved composer draft persistence slot *(输入框草稿持久化预留通道)* |
+| `Ch25` | `composerDrafts` | Core Team (`Allocated / Active`, Issue #260) | Composer draft persistence across restarts; default `off` (`0 B`) *(输入框未发送草稿跨重启保存按需通道，默认关闭态 `0 B`)* |
 | `Ch26` | `hostPerf` | Core Team (`Allocated / Active`) | Antigravity host performance accelerator (safe containment, IO offscreen pause, streaming turn offload); default `on` (`0 B` when `off`) *(宿主性能加速引擎：安全隔离、离屏动画休眠、长对话流式历史减载，关闭态 `0 B`)* |
 | `Ch27+` | *TBD / 待议* | Queue / New RFCs | Reserved for future approved RFC channel reservations *(预留给后续已对齐 RFC 领号，待议)* |
 

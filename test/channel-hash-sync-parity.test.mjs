@@ -1,4 +1,4 @@
-// 全 24 通道哈希提取一致性、子通道复用防连锁重绘与 Dock 空同步/模块页缓存防闪烁回归单测
+// 全 26 通道哈希提取一致性、子通道复用防连锁重绘与 Dock 空同步/模块页缓存防闪烁回归单测
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -47,6 +47,7 @@ const ALL_ENABLED_CFG = Object.freeze({
   customCss: 'on',
   promptEnhancer: 'on',
   contextGuard: 'on',
+  composerDrafts: 'on',
   hostPerf: 'on',
 });
 
@@ -235,8 +236,8 @@ function makeHostVmSandbox(extra = {}) {
   return { doc, sandbox, ctx, cleanup };
 }
 
-test('1. All 25 CHANNEL_REGISTRY channels (+ periodicStub & mascotBondCore) extract exact codeHash without sha256 fallback and match runtime probe', () => {
-  assert.equal(cdp.CHANNEL_REGISTRY.length, 25, 'Expected all 25 registered channels');
+test('1. All 26 CHANNEL_REGISTRY channels (+ periodicStub & mascotBondCore) extract exact codeHash without sha256 fallback and match runtime probe', () => {
+  assert.equal(cdp.CHANNEL_REGISTRY.length, 26, 'Expected all 26 registered channels');
 
   const extractedById = new Map();
   const exprById = new Map();

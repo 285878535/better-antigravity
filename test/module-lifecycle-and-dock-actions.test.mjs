@@ -986,6 +986,7 @@ test('config-reset preserves v2 FRE defaults for configVersion>=2 and supports C
     permissionIconTone: 'duotone',
     promptEnhancer: 'on',
     contextGuard: 'on',
+    composerDrafts: 'on',
     hiddenDockTabs: '',
     features: { wallpaper: true, mascot: true, ai: true, dockWidthPx: 460 },
   };
@@ -1025,6 +1026,7 @@ test('config-reset preserves v2 FRE defaults for configVersion>=2 and supports C
     permissionIconTone: 'duotone',
     promptEnhancer: 'on',
     contextGuard: 'on',
+    composerDrafts: 'on',
   };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(currentCfg, null, 2), 'utf8');
 
@@ -1034,6 +1036,7 @@ test('config-reset preserves v2 FRE defaults for configVersion>=2 and supports C
     ['visualAccents', 'userBubbleStyle', 'classic', 'aura'],
     ['promptEnhancer', 'promptEnhancer', 'off', 'on'],
     ['contextGuard', 'contextGuard', 'off', 'on'],
+    ['composerDrafts', 'composerDrafts', 'off', 'on'],
   ]) {
     const dis = await executePrismDockAction('module-disable', { id: modId }, ctx);
     assert.equal(dis.ok, true, `disable ${modId}`);

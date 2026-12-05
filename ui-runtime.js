@@ -106,6 +106,7 @@ for (const k of BT_KEYS) out[k] = out[k] !== false && out[k] !== 'off';
 for (const k of ['chatFontCustom', 'codeFontCustom']) out[k] = isS(out[k]) ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
 for (const k of ONOFF_STR_KEYS.slice(2, 4)) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
 out.periodicModelPicker = normPeriodicPicker(out.periodicModelPicker);
+out.strictInputFocus = out.strictInputFocus === 'off' || out.strictInputFocus === false ? 'off' : 'on';
 for (const s of spB('lightPreset:alabaster:crystal;darkAuraStyle:neon:prism;thoughtTrigger:expand:preload;scrollBottomMotion:instant:smooth;thoughtView:bilingual:immersive;linkTarget:external:builtin;updateChannel:beta:stable;telemetryQuotaMode:both:compact', ';')) { const [k, a, b] = spB(s, ':'); out[k] = out[k] === a ? a : b; }
 const mig = (v) => { const t = isS(v) ? v.trim() : ''; return !t ? '' : /^(?:yue(?:$|[-_])|zh[-_]yue$|.*cantonese)/i.test(t) ? 'zh-CN' : t; };
 const rawLang = mig(out.language !== 'auto' && out.language) || mig(out.lang !== 'auto' && out.lang);
@@ -127,6 +128,7 @@ if ('periodicModelPicker' in patch) patch.periodicModelPicker = normPeriodicPick
 for (const k of BF_KEYS) if (isS(patch[k])) patch[k] = patch[k] === 'on' || patch[k] === 'true';
 for (const k of BT_KEYS) if (isS(patch[k])) patch[k] = patch[k] !== 'off' && patch[k] !== 'false';
 for (const k of ONOFF_STR_KEYS) if (typeof patch[k] === 'boolean') patch[k] = patch[k] ? 'on' : 'off';
+if ('strictInputFocus' in patch && typeof patch.strictInputFocus === 'boolean') patch.strictInputFocus = patch.strictInputFocus ? 'on' : 'off';
 return patch;
 };
 
@@ -203,6 +205,7 @@ for (const [a, b, boolStr] of ALIAS_PAIRS) if (key === a && b in base && !(a in 
 if (incS(spB('sidebarCompact|smoothCaret|contextMenu'), key) && isS(base[key])) return [key, value ? 'on' : 'off'];
 if (key === 'periodicModelPicker') return [key, normPeriodicPicker(value)];
 if (incS(ONOFF_STR_KEYS, key) && typeof value === 'boolean') return [key, value ? 'on' : 'off'];
+if (key === 'strictInputFocus' && typeof value === 'boolean') return [key, value ? 'on' : 'off'];
 if (key === 'palette' && value === 'claude') return ['palette', 'warm'];
 if (key === 'mascot') return ['mascot', value === 'dual' ? 'crab' : value];
 return [key, value];
@@ -762,6 +765,15 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 
 const markRim = (d) => prismRimCtl.markDirty?.(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
 const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffPal(), lightPreset: getLightPreset(), teardown: td }));
+let strictFocusCtl = null;
+const isStrictInputFocusOn = () => cfg.strictInputFocus !== 'off' && cfg.strictInputFocus !== false;
+const syncStrictInputFocus = (active = !destroyed) => safe(() => {
+  const on = Boolean(active && isStrictInputFocusOn());
+  if (strictFocusCtl) { if (strictFocusCtl.isEnabled?.() !== on) strictFocusCtl.setEnabled?.(on); return; }
+  if (!on) return;
+  const api = wMod('__agPrismStrictInputFocus');
+  if (isFn(api?.mountStrictInputFocus)) strictFocusCtl = api.mountStrictInputFocus({ win: W, doc: D, enabled: true });
+});
 const syncSnowEnh = () => {
 const cur = wp('SnowEnhancer');
 if (destroyed) return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);
@@ -1885,6 +1897,7 @@ const runSync = (forceFull = false) => {
     const deferRoutePostSync = !effectiveFull && routeJumped && !deferHeavyConvWork && perfStats.syncCount > 0 && isFn(getDomBus()?.scheduleTask);
     const { f, r, c, l, o, t, s, g, a, b, m, tk, cf } = flags, frc = !!(f || r || c);
     runGuardedMut(() => {
+      syncStrictInputFocus(true);
       applyRootAttrs(effectiveFull);
       if (actualRouteJump) {
         raCs('stage-glide|sonar|caustic');
@@ -2456,6 +2469,7 @@ evOp(D, false, DOC_LISTENERS);
 if (isFn(W.removeEventListener)) evOp(W, false, WIN_LISTENERS);
 dstr(pbInst); pbInst = null;
 dstr(hostEnhancerCtl); modelGlyphCtl.teardownCrystalMount?.();
+safe(() => { strictFocusCtl?.destroy?.(); strictFocusCtl = null; });
 const cln = gCln();
 if (isA(cln)) { const idx = cln.indexOf(teardownCore); if (idx >= 0) cln.splice(idx, 1); }
 };
@@ -2501,6 +2515,7 @@ syncMotionSpringTokens();
 restartPollTimer();
 if (!hasFoc()) onWinBlur();
 ensureHooks(true);
+syncStrictInputFocus(true);
 markAllDirty();
 runSync(true);
 if (homeStudioCtl.wasHero() && isStudioHome()) refUsage();
@@ -2520,6 +2535,7 @@ if(!pL){baseCfg={...baseCfg,...cn};if(n.binding!==undefined)baseCfg.binding=n.bi
 cfg=loadSettings(baseCfg,ff?null:cn,ff,pL);
 }else cfg=loadSettings(baseCfg);
 if(lcStarted&&!destroyed)restartPollTimer();
+if(!destroyed)syncStrictInputFocus(true);
 markAllDirty();lastAbsorbedSyncKey='';applyRootAttrs(true);runSync(true);
 return true;
 },
@@ -2568,7 +2584,7 @@ qaE(D, '[data-ag-row-stagger]', (e) => { ra(e, 'data-ag-row-stagger'); rp(e, '--
 qaE(D, `${S_OVL},.agy-fastpick,${_ts('context-menu-popup')},${_ts('context-menu-submenu-popup')},[data-ag-cs-overview-shell]`, (e) => { rp(e, '--ag-origin-x'); rp(e, '--ag-origin-y'); });
 raCs('placeholder|orch-active|model-overlay|aux-dual|overview-shell|prism-mirror|prism-reflect|settings-dlg|settings-nav|nav-active|conv-seat|conv-ripple-host|vp-wrap|swapping|vp-live|home-sheet|row-running|menu-open|auto-unfolded|outer-open|caustic|fiber-camp|pane-camp|sonar|stage-glide|liftoff-bubble|thought-streaming|spark-streaming|prism-cv|code-folded|bg-cmd-wrap|input-layer|hdr-open|rich-pre|glide-item|crab-anchor|bleed|rz');
 for (const a of spB('has-sep|pv-warn|ag-sp-running|ag-no-thead')) raAll('data-' + a);
-safe(() => { getDomBus()?.dispose?.(D, W); getMascotHop()?.dispose?.(D); for (const k of ['FontCustomizer', 'ReducedMotionGuard']) wMod('__agPrism' + k)?.dispose?.(D); });
+safe(() => { getDomBus()?.dispose?.(D, W); getMascotHop()?.dispose?.(D); for (const k of ['FontCustomizer', 'ReducedMotionGuard', 'StrictInputFocus']) wMod('__agPrism' + k)?.dispose?.(D, W); });
 rmAll(pfx('#ag-prism-', 'theme-toggle,overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',.ag-prism-theme-toast,[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,' + pfx('.ag-', 'omni-dock,omni-menu,prism-omni-menu,prism-omni-pane') + ',[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,snow-shed-cv,model-glyph,thinking-spark,perf-backdrop') + ',' + S_OEB + ',.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
 if (D.body) raCs('theme|theme-override', D.body);
 const html = de();

@@ -31,16 +31,7 @@ const {
   createBundleCache,
 } = require('./src/compiler/bundle-cache.cjs');
 const teardown = require('./src/channels/teardown.cjs');
-const { createCoreChannelBuilders } = require('./src/channels/builders-core.cjs');
-const { createI18nChannelBuilders } = require('./src/channels/builders-i18n.cjs');
-const { createStudioChannelBuilders } = require('./src/channels/builders-studio.cjs');
-const { createAddonChannelBuilders } = require('./src/channels/builders-addons.cjs');
-const { createRuntimeChannelBuilders } = require('./src/channels/builders-runtime.cjs');
-const { createPrismDockChannelBuilders } = require('./src/channels/builders-prism-dock.cjs');
-const { createCh18Ch19ChannelBuilders } = require('./src/channels/builders-ch18-ch19.cjs');
-const { createCh23Ch24Builders } = require('./src/channels/builders-ch23-ch24.cjs');
-const { createCh26Builders } = require('./src/channels/builders-ch26.cjs');
-const { createMascotBondBuilder } = require('./src/channels/builders-mascot-bond.cjs');
+const { createAllChannelBuilders } = require('./src/channels/builders-all.cjs');
 const { createChannelRegistry } = require('./src/channels/registry.cjs');
 
 const PLUGIN_VERSION = fsSafe.readPkgVersionSafe(ROOT_DIR);
@@ -81,41 +72,16 @@ bundleCache = createBundleCache({
   templates: ch1Templates,
 });
 
-const coreBuilders = createCoreChannelBuilders({
+const allBuilders = createAllChannelBuilders({
   rootDir: ROOT_DIR,
   pluginVersion: PLUGIN_VERSION,
   readConfig: configStore.readConfig,
-  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
-  bundleCache,
-});
-const i18nBuilders = createI18nChannelBuilders({
-  rootDir: ROOT_DIR,
-  readConfig: configStore.readConfig,
-  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
-  bundleCache,
-});
-const studioBuilders = createStudioChannelBuilders({
-  rootDir: ROOT_DIR,
-  readConfig: configStore.readConfig,
-  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
-  bundleCache,
-});
-const addonBuilders = createAddonChannelBuilders({
-  rootDir: ROOT_DIR,
-  readConfig: configStore.readConfig,
   readProjectPartitionsData: configStore.readProjectPartitionsData,
+  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
   bundleCache,
 });
-const runtimeBuilders = createRuntimeChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
-const prismDockBuilders = createPrismDockChannelBuilders({
-  rootDir: ROOT_DIR, readConfig: configStore.readConfig, detectSystemUiLocale: localeDialog.detectSystemUiLocale, bundleCache,
-});
-const ch18Ch19Builders = createCh18Ch19ChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
-const ch23Ch24Builders = createCh23Ch24Builders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
-const ch26Builders = createCh26Builders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
-const mascotBondBuilders = createMascotBondBuilder({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const channelRegistry = createChannelRegistry({
-  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders, ...ch18Ch19Builders, ...ch23Ch24Builders, ...ch26Builders, ...mascotBondBuilders },
+  builders: allBuilders,
   readConfig: configStore.readConfig,
   teardownMap: teardown.CHANNEL_TEARDOWN_MAP,
 });
@@ -149,6 +115,7 @@ module.exports = {
   PARTITIONS_BINDING: schema.PARTITIONS_BINDING,
   PRISM_DOCK_BINDING: schema.PRISM_DOCK_BINDING,
   PROMPT_ENHANCER_BINDING: schema.PROMPT_ENHANCER_BINDING || '__agPrismPromptEnhancerCall',
+  COMPOSER_DRAFTS_BINDING: schema.COMPOSER_DRAFTS_BINDING || '__agPrismComposerDraftsRpc',
   PORT_FILE: fsSafe.PORT_FILE,
   PID_FILE,
   CONFIG_FILE: configStore.CONFIG_FILE,
@@ -256,10 +223,6 @@ module.exports = {
   buildConfigRefreshExpression: ch1Templates.buildConfigRefreshExpression,
   buildInjectExpression: bundleCache.buildInjectExpression,
   ...publicBundleCache,
-  ...coreBuilders,
-  ...i18nBuilders,
-  ...studioBuilders,
-  ...addonBuilders,
   readWindowsPreferredUiLanguage: localeDialog.readWindowsPreferredUiLanguage,
   detectSystemUiLocale: localeDialog.detectSystemUiLocale,
   resolveSystemLangNode: ch1Templates.resolveSystemLangNode,
@@ -267,12 +230,7 @@ module.exports = {
   buildRelaunchDialogCopy: localeDialog.buildRelaunchDialogCopy,
   DEFERRED_ROOT_MODULES: partPreprocess.DEFERRED_ROOT_MODULES,
   ...publicTeardown,
-  ...runtimeBuilders,
-  ...prismDockBuilders,
-  ...ch18Ch19Builders,
-  ...ch23Ch24Builders,
-  ...ch26Builders,
-  ...mascotBondBuilders,
+  ...allBuilders,
   ...publicChannelRegistry,
 };
 

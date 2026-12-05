@@ -4162,11 +4162,11 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
     }
   }
 
-  // B) Backend retains all 15 DOCK_CATALOG_MODULES while System Modules UI renders only the 3 primary rail modules + standalone packs across locales with zero raw camelCase IDs
+  // B) Backend retains all 16 DOCK_CATALOG_MODULES while System Modules UI renders only the 3 primary rail modules + standalone packs across locales with zero raw camelCase IDs
   {
-    assert.equal(DOCK_CATALOG_MODULES.length, 15);
+    assert.equal(DOCK_CATALOG_MODULES.length, 16);
     const RAW_CAMEL_IDS = [
-      'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'hostPerf',
+      'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf',
       'periodicModelPicker', 'effortSlider', 'sidebarStudio', 'projectPartitions', 'omniViewer',
     ];
     const { doc, sandbox } = loadDockScripts([
@@ -4461,6 +4461,7 @@ test('35. Primary-rail System Modules IA slimming, Appearance customAssets/visua
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(mainEl.querySelector('[data-prism-key="periodicModelPicker"]'), 'periodicModelPicker lives in Workspace > Models');
   assert.ok(mainEl.querySelector('[data-prism-key="effortSliderModule"]'), 'effortSliderModule lives in Workspace > Models');
+  assert.ok(mainEl.querySelector('[data-prism-key="composerDrafts"]'), 'composerDrafts lives in Workspace > Models');
   const manage3dBtn = mainEl.querySelector('[data-prism-action="dlc-manage"]');
   assert.ok(manage3dBtn, '2D periodic picker exposes direct shortcut to 3D expansion pack');
   manage3dBtn.click();
@@ -4481,8 +4482,9 @@ test('35. Primary-rail System Modules IA slimming, Appearance customAssets/visua
     sidebarStudio: 'off',
     sidePanelVerticalTabs: 'off',
     contextGuard: 'off',
+    composerDrafts: 'off',
   };
-  for (const chId of ['telemetry', 'periodicPicker', 'effortSlider', 'projectPartitions', 'omni', 'sidebar', 'sidePanelVtabs', 'contextGuard', 'customAssets']) {
+  for (const chId of ['telemetry', 'periodicPicker', 'effortSlider', 'projectPartitions', 'omni', 'sidebar', 'sidePanelVtabs', 'contextGuard', 'customAssets', 'composerDrafts']) {
     const ch = cdp.findChannel(chId);
     assert.ok(ch, `CHANNEL_REGISTRY must include ${chId}`);
     assert.equal(ch.shouldEnable(offAll), false, `Channel ${chId} must strictly disable (0 B unload) when toggled off`);

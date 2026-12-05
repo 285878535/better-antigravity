@@ -384,6 +384,7 @@ test('applyManifestAtomicUpgrade blocks path traversal (../evil) and refuses del
 test('Cross-platform sync parity: assets/screenshots excluded, remove.js aligns PURGE_DATA_FILES, user custom.css/wallpapers preserved on default uninstall, and packages include install-manifest.json', async () => {
   // 1) remove.js PURGE_EXACT_FILES aligns 100% with SSOT PURGE_DATA_FILES (including obsidian-prism-storage-guard-state.json)
   assert.ok(PURGE_DATA_FILES.includes('obsidian-prism-storage-guard-state.json'));
+  assert.ok(PURGE_DATA_FILES.includes('obsidian-prism-drafts.json'));
   assert.deepEqual([...removeMod.PURGE_EXACT_FILES].sort(), [...PURGE_DATA_FILES].sort());
 
   // 2) build-common & build-linux exclude assets/screenshots and include install-manifest.json

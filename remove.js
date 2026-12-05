@@ -44,6 +44,7 @@ const PURGE_EXACT_FILES = sharedPurgeDataFiles || [
   'obsidian-prism-proxy.json',
   'obsidian-prism-network-proxy.json',
   'obsidian-prism-we-props.json',
+  'obsidian-prism-drafts.json',
 ];
 
 function parseCliArgs(argv = process.argv.slice(2)) {

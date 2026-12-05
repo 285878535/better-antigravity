@@ -75,5 +75,8 @@
   "telemetrySpeedCard": false,
   "telemetryCardOrder": "",
   "storageGuard": "on",
-  "hostPerf": "on"
+  "hostPerf": "on",
+  "composerDrafts": "off",
+  "inlineDiff": "on",
+  "strictInputFocus": "on"
 }
