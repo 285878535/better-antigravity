@@ -337,7 +337,7 @@
 
     var destroyed = false, active = false;
     var instances = new Map();
-    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null;
+    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null, nextBindGen = 1, routeEpoch = 0;
 
     var cfgOn = function (c) { return Boolean(c && (c.composerDrafts === 'on' || c.composerDrafts === true)); };
     function track(bucket, el, type, handler, capture) {
@@ -384,8 +384,24 @@
       commitSnapshot(inst, inst.dirtySnapshot);
     }
 
+    function getLiveScope(inst) {
+      if (!inst || !inst.editor) return null;
+      return resolveDraftScopeKey(doc, win, inst.rootEl, inst.editor, instances.size || 1);
+    }
+
+    function ensureFreshBinding(inst) {
+      if (!inst || destroyed || !active) return null;
+      var curLive = getLiveScope(inst);
+      if (curLive && curLive !== inst.boundScopeKey) {
+        refreshTargets();
+        return instances.get(inst.editor) || null;
+      }
+      return inst;
+    }
+
     function scheduleInstanceSave(inst) {
-      if (destroyed || !active || !inst || inst.isApplying) return;
+      inst = ensureFreshBinding(inst);
+      if (destroyed || !active || !inst || inst.disposed || inst.isApplying) return;
       var text = stripForSave(readEditorPlainText(inst.editor));
       var snap = { scopeKey: inst.boundScopeKey, text: text, empty: isEmptyText(text), updatedAt: nowMs(), consumed: false };
       inst.dirty = true;
@@ -397,9 +413,11 @@
       }, DEBOUNCE_MS);
     }
 
-    function verifySubmitCleared(inst, expectedScope) {
-      if (destroyed || !active || inst.disposed) return;
-      if (inst.boundScopeKey !== expectedScope) return;
+    function verifySubmitCleared(inst, expectedScope, expectedGen) {
+      if (destroyed || !active || !inst || inst.disposed) return;
+      if (inst.boundScopeKey !== expectedScope || (expectedGen && inst.bindGen !== expectedGen)) return;
+      var curLive = getLiveScope(inst);
+      if (curLive && curLive !== expectedScope) { refreshTargets(); return; }
       if (!isEmptyText(readEditorPlainText(inst.editor))) return;
       CT(inst.debounceTimer);
       inst.debounceTimer = 0;
@@ -410,17 +428,20 @@
     }
 
     function onSubmitIntent(inst, ev) {
-      if (!ev || ev.defaultPrevented || inst.disposed) return;
+      if (!ev || ev.defaultPrevented || !inst || inst.disposed) return;
       if (ev.type === 'keydown') {
         if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return;
         if (ev.target && ev.target !== inst.editor && !(inst.editor.contains && inst.editor.contains(ev.target))) return;
       }
+      inst = ensureFreshBinding(inst);
+      if (!inst || inst.disposed) return;
       var expectedScope = inst.boundScopeKey;
+      var expectedGen = inst.bindGen;
       CT(inst.submitTimer);
-      Promise.resolve().then(function () { verifySubmitCleared(inst, expectedScope); });
+      Promise.resolve().then(function () { verifySubmitCleared(inst, expectedScope, expectedGen); });
       inst.submitTimer = T(function () {
         inst.submitTimer = 0;
-        verifySubmitCleared(inst, expectedScope);
+        verifySubmitCleared(inst, expectedScope, expectedGen);
       }, 30);
     }
 
@@ -428,9 +449,17 @@
       if (!inst || !inst.boundScopeKey || destroyed || !active || inst.disposed) return;
       if (inst.loadState === 'loading') return;
       var reqScope = inst.boundScopeKey;
+      var reqGen = inst.bindGen;
+      var reqEpoch = routeEpoch;
       inst.loadState = 'loading';
       Promise.resolve(callBridge('drafts-load', { scopeKey: reqScope })).then(function (res) {
-        if (destroyed || !active || inst.disposed) return;
+        if (destroyed || !active || inst.disposed || inst.bindGen !== reqGen) return;
+        var curLive = getLiveScope(inst);
+        if (routeEpoch !== reqEpoch || (curLive && curLive !== reqScope)) {
+          inst.loadState = 'idle';
+          refreshTargets();
+          return;
+        }
         if (!res || res.ok === false) { inst.loadState = 'failed'; return; }
         inst.loadState = 'loaded';
         var text = isStr(res.text) ? res.text : '';
@@ -440,7 +469,7 @@
         inst.isApplying = true;
         try { writeEditorPlainText(win, doc, inst.editor, text); } catch {} finally { inst.isApplying = false; }
       }).catch(function () {
-        if (!inst.disposed) inst.loadState = 'failed';
+        if (!inst.disposed && inst.bindGen === reqGen) inst.loadState = 'failed';
       });
     }
 
@@ -461,6 +490,7 @@
         rootEl: rootEl,
         editor: ed,
         boundScopeKey: scopeKey,
+        bindGen: nextBindGen++,
         loadState: 'idle',
         dirty: false,
         dirtySnapshot: null,
@@ -520,6 +550,7 @@
     }
 
     function onRouteChange() {
+      routeEpoch += 1;
       CT(routeTimer);
       routeTimer = T(function () {
         routeTimer = 0;
@@ -532,25 +563,35 @@
       var H = (win && win.history) || null;
       if (!H) return;
       var orig = { pushState: H.pushState, replaceState: H.replaceState };
+      var wrapped = {};
+      var rec = { history: H, orig: orig, wrapped: wrapped, active: true };
       ['pushState', 'replaceState'].forEach(function (name) {
         var fn = H[name];
         if (!isFn(fn)) return;
+        var w = function () {
+          var r = fn.apply(H, arguments);
+          if (rec.active && !destroyed && active) onRouteChange();
+          return r;
+        };
         try {
-          H[name] = function () {
-            var r = fn.apply(H, arguments);
-            onRouteChange();
-            return r;
-          };
+          H[name] = w;
+          if (H[name] === w) wrapped[name] = w;
         } catch {}
       });
-      patchedHistory = { history: H, orig: orig };
+      patchedHistory = rec;
     }
 
     function restoreHistory() {
       try {
         if (patchedHistory && patchedHistory.history) {
-          patchedHistory.history.pushState = patchedHistory.orig.pushState;
-          patchedHistory.history.replaceState = patchedHistory.orig.replaceState;
+          patchedHistory.active = false;
+          var H = patchedHistory.history;
+          if (patchedHistory.wrapped.pushState && H.pushState === patchedHistory.wrapped.pushState) {
+            H.pushState = patchedHistory.orig.pushState;
+          }
+          if (patchedHistory.wrapped.replaceState && H.replaceState === patchedHistory.wrapped.replaceState) {
+            H.replaceState = patchedHistory.orig.replaceState;
+          }
         }
       } catch {}
       patchedHistory = null;

@@ -1472,7 +1472,7 @@ var state = { active: false, mode: mode, locale: locale, status: 'off', reason: 
 var TIER2_SKIP_ATTRS = [['data-ag-localization-skip', 'true'], ['data-antigravity-zh-skip', '1']];
 var textSnapshots = new WeakMap(), textUntranslatedCache = new WeakMap(), attrSnapshots = new WeakMap(), _auc = new WeakMap();
 var _ecs = new WeakMap(), attrConflictStates = new WeakMap(), _t2ss = new WeakMap(), _opre = new WeakMap();
-var exemptElements = new WeakSet(), exemptNodes = new WeakSet(), processedAlerts = new WeakSet();
+var exemptElements=new WeakSet(),exemptNodes=new WeakSet(),processedAlerts=new WeakSet(),_xa=new WeakMap();
 var _mTx = _cwnt(), _mAt = _cwnt(), _t2M = _cwnt(), _blkT = _cwnt(), _ancE = _cwnt();
 var tier1State = null, offRetryTimers = new Set(), inOffRetryPass = false;
 var observer = null, observing = false, dirtyObserver = null, _dpa = false, winBlurObserver = null;
@@ -1707,7 +1707,7 @@ function _rtrc() {
 textUntranslatedCache = new WeakMap(); _auc = new WeakMap(); _ecs = new WeakMap(); attrConflictStates = new WeakMap();
 hoverBoundaryCache = new WeakMap(); hoverClean = new WeakMap(); floatClean = new WeakMap(); sBC = new WeakMap();
 sBCAt = 0; domMutSeq++; lastFloatSeq = -1; lastFloatLen = -1; lastFloatTail = [null, null, null, null]; lHE = null; lHEAt = 0;
-exemptElements = new WeakSet(); exemptNodes = new WeakSet(); processedAlerts = new WeakSet(); _blkT.clear();
+exemptElements=new WeakSet();exemptNodes=new WeakSet();processedAlerts=new WeakSet();_xa=new WeakMap();_blkT.clear();
 }
 function teardownRuntime(nextStatus, nextReason, yieldedFlag, providerName, removeRootAttrFlag) {
 state.active = false; state.destroyed = true; state.status = nextStatus; state.reason = nextReason;
@@ -1788,96 +1788,67 @@ var st = _ecs.get(parent);
 if (st && (!snap || st.lastExpected === snap.expected)) _ecs.delete(parent);
 }
 }
-function recordElementConflict(el, currentText, expectedText, origText, translatedAt, stateObj) {
-if (!el || el.nodeType !== 1) return false;
-if (exemptElements.has(el)) return 'blocked';
-var isAttrConflict = Boolean(stateObj);
-var st = stateObj || _ecs.get(el);
-if (!st) return false;
-var now = nowFn();
-var isBack = origText !== undefined ? currentText === origText : hasOwn.call(st.entries, currentText) || currentText === st.lastOrig;
-var isExtZh = isExternalConflictText(currentText, expectedText, el);
-if (!isBack && !isExtZh) return false;
-var refAt = translatedAt || st.lastTranslatedAt;
-if (now - refAt > CONFLICT_WINDOW_MS && !(st.conflicts.length > 0 && now - st.conflicts[st.conflicts.length - 1] <= CONFLICT_WINDOW_MS)) return false;
-if (st.lastCountedVersion === st.writeVersion) return exemptElements.has(el) ? 'blocked' : state.mode === 'off' ? 'deferred' : false;
-st.lastCountedVersion = st.writeVersion;
-var recent = [];
-for (var i = 0; i < st.conflicts.length; i++) if (now - st.conflicts[i] <= CONFLICT_WINDOW_MS) recent.push(st.conflicts[i]);
-recent.push(now); st.conflicts = recent;
-if (state.mode === 'off') {
-if (recent.length >= NODE_CONFLICT_THRESHOLD) {
-_core(el); exemptElements.add(el); _blkT.add(el);
-if (!isAttrConflict) exemptDirectTextChildren(el);
-if (state.status !== 'off-blocked') {
-state.status = 'off-blocked'; state.reason = 'external-override-blocked';
-if (!state.detectedProvider) { var l1Blk = detectLayer1External(win, doc); if (l1Blk.hit) state.detectedProvider = l1Blk.provider; }
+function _iae(e,a){var s=e&&a?_xa.get(e):null;return Boolean(s&&s.has(a));}
+function _exa(e,a){if(!e||!a)return;var s=_xa.get(e);if(!s){s=new Set();_xa.set(e,s);}s.add(a);}
+function recordElementConflict(el,currentText,expectedText,origText,translatedAt,stateObj){
+if(!el||el.nodeType!==1)return false;
+if(exemptElements.has(el))return'blocked';
+var isAttrConflict=Boolean(stateObj),conflictAttr=isAttrConflict&&stateObj.attrName?stateObj.attrName:'';
+if(conflictAttr&&_iae(el,conflictAttr))return'blocked';
+var st=stateObj||_ecs.get(el);
+if(!st)return false;
+var now=nowFn(),isBack=origText!==undefined?currentText===origText:hasOwn.call(st.entries,currentText)||currentText===st.lastOrig,isExtZh=isExternalConflictText(currentText,expectedText,el);
+if(!isBack&&!isExtZh)return false;
+var refAt=translatedAt||st.lastTranslatedAt;
+if(now-refAt>CONFLICT_WINDOW_MS&&!(st.conflicts.length>0&&now-st.conflicts[st.conflicts.length-1]<=CONFLICT_WINDOW_MS))return false;
+if(st.lastCountedVersion===st.writeVersion)return exemptElements.has(el)?'blocked':state.mode==='off'?'deferred':false;
+st.lastCountedVersion=st.writeVersion;
+var recent=[];
+for(var i=0;i<st.conflicts.length;i++)if(now-st.conflicts[i]<=CONFLICT_WINDOW_MS)recent.push(st.conflicts[i]);
+recent.push(now);st.conflicts=recent;
+if(state.mode==='off'){
+if(recent.length>=NODE_CONFLICT_THRESHOLD){
+_core(el);exemptElements.add(el);_blkT.add(el);
+if(!isAttrConflict)exemptDirectTextChildren(el);
+if(state.status!=='off-blocked'){
+state.status='off-blocked';state.reason='external-override-blocked';
+if(!state.detectedProvider){var l1Blk=detectLayer1External(win,doc);if(l1Blk.hit)state.detectedProvider=l1Blk.provider;}
 setRootStatusAttr('off-blocked');
-try { var pApi = win && (win.__agPrism || win.__agClaudeStyle); if (pApi && isFn(pApi.sync)) pApi.sync(); } catch (e) {}
+try{var pApi=win&&(win.__agPrism||win.__agClaudeStyle);if(pApi&&isFn(pApi.sync))pApi.sync();}catch(e){}
 }
-return 'blocked';
+return'blocked';
 }
-_socr(el); return 'deferred';
+_socr(el);return'deferred';
 }
-if (recent.length >= 2 && recordGlobalConflict(el, now) >= GLOBAL_CONFLICT_NODE_THRESHOLD) { yieldAndRollback('conflict-breaker'); return 'blocked'; }
-if (recent.length >= NODE_CONFLICT_THRESHOLD) { exemptElements.add(el); if (!isAttrConflict) exemptDirectTextChildren(el); return 'blocked'; }
+if(recent.length>=2&&recordGlobalConflict(el,now)>=GLOBAL_CONFLICT_NODE_THRESHOLD){yieldAndRollback('conflict-breaker');return'blocked';}
+if(recent.length>=NODE_CONFLICT_THRESHOLD){
+if(isAttrConflict&&conflictAttr){_exa(el,conflictAttr);return'blocked';}
+exemptElements.add(el);if(!isAttrConflict)exemptDirectTextChildren(el);return'blocked';
+}
 return false;
 }
-function dropAttrSnapshotEntry(el, attrName) {
-var mapRec = attrSnapshots.get(el);
-if (!mapRec || !(attrName in mapRec.entries)) return;
-delete mapRec.entries[attrName];
-mapRec.count--;
-if (mapRec.count <= 0) { attrSnapshots.delete(el); _mAt.delete(el); }
-}
-function clearAttrConflictState(el, attrName) {
-var byAttr = attrConflictStates.get(el);
-if (!byAttr || !(attrName in byAttr)) return;
-delete byAttr[attrName];
-for (var k in byAttr) return;
-attrConflictStates.delete(el);
-}
-function getAttrConflictState(el, attrName, create) {
-var byAttr = attrConflictStates.get(el);
-if (!byAttr) {
-if (!create) return null;
-byAttr = Object.create(null);
-attrConflictStates.set(el, byAttr);
-}
-var st = attrName in byAttr ? byAttr[attrName] : null;
-if (!st && create) {
-st = { writeVersion: 0, lastCountedVersion: 0, lastTranslatedAt: 0, lastOrig: '', lastExpected: '', entries: Object.create(null), conflicts: [] };
-byAttr[attrName] = st;
-}
+function dropAttrSnapshotEntry(el,attrName){var mapRec=attrSnapshots.get(el);if(!mapRec||!(attrName in mapRec.entries))return;delete mapRec.entries[attrName];mapRec.count--;if(mapRec.count<=0){attrSnapshots.delete(el);_mAt.delete(el);}}
+function clearAttrConflictState(el,attrName){var byAttr=attrConflictStates.get(el);if(!byAttr||!(attrName in byAttr))return;delete byAttr[attrName];for(var k in byAttr)return;attrConflictStates.delete(el);}
+function getAttrConflictState(el,attrName,create){
+var byAttr=attrConflictStates.get(el);
+if(!byAttr){if(!create)return null;byAttr=Object.create(null);attrConflictStates.set(el,byAttr);}
+var st=attrName in byAttr?byAttr[attrName]:null;
+if(!st&&create){st={attrName,writeVersion:0,lastCountedVersion:0,lastTranslatedAt:0,lastOrig:'',lastExpected:'',entries:Object.create(null),conflicts:[]};byAttr[attrName]=st;}
 return st;
 }
-function recordAttrWriteState(el, attrName, baseOrig, newVal, now) {
-var st = getAttrConflictState(el, attrName, true);
-st.writeVersion++;
-st.lastTranslatedAt = now;
-st.lastOrig = baseOrig;
-st.lastExpected = newVal;
-if (Object.keys(st.entries).length > 16) st.entries = Object.create(null);
-st.entries[baseOrig] = true;
-}
-function checkSingleAttrConflict(el, attrName) {
-if (!el || el.nodeType !== 1 || !attrName) return false;
-if (exemptElements.has(el)) return true;
-var mapRec = attrSnapshots.get(el);
-var snap = mapRec && attrName in mapRec.entries ? mapRec.entries[attrName] : null;
-if (!snap) return false;
-var currentVal = getAttr(el, attrName);
-if (currentVal === snap.expected) return false;
-if (currentVal === null) { dropAttrSnapshotEntry(el, attrName); clearAttrConflictState(el, attrName); return false; }
-var attrSt = getAttrConflictState(el, attrName, false);
-if (attrSt) {
-var cr = recordElementConflict(el, currentVal, snap.expected, snap.orig, snap.translatedAt, attrSt);
-if (cr === 'blocked' || cr === true) { dropAttrSnapshotEntry(el, attrName); clearAttrConflictState(el, attrName); return true; }
-if (cr === 'deferred') return true;
-}
-var isBackToOrig = currentVal === snap.orig;
-var isExternalZh = isExternalConflictText(currentVal, snap.expected, el);
-if (!isBackToOrig && !isExternalZh) { dropAttrSnapshotEntry(el, attrName); clearAttrConflictState(el, attrName); }
+function recordAttrWriteState(el,attrName,baseOrig,newVal,now){var st=getAttrConflictState(el,attrName,true);st.writeVersion++;st.lastTranslatedAt=now;st.lastOrig=baseOrig;st.lastExpected=newVal;if(Object.keys(st.entries).length>16)st.entries=Object.create(null);st.entries[baseOrig]=true;}
+function checkSingleAttrConflict(el,attrName){
+if(!el||el.nodeType!==1||!attrName)return false;
+if(exemptElements.has(el)||_iae(el,attrName))return true;
+var mapRec=attrSnapshots.get(el),snap=mapRec&&attrName in mapRec.entries?mapRec.entries[attrName]:null;
+if(!snap)return false;
+var currentVal=getAttr(el,attrName);
+if(currentVal===snap.expected)return false;
+if(currentVal===null){dropAttrSnapshotEntry(el,attrName);clearAttrConflictState(el,attrName);return false;}
+var attrSt=getAttrConflictState(el,attrName,false);
+if(attrSt){var cr=recordElementConflict(el,currentVal,snap.expected,snap.orig,snap.translatedAt,attrSt);if(cr==='blocked'||cr===true){dropAttrSnapshotEntry(el,attrName);clearAttrConflictState(el,attrName);return true;}if(cr==='deferred')return true;}
+var isBackToOrig=currentVal===snap.orig,isExternalZh=isExternalConflictText(currentVal,snap.expected,el);
+if(!isBackToOrig&&!isExternalZh){dropAttrSnapshotEntry(el,attrName);clearAttrConflictState(el,attrName);}
 return false;
 }
 function checkAttrConflict(el, attrName) {
@@ -2090,7 +2061,7 @@ for (var i = 0; i < TRANSLATABLE_ATTRS.length; i++) {
 if (!state.active || state.destroyed || exemptElements.has(el)) break;
 var attr = TRANSLATABLE_ATTRS[i];
 if (onlyAttr && attr !== onlyAttr) continue;
-if (!hasAttr(el, attr)) continue;
+if (!hasAttr(el, attr) || _iae(el, attr)) continue;
 var val = getAttr(el, attr);
 if (!val) continue;
 if (attr === 'title' && (hasUri || (elCtx && elCtx.inStep && val.length <= 260 && looksLikeStepPathOrCmd(val.trim())))) continue;
@@ -2786,7 +2757,7 @@ for (var ai = 0; ai < FAST_ATTRS.length; ai++) {
 if (!state.active || state.destroyed || exemptElements.has(el)) break;
 var a = FAST_ATTRS[ai];
 if (onlyAttr && a !== onlyAttr) continue;
-if (!hasAttr(el, a)) continue;
+if (!hasAttr(el, a) || _iae(el, a)) continue;
 var val = getAttr(el, a);
 var mr = attrSnapshots.get(el), sn = mr && a in mr.entries ? mr.entries[a] : null;
 if (sn && sn.expected === val) continue;

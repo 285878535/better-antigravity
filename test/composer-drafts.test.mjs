@@ -590,6 +590,39 @@ test('9. Turning composerDrafts off purges the persisted drafts file and uninsta
   }
 });
 
+test('10. Codex P1/P2 regression: stale in-flight load aborted after route change & outer history wrapper preserved', async () => {
+  const env = createFakeEnv({ pathname: '/c/session-a' });
+  let outerWrapperCalled = 0;
+  const origPush = env.win.history.pushState;
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+  const ch25Push = env.win.history.pushState;
+  env.win.history.pushState = function outerHistoryWrapper() {
+    outerWrapperCalled += 1;
+    return ch25Push.apply(this, arguments);
+  };
+
+  const loadA = env.takeLoad('c:session-a');
+  assert.ok(loadA);
+  // Switch route while session A load is still in-flight (reusing the same empty editor node)
+  env.win.location.pathname = '/c/session-b';
+  env.win.history.pushState({}, '', '/c/session-b');
+  loadA.resolve({ ok: true, text: 'STALE SESSION A DRAFT' });
+  await flushMicrotasks();
+
+  assert.equal(env.editor.value, '', 'stale session A draft must NOT fill session B editor');
+  const loadB = env.takeLoad('c:session-b');
+  assert.ok(loadB, 'rebound session B must trigger its own drafts-load');
+  loadB.resolve({ ok: true, text: 'session B draft' });
+  await flushMicrotasks();
+  assert.equal(env.editor.value, 'session B draft');
+
+  // Stopping Ch25 must not clobber outer history wrapper installed after Ch25
+  rt.destroy();
+  env.win.history.pushState({}, '', '/c/session-c');
+  assert.equal(outerWrapperCalled, 2, 'Ch25 destroy() must preserve outer history wrapper');
+  assert.notEqual(env.win.history.pushState, origPush);
+});
+
 // ---------- fake DOM / bridge ----------
 
 function wait(ms) {

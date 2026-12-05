@@ -66,6 +66,27 @@ jobs:
           };
 
           (async () => {
+            if (/^\d+$/.test(eventPrRaw) && Number(eventPrRaw) > 0) {
+              try {
+                const res = await fetch(`${apiUrl}/repos/${repo}/pulls/${eventPrRaw}`, { headers });
+                if (res.ok) {
+                  const pr = await res.json();
+                  if (
+                    pr &&
+                    pr.state === 'open' &&
+                    Number.isInteger(pr.number) &&
+                    pr.number > 0 &&
+                    (!/^[0-9a-f]{40,64}$/i.test(sha) || pr.head?.sha === sha)
+                  ) {
+                    writePrNumber(String(pr.number));
+                    return;
+                  }
+                }
+              } catch (err) {
+                console.warn(`pulls/${eventPrRaw} lookup failed: ${err?.message || err}`);
+              }
+            }
+
             if (/^[0-9a-f]{40,64}$/i.test(sha)) {
               try {
                 const res = await fetch(`${apiUrl}/repos/${repo}/commits/${sha}/pulls?per_page=20`, { headers });
@@ -74,32 +95,19 @@ jobs:
                   const open = (Array.isArray(list) ? list : []).filter(
                     (p) => p && p.state === 'open' && Number.isInteger(p.number) && p.number > 0
                   );
-                  const matched =
-                    open.find((p) => p.base?.repo?.full_name === repo && p.head?.sha === sha) ||
-                    open.find((p) => p.head?.sha === sha) ||
-                    open[0];
+                  const shaMatches = open.filter((p) => p.head?.sha === sha);
+                  const baseMatches = shaMatches.filter((p) => p.base?.repo?.full_name === repo);
+                  const matched = baseMatches.length === 1 ? baseMatches[0] : shaMatches.length === 1 ? shaMatches[0] : null;
                   if (matched) {
                     writePrNumber(String(matched.number));
                     return;
                   }
-                }
-              } catch (err) {
-                console.warn(`commits/${sha}/pulls lookup failed: ${err?.message || err}`);
-              }
-            }
-
-            if (/^\d+$/.test(eventPrRaw) && Number(eventPrRaw) > 0) {
-              try {
-                const res = await fetch(`${apiUrl}/repos/${repo}/pulls/${eventPrRaw}`, { headers });
-                if (res.ok) {
-                  const pr = await res.json();
-                  if (pr && pr.state === 'open' && Number.isInteger(pr.number) && pr.number > 0) {
-                    writePrNumber(String(pr.number));
-                    return;
+                  if (shaMatches.length > 1) {
+                    console.warn(`Ambiguous open PRs (${shaMatches.length}) matching head sha ${sha}; skipping labeler`);
                   }
                 }
               } catch (err) {
-                console.warn(`pulls/${eventPrRaw} lookup failed: ${err?.message || err}`);
+                console.warn(`commits/${sha}/pulls lookup failed: ${err?.message || err}`);
               }
             }
 

@@ -111,17 +111,25 @@
 
     let enabled = false, destroyed = false, listenersAttached = false, activeListeners = 0;
     let authUntil = 0, authContainer = null, postSendBlockUntil = 0, gestureRevoked = false, inComposition = false, blockedCount = 0;
+    let tabNavPending = false, tabNavUntil = 0, returnFocusEl = null, returnFocusUntil = 0;
     const initActive = normalizeEl(doc.activeElement);
     let authorizedInputEl = isComposerInputElement(initActive) ? initActive : null;
     const seenKeyEvents = new WeakSet(), patchedProtos = [];
 
-    const resetState = (clearBlocked) => { authUntil = 0; authContainer = null; postSendBlockUntil = 0; gestureRevoked = false; inComposition = false; authorizedInputEl = null; if (clearBlocked) blockedCount = 0; };
-    const grantAuth = (container, windowMs, now) => { authUntil = now + windowMs; authContainer = container || null; postSendBlockUntil = 0; gestureRevoked = false; };
-    const revokeAuth = (withPostSend, now) => { authUntil = 0; authContainer = null; authorizedInputEl = null; gestureRevoked = true; if (withPostSend) { postSendBlockUntil = now + postSendWindowMs; inComposition = false; } };
+    const resetState = (clearBlocked) => { authUntil = 0; authContainer = null; postSendBlockUntil = 0; gestureRevoked = false; inComposition = false; tabNavPending = false; tabNavUntil = 0; returnFocusEl = null; returnFocusUntil = 0; authorizedInputEl = null; if (clearBlocked) blockedCount = 0; };
+    const grantAuth = (container, windowMs, now) => { authUntil = now + windowMs; authContainer = container || null; postSendBlockUntil = 0; gestureRevoked = false; tabNavPending = false; tabNavUntil = 0; };
+    const revokeAuth = (withPostSend, now) => { authUntil = 0; authContainer = null; authorizedInputEl = null; tabNavPending = false; tabNavUntil = 0; returnFocusEl = null; returnFocusUntil = 0; gestureRevoked = true; if (withPostSend) { postSendBlockUntil = now + postSendWindowMs; inComposition = false; } };
+    const allowReturnFocusOnce = (el, windowMs = 120) => {
+      if (!enabled || destroyed) return false;
+      const target = normalizeEl(el);
+      if (!target || target.isConnected === false || !isComposerInputElement(target)) return false;
+      returnFocusEl = target; returnFocusUntil = getNow() + (Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 120); postSendBlockUntil = 0; gestureRevoked = false; return true;
+    };
     const isAuthorizedForFocus = (el, now, fromFocusIn) => {
-      if (now < postSendBlockUntil) return false;
       const target = normalizeEl(el);
       if (!target) return false;
+      if (returnFocusEl && target === returnFocusEl && target.isConnected !== false && now <= returnFocusUntil) { returnFocusEl = null; returnFocusUntil = 0; return true; }
+      if (now < postSendBlockUntil) return false;
       if (now <= authUntil) return !authContainer || containsNode(authContainer, target);
       if (gestureRevoked) return false;
       if (fromFocusIn) return Boolean(authorizedInputEl && authorizedInputEl.isConnected !== false && target === authorizedInputEl);
@@ -165,10 +173,8 @@
       if (!enabled || destroyed || !ev) return;
       if (typeof ev === 'object') { if (seenKeyEvents.has(ev)) return; seenKeyEvents.add(ev); }
       const now = getNow(), ae = normalizeEl(doc.activeElement), inComp = isComposerInputElement(ae);
-      if (inComp || ev.isComposing || inComposition) {
-        if (inComp && ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing && !inComposition && ev.keyCode !== 229 && !hasSlashMenuOpen(doc, ae)) revokeAuth(true, now);
-        return;
-      }
+      if (ev.key === 'Tab' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { tabNavPending = true; tabNavUntil = now + 200; return; }
+      if (inComp || ev.isComposing || inComposition) { if (inComp && ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing && !inComposition && ev.keyCode !== 229 && !hasSlashMenuOpen(doc, ae)) revokeAuth(true, now); return; }
       if (isExplicitFocusShortcut(ev)) return grantAuth(null, shortcutWindowMs, now);
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) revokeAuth(false, now);
     };
@@ -178,17 +184,13 @@
       if (!enabled || destroyed) return;
       const target = normalizeEl(ev?.target), now = getNow();
       if (!isComposerInputElement(target)) { inComposition = false; revokeAuth(false, now); return; }
+      if (tabNavPending && now <= tabNavUntil) { tabNavPending = false; tabNavUntil = 0; postSendBlockUntil = 0; gestureRevoked = false; authorizedInputEl = target; return; }
+      tabNavPending = false; tabNavUntil = 0;
       if (isAuthorizedForFocus(target, now, true)) { authorizedInputEl = target; gestureRevoked = false; return; }
-      blockedCount += 1;
-      try { if (isFn(target?.blur)) target.blur(); } catch {}
+      blockedCount += 1; try { if (isFn(target?.blur)) target.blur(); } catch {}
       if (normalizeEl(doc.activeElement) === target && doc.body && isFn(doc.body.focus)) try { doc.body.focus(); } catch {}
     };
-    const onFocusOut = (ev) => {
-      if (!enabled || destroyed) return;
-      const target = normalizeEl(ev?.target), nextTarget = normalizeEl(ev?.relatedTarget);
-      if (target === authorizedInputEl && getNow() > authUntil && !isComposerInputElement(nextTarget) && !isSlashMenuTarget(nextTarget) && !isPromptEnhancerControl(nextTarget)) authorizedInputEl = null;
-    };
-
+    const onFocusOut = (ev) => { if (enabled && !destroyed) { const target = normalizeEl(ev?.target), nextTarget = normalizeEl(ev?.relatedTarget); if (target === authorizedInputEl && getNow() > authUntil && !isComposerInputElement(nextTarget) && !isSlashMenuTarget(nextTarget) && !isPromptEnhancerControl(nextTarget)) authorizedInputEl = null; } };
     const DOC_LS = [['pointerdown', onPointerDown, CAP_PASSIVE], ['touchstart', onPointerDown, CAP_PASSIVE], ['focusin', onFocusIn, CAP_PASSIVE], ['focusout', onFocusOut, CAP_PASSIVE], ['compositionstart', onCompositionStart, CAP_PASSIVE], ['compositionend', onCompositionEnd, CAP_PASSIVE], ['compositioncancel', onCompositionEnd, CAP_PASSIVE], ['keydown', onKeyDown, CAP_PASSIVE]];
     const WIN_LS = [['mousedown', onPointerDown, CAP_PASSIVE], ['keydown', onKeyDown, CAP_PASSIVE]];
     const patchFocusProtos = () => {
@@ -197,46 +199,28 @@
       for (const proto of [win?.HTMLElement?.prototype, win?.HTMLTextAreaElement?.prototype, win?.HTMLInputElement?.prototype]) {
         if (!proto || seen.has(proto) || !isFn(proto.focus)) continue;
         seen.add(proto); PROTO_PATCHES.get(proto)?.restore?.();
-        const origFocus = proto.focus;
+        const hadOwn = Object.prototype.hasOwnProperty.call(proto, 'focus');
+        if (!hadOwn && proto !== win?.HTMLElement?.prototype) continue;
+        const origDesc = hadOwn ? Object.getOwnPropertyDescriptor(proto, 'focus') : null, origFocus = proto.focus;
         const wrappedFocus = function strictInputFocusGuard() {
-          if (enabled && !destroyed && isComposerInputElement(this)) {
-            if (!isAuthorizedForFocus(this, getNow(), false)) { blockedCount += 1; return undefined; }
-            authorizedInputEl = normalizeEl(this);
-          }
+          if (enabled && !destroyed && isComposerInputElement(this)) { if (!isAuthorizedForFocus(this, getNow(), false)) { blockedCount += 1; return undefined; } authorizedInputEl = normalizeEl(this); }
           return origFocus.apply(this, arguments);
         };
-        const restore = () => { const cur = PROTO_PATCHES.get(proto); if (cur && cur.wrappedFocus === wrappedFocus) { if (proto.focus === wrappedFocus) proto.focus = origFocus; PROTO_PATCHES.delete(proto); } };
+        const restore = () => { const cur = PROTO_PATCHES.get(proto); if (!cur || cur.wrappedFocus !== wrappedFocus) return; const curDesc = Object.prototype.hasOwnProperty.call(proto, 'focus') ? Object.getOwnPropertyDescriptor(proto, 'focus') : null; if (curDesc && curDesc.value === wrappedFocus) { if (hadOwn && origDesc) { try { Object.defineProperty(proto, 'focus', origDesc); } catch { proto.focus = origFocus; } } else { try { delete proto.focus; } catch { proto.focus = origFocus; } } } PROTO_PATCHES.delete(proto); };
         PROTO_PATCHES.set(proto, { origFocus, wrappedFocus, restore }); proto.focus = wrappedFocus; patchedProtos.push(restore);
       }
     };
     const unpatchFocusProtos = () => { while (patchedProtos.length) try { patchedProtos.pop()(); } catch {} };
-    const toggleListeners = (on) => {
-      if (on === listenersAttached) return;
-      const method = on ? 'addEventListener' : 'removeEventListener';
-      if (isFn(doc[method])) for (const [ev, fn, opt] of DOC_LS) try { doc[method](ev, fn, opt); activeListeners += on ? 1 : -1; } catch {}
-      if (win && win !== doc && isFn(win[method])) for (const [ev, fn, opt] of WIN_LS) try { win[method](ev, fn, opt); activeListeners += on ? 1 : -1; } catch {}
-      activeListeners = Math.max(0, activeListeners); listenersAttached = on;
-    };
-    const setEnabled = (next) => {
-      if (destroyed) return false;
-      const nextOn = next !== false && next !== 'off';
-      if (nextOn === enabled) return enabled;
-      enabled = nextOn;
-      if (enabled) { resetState(false); const curAe = normalizeEl(doc.activeElement); if (isComposerInputElement(curAe)) authorizedInputEl = curAe; patchFocusProtos(); toggleListeners(true); }
-      else { toggleListeners(false); unpatchFocusProtos(); resetState(true); }
-      return enabled;
-    };
-    const guard = {
-      isEnabled: () => enabled, isDestroyed: () => destroyed, setEnabled,
-      destroy: () => { if (!destroyed) { setEnabled(false); destroyed = true; if (ACTIVE_BY_DOC.get(doc) === guard) ACTIVE_BY_DOC.delete(doc); } },
-      getStats: () => ({ enabled, destroyed, blockedCount, activeListeners, patchedPrototypes: patchedProtos.length, authActive: Boolean(enabled && (authUntil > getNow() || (authorizedInputEl && !gestureRevoked))), postSendBlocking: Boolean(enabled && postSendBlockUntil > getNow()) }),
-    };
+    const toggleListeners = (on) => { if (on === listenersAttached) return; const method = on ? 'addEventListener' : 'removeEventListener'; if (isFn(doc[method])) for (const [ev, fn, opt] of DOC_LS) try { doc[method](ev, fn, opt); activeListeners += on ? 1 : -1; } catch {} if (win && win !== doc && isFn(win[method])) for (const [ev, fn, opt] of WIN_LS) try { win[method](ev, fn, opt); activeListeners += on ? 1 : -1; } catch {} activeListeners = Math.max(0, activeListeners); listenersAttached = on; };
+    const setEnabled = (next) => { if (destroyed) return false; const nextOn = next !== false && next !== 'off'; if (nextOn === enabled) return enabled; enabled = nextOn; if (enabled) { resetState(false); const curAe = normalizeEl(doc.activeElement); if (isComposerInputElement(curAe)) authorizedInputEl = curAe; patchFocusProtos(); toggleListeners(true); } else { toggleListeners(false); unpatchFocusProtos(); resetState(true); } return enabled; };
+    const guard = { isEnabled: () => enabled, isDestroyed: () => destroyed, setEnabled, allowReturnFocus: allowReturnFocusOnce, destroy: () => { if (!destroyed) { setEnabled(false); destroyed = true; if (ACTIVE_BY_DOC.get(doc) === guard) ACTIVE_BY_DOC.delete(doc); } }, getStats: () => ({ enabled, destroyed, blockedCount, activeListeners, patchedPrototypes: patchedProtos.length, authActive: Boolean(enabled && (authUntil > getNow() || (authorizedInputEl && !gestureRevoked))), postSendBlocking: Boolean(enabled && postSendBlockUntil > getNow()) }) };
     ACTIVE_BY_DOC.set(doc, guard);
     if (opts.enabled !== false && opts.enabled !== 'off') setEnabled(true);
     return guard;
   }
 
+  function allowReturnFocus(docOverride, el, windowMs) { const doc = docOverride || el?.ownerDocument || (typeof document !== 'undefined' ? document : null); const guard = doc ? ACTIVE_BY_DOC.get(doc) : null; return Boolean(guard && isFn(guard.allowReturnFocus) && guard.allowReturnFocus(el, windowMs)); }
   function dispose(docOverride, winOverride) { const doc = docOverride || winOverride?.document || (typeof document !== 'undefined' ? document : null); const guard = doc ? ACTIVE_BY_DOC.get(doc) : null; if (guard) guard.destroy(); }
 
-  return { COMPOSER_CONTAINER_SELECTOR, COMPOSER_INPUT_TARGETS_SELECTOR, COMPOSER_SEND_BUTTONS_SELECTOR, findComposerContainer, isComposerInputElement, isComposerSendButton, isExplicitFocusShortcut, mountStrictInputFocus, dispose };
+  return { COMPOSER_CONTAINER_SELECTOR, COMPOSER_INPUT_TARGETS_SELECTOR, COMPOSER_SEND_BUTTONS_SELECTOR, findComposerContainer, isComposerInputElement, isComposerSendButton, isExplicitFocusShortcut, allowReturnFocus, mountStrictInputFocus, dispose };
 });

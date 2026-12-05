@@ -117,12 +117,12 @@ function createDockShell(io={}){
  function refresh(o={}){iO(o.config)&&aCfg(o.config);sAT();css();chr();ht.syncWidth?.();if(S.open&&(o.force===!0||!isD()))draw(o.preserveScroll!==!1?P1:P0);if(o?.skipHydrate!==!0){hydCfg();hydWp();}}
  const shuttle={open(o={}){if(dead)return!1;const run=()=>{rAn=o.returnAnchor||(pickRet(),rAn);const tg=o.tab||S[AT],sub=gSub(o),fid=gFid(o);if(!S.open)open({tab:tg,subtab:sub,[HS]:fid});else if(o.tab||sub)swT(tg,sub,{force:!0,[HS]:fid});fid&&qA(()=>{if(!dead&&S.open&&S[AT]===tg){S[HS]='';fRty(fid,'prism-shuttle-pulse');}});};if(S.open&&!o.force&&isD()){chkD(run);return!1;}run();return!0;}};
  const ctx=R.ctx={get doc(){return D;},get shadow(){return sr;},get win(){return W;},get hostEl(){return host;},get lang(){return S.lang;},get slots(){return reg(W).slots;},get store(){return gSt();},get uiKit(){return gUk();},get bridges(){return B;},state:S,get el(){return el;},t,patchConfig:pCf,setThemeMode:(m)=>ht.setThemeMode(m),callDock:cD,callWallpaper:cW,callRepo:(a,p={})=>B.callRepo(a,p,W,S),openModal:oM,closeModal:cM,toast,showHumanError:shErr,disableModuleWithUndo:(o={})=>B.disableModuleWithUndo({ctx,...o}),bindGhostSlider:(r,g,c)=>B.bindGhostSlider(dock,r,g,c,{ghostTimers:gT,tabCleanups:clns,isOpen:()=>S.open,isDestroyed:()=>dead}),renderResetDot:(k,d,c)=>B.renderResetDot(bO,k,d,c),switchTab:swT,refresh,rerender:refresh,renderSlots:rSl,onTabCleanup:onCln,registerDirtyGuard:regDG,checkDirtyLeave:chkD,shuttle,onSubtabChange:(sub)=>{S.activeSubtab=St(sub||'');mem.lSub[S[AT]]=S.activeSubtab;}};
- const sPk=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);},stP=()=>sPk(!1),oFl=()=>{uH();draw(P0);},rCl=()=>chkD(()=>close({fromUser:!0}));
+ const sPk=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);},stP=()=>sPk(!1),oFl=()=>{uH();draw(P0);},rCl=(co)=>chkD(()=>close({fromUser:!0,...(iO(co)?co:0)}));
  const bUi=()=>{
   if(mnt||!D)return;if(!el)el=B.createEl(D);R.el=el;
   host=R.h=el('div',{'data-ag-owned':'1','data-ag-no-i18n':'1','data-ag-prism-ui':'1',[TI]:'ag-prism-dock-host','data-dock-layout':'overlay',[OPEN]:'0'});
   sr=R.sr=iF(host.attachShadow)?host.attachShadow({mode:'open'}):host;sty=el('style',{'data-ag-prism-dock-style':'1'});css();sr.appendChild(sty);
-  scrim=R.sc=el('div',{class:`dock-backdrop-scrim ${CL}`,onClick:()=>S.open&&S.layout!=='pinned'&&rCl()});tit=el('h2',{class:'dock-title'},t('dockTitle'));
+  scrim=R.sc=el('div',{class:`dock-backdrop-scrim ${CL}`,onClick:(e)=>{e?.stopPropagation?.();S.open&&S.layout!=='pinned'&&rCl({restoreFocus:!1});}});tit=el('h2',{class:'dock-title'},t('dockTitle'));
   const mkH=(a,i,x,c='head-btn')=>bt(c,{'data-dock-action':a,...x},ic(i,15));
   thB=mkH('theme',S.theme==='light'?'sun':'theme',{onClick:()=>ht.setThemeMode('toggle')});
   pnB=R.pB=mkH('pin','pin',{[AP]:'false',onClick:()=>sPn(!S.pinned)});
@@ -162,7 +162,8 @@ function createDockShell(io={}){
   const wasIn=pDownIn;pDownIn=0;
   if(dead||!S.open||S.layout!=='overlay'||wasIn||B.hasOpenModal?.(modL))return;
   if(isEvInDock(ev))return;
-  rCl();
+  ev.preventDefault?.();ev.stopPropagation?.();ev.stopImmediatePropagation?.();
+  rCl({restoreFocus:!1});
  };
  const wE=[['keydown',onKey],['ag-prism-open-dock',(ev)=>!dead&&open(iO(ev?.detail)?ev.detail:{})],['ag-prism-theme-switch',(ev)=>ht.onThemeSwitch(ev)],['resize',onRz],['blur',stP]];
  const setEv=(a)=>{
@@ -197,7 +198,7 @@ function createDockShell(io={}){
   if(o?.immediate||!w||!hm0||rd){tog(dock,ICL,0);tog(dock,CL,1);}
   else{tog(dock,CL,0);tog(dock,ICL,1);clsT=sT(()=>{clsT=0;if(!S.open){tog(dock,ICL,0);tog(dock,CL,1);}},220);}
   const ra0=rAn;rAn=0;
-  if(!o?.immediate&&o?.restoreFocus!==!1&&(ra0||o?.fromUser))ok(()=>(ra0&&ra0.isConnected!==!1&&iF(ra0.focus)?ra0:qs(D,'.surface-composer-card [contenteditable], textarea'))?.focus?.());
+  if(!o?.immediate&&o?.restoreFocus!==!1&&(ra0||o?.fromUser))ok(()=>{const rf=ra0&&ra0.isConnected!==!1&&iF(ra0.focus)?ra0:qs(D,'.surface-composer-card [contenteditable], textarea');if(rf){(W?.__agPrismStrictInputFocus||G?.__agPrismStrictInputFocus)?.allowReturnFocus?.(D,rf,120);rf.focus?.();}});
   return!0;
  }
  const toggle=(o)=>(S.open?rCl():open(o));

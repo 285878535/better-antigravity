@@ -1989,89 +1989,59 @@ if (dt && /^(?:View Usage|Usage$|查看用量)/.test(dt) && !/Claude|Gemini|GPT/
 }
 return item && item !== panel && panel.contains(item) && uRe.test((item.textContent || "").trim()) ? item : null;
 }
-function _findUsgPop(trigger) {
-if (!doc) return null;
-var cid = trigger?.getAttribute?.("aria-controls"), byId = cid && _isF(doc.getElementById) ? doc.getElementById(cid) : null;
-if (byId && byId !== panel && !byId.contains?.(panel) && !panel.contains?.(byId)) return byId;
-for (var qn of doc.querySelectorAll?.('[data-testid="quota-progress-circle"]') || []) {
-var qp = qn?.closest?.('.agy-overlay,[role="menu"],[role="dialog"],[data-side],[data-radix-popper-content-wrapper]');
-if (qp && qp !== panel && !qp.contains?.(panel) && !panel.contains?.(qp)) return qp;
-}
-for (var ov of doc.querySelectorAll?.('[data-nested][role="menu"],.agy-overlay[data-side]') || []) {
-if (!ov || ov === panel || ov.contains?.(panel) || panel.contains?.(ov)) continue;
-var txt = String(ov.textContent || "");
-if (/(?:\bUsage\b|用量)/.test(txt) && /(?:limit|Reset|5h|Weekly|配额|重置)/i.test(txt)) return ov;
-}
+function _findUsgPop(t){
+if(!doc)return null;
+var v=(n)=>Boolean(n&&n!==panel&&!n.contains?.(panel)&&!panel.contains?.(n)&&n.hidden!==true&&n.getAttribute?.("aria-hidden")!=="true"&&n.getAttribute?.("data-state")!=="closed");
+var c=t?.getAttribute?.("aria-controls"),b=c&&_isF(doc.getElementById)?doc.getElementById(c):null;
+if(v(b))return b;
+for(var q of doc.querySelectorAll?.('[data-testid="quota-progress-circle"]')||[]){var p=q?.closest?.('.agy-overlay,[role="menu"],[role="dialog"],[data-side],[data-radix-popper-content-wrapper]');if(v(p))return p;}
+for(var o of doc.querySelectorAll?.('[data-nested][role="menu"],.agy-overlay[data-side]')||[]){if(!v(o))continue;var x=String(o.textContent||"");if(/(?:\bUsage\b|用量)/.test(x)&&/(?:limit|Reset|5h|Weekly|配额|重置)/i.test(x))return o;}
 return null;
 }
-function _inUsgZone(cx, cy, tr, pr) {
-if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
-var inB = (r, p) => !!(r && r.width > 0 && r.height > 0 && cx >= r.left - p && cx <= r.right + p && cy >= r.top - p && cy <= r.bottom + p);
-if (inB(tr, 6) || inB(pr, 8)) return true;
-if (!tr || !pr || !(tr.width > 0 && tr.height > 0 && pr.width > 0 && pr.height > 0)) return false;
-var lx = Math.min(tr.left, pr.left) - 10, rx = Math.max(tr.right, pr.right) + 10;
-var ty = Math.min(tr.top, pr.top) - 10, by = Math.max(tr.bottom, pr.bottom) + 10;
-return (
-(pr.bottom <= tr.top && cx >= lx && cx <= rx && cy >= pr.bottom - 6 && cy <= tr.top + 6) ||
-(tr.bottom <= pr.top && cx >= lx && cx <= rx && cy >= tr.bottom - 6 && cy <= pr.top + 6) ||
-(pr.right <= tr.left && cy >= ty && cy <= by && cx >= pr.right - 6 && cx <= tr.left + 6) ||
-(tr.right <= pr.left && cy >= ty && cy <= by && cx >= tr.right - 6 && cx <= pr.left + 6)
-);
+function _inUsgZone(cx,cy,tr,pr){
+if(!Number.isFinite(cx)||!Number.isFinite(cy))return false;
+var inB=(r,p)=>!!(r&&r.width>0&&r.height>0&&cx>=r.left-p&&cx<=r.right+p&&cy>=r.top-p&&cy<=r.bottom+p);
+if(inB(tr,6)||inB(pr,8))return true;
+if(!tr||!pr||!(tr.width>0&&tr.height>0&&pr.width>0&&pr.height>0))return false;
+var lx=Math.min(tr.left,pr.left)-10,rx=Math.max(tr.right,pr.right)+10,ty=Math.min(tr.top,pr.top)-10,by=Math.max(tr.bottom,pr.bottom)+10;
+return((pr.bottom<=tr.top&&cx>=lx&&cx<=rx&&cy>=pr.bottom-6&&cy<=tr.top+6)||(tr.bottom<=pr.top&&cx>=lx&&cx<=rx&&cy>=tr.bottom-6&&cy<=pr.top+6)||(pr.right<=tr.left&&cy>=ty&&cy<=by&&cx>=pr.right-6&&cx<=tr.left+6)||(tr.right<=pr.left&&cy>=ty&&cy<=by&&cx>=tr.right-6&&cx<=pr.left+6));
 }
-function _fireUsgEv(node, pList, mList, opts) {
-var PE = win?.PointerEvent || (typeof PointerEvent !== "undefined" ? PointerEvent : null);
-var ME = win?.MouseEvent || (typeof MouseEvent !== "undefined" ? MouseEvent : null);
-var EV = win?.Event || (typeof Event !== "undefined" ? Event : null);
-if (_isF(PE)) pList.forEach((it) => node.dispatchEvent(new PE(it[0], { ...opts, bubbles: it[1], cancelable: true })));
-if (_isF(ME)) mList.forEach((it) => node.dispatchEvent(new ME(it[0], { clientX: opts.clientX, clientY: opts.clientY, relatedTarget: opts.relatedTarget, bubbles: it[1], cancelable: true })));
-else if (!_isF(PE) && _isF(EV) && pList.length) node.dispatchEvent(new EV(pList[0][0], { bubbles: false, cancelable: true }));
+function _fireUsgEv(node,pList,mList,opts){
+var PE=win?.PointerEvent||(typeof PointerEvent!=="undefined"?PointerEvent:null),ME=win?.MouseEvent||(typeof MouseEvent!=="undefined"?MouseEvent:null),EV=win?.Event||(typeof Event!=="undefined"?Event:null);
+if(_isF(PE))pList.forEach((it)=>node.dispatchEvent(new PE(it[0],{...opts,bubbles:it[1],cancelable:true})));
+if(_isF(ME))mList.forEach((it)=>node.dispatchEvent(new ME(it[0],{clientX:opts.clientX,clientY:opts.clientY,relatedTarget:opts.relatedTarget,bubbles:it[1],cancelable:true})));
+else if(!_isF(PE)&&_isF(EV)&&pList.length)node.dispatchEvent(new EV(pList[0][0],{bubbles:false,cancelable:true}));
 }
-function _setDocTrack(on) {
-if (on === uTrk || !doc) return;
-var fnName = on ? "addEventListener" : "removeEventListener";
-if (!_isF(doc[fnName])) return;
-uTrk = on;
-try {
-doc[fnName]("pointermove", onDocUsgMove, true);
-doc[fnName]("mousemove", onDocUsgMove, true);
-doc[fnName]("pointerdown", onDocUsgDown, true);
-} catch { if (on) uTrk = false; }
+function _setDocTrack(on){
+if(on===uTrk||!doc)return;
+var m=on?"addEventListener":"removeEventListener";
+if(!_isF(doc[m]))return;
+uTrk=on;
+try{
+for(var e of["pointermove","mousemove"])doc[m](e,onDocUsgMove,true);
+doc[m]("pointerdown",onDocUsgDown,true);
+for(var l of["pointerleave","mouseleave"])doc[m](l,onDocUsgLeave,true);
+if(_isF(win?.[m]))win[m]("blur",onWinUsgBlur);
+}catch{if(on)uTrk=false;}
 }
-var clrUsgTm = () => { if (uTm) { clearTimeout(uTm); uTm = null; uEl = null; } };
-var rstUsg = () => { clrUsgTm(); _setDocTrack(false); uOk = false; uOpenEl = null; };
-function _usgPopOpen(tr, pop) {
-return Boolean(pop || tr?.getAttribute?.("aria-expanded") === "true" || tr?.hasAttribute?.("data-popup-open"));
+var clrUsgTm=()=>{if(uTm){clearTimeout(uTm);uTm=null;uEl=null;}},rstUsg=()=>{clrUsgTm();_setDocTrack(false);uOk=false;uOpenEl=null;};
+function _usgPopOpen(tr,pop){return Boolean(pop||tr?.getAttribute?.("aria-expanded")==="true"||tr?.hasAttribute?.("data-popup-open"));}
+function _isInsideUsg(ev,tr,pop,rel){var n=rel!==undefined?rel:ev?.target;return Boolean((n&&(tr.contains?.(n)||pop?.contains?.(n)))||_inUsgZone(ev?.clientX,ev?.clientY,tr.getBoundingClientRect?.(),pop?.getBoundingClientRect?.()));}
+function _closeUsg(trigger,ev,relTarget){
+var tr=trigger||uOpenEl||uEl;rstUsg();
+var pop=tr?_findUsgPop(tr):null;
+if(!tr||!_usgPopOpen(tr,pop))return;
+var opts={pointerId:ev?.pointerId||1,pointerType:ev?.pointerType||"mouse",clientX:Number.isFinite(ev?.clientX)?ev.clientX:-9999,clientY:Number.isFinite(ev?.clientY)?ev.clientY:-9999,relatedTarget:relTarget||ev?.target||doc?.body||null};
+uSyn=true;
+try{
+var pL=[["pointerout",true],["pointerleave",false]],mL=[["mouseout",true],["mouseleave",false]];
+_fireUsgEv(tr,pL,mL,opts);if(pop)_fireUsgEv(pop,pL,mL,opts);if(doc?.dispatchEvent)_fireUsgEv(doc,[["pointermove",true]],[["mousemove",true]],opts);
+}catch{}finally{uSyn=false;}
 }
-function _isInsideUsg(ev, tr, pop, rel) {
-var n = rel !== undefined ? rel : ev?.target;
-return Boolean((n && (tr.contains?.(n) || pop?.contains?.(n))) || _inUsgZone(ev?.clientX, ev?.clientY, tr.getBoundingClientRect?.(), pop?.getBoundingClientRect?.()));
-}
-function _closeUsg(trigger, ev, relTarget) {
-var tr = trigger || uOpenEl || uEl;
-rstUsg();
-var pop = tr ? _findUsgPop(tr) : null;
-if (!tr || !_usgPopOpen(tr, pop)) return;
-var opts = { pointerId: ev?.pointerId || 1, pointerType: ev?.pointerType || "mouse", clientX: Number.isFinite(ev?.clientX) ? ev.clientX : -9999, clientY: Number.isFinite(ev?.clientY) ? ev.clientY : -9999, relatedTarget: relTarget || ev?.target || doc?.body || null };
-uSyn = true;
-try {
-var pLeave = [["pointerout", true], ["pointerleave", false]], mLeave = [["mouseout", true], ["mouseleave", false]];
-_fireUsgEv(tr, pLeave, mLeave, opts);
-if (pop) _fireUsgEv(pop, pLeave, mLeave, opts);
-if (doc?.dispatchEvent) _fireUsgEv(doc, [["pointermove", true]], [["mousemove", true]], opts);
-} catch {} finally { uSyn = false; }
-}
-function onDocUsgMove(ev) {
-if (uSyn || !uOpenEl) return;
-if (uOpenEl.isConnected === false || panel.isConnected === false) return rstUsg();
-var pop = _findUsgPop(uOpenEl);
-if (!_usgPopOpen(uOpenEl, pop)) return rstUsg();
-if (!_isInsideUsg(ev, uOpenEl, pop)) _closeUsg(uOpenEl, ev);
-}
-function onDocUsgDown(ev) {
-if (uSyn || !uOpenEl) return;
-var pop = _findUsgPop(uOpenEl), tg = ev?.target;
-if (!tg || (!uOpenEl.contains?.(tg) && !pop?.contains?.(tg))) _closeUsg(uOpenEl, ev);
-}
+function onDocUsgMove(ev){if(uSyn||!uOpenEl)return;if(uOpenEl.isConnected===false||panel.isConnected===false)return rstUsg();var pop=_findUsgPop(uOpenEl);if(!_usgPopOpen(uOpenEl,pop))return rstUsg();if(!_isInsideUsg(ev,uOpenEl,pop))_closeUsg(uOpenEl,ev);}
+function onDocUsgDown(ev){if(uSyn||!uOpenEl)return;var pop=_findUsgPop(uOpenEl),tg=ev?.target;if(!tg||(!uOpenEl.contains?.(tg)&&!pop?.contains?.(tg)))_closeUsg(uOpenEl,ev);}
+function onDocUsgLeave(ev){if(!uSyn&&uOpenEl&&!ev?.relatedTarget)_closeUsg(uOpenEl,ev,null);}
+function onWinUsgBlur(ev){if(!uSyn&&uOpenEl)_closeUsg(uOpenEl,ev,null);}
 function _emitUsg(trigger, cx, cy, pid, pt) {
 if (!trigger || !panel.contains(trigger)) return;
 uOk = true; uOpenEl = trigger; _setDocTrack(true); uSyn = true;

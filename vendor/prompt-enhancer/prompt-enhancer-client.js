@@ -154,9 +154,14 @@
       if (!iCmd) return false;
       T(() => lex.focus?.());
       selAll();
-      const run = () => { if (sCmd) lex.dispatchCommand(sCmd, undefined); if (rCmd) lex.dispatchCommand(rCmd, undefined); lex.dispatchCommand(iCmd, text); };
+      let handled;
+      const run = () => {
+        if (sCmd) lex.dispatchCommand(sCmd, undefined);
+        if (rCmd) lex.dispatchCommand(rCmd, undefined);
+        handled = lex.dispatchCommand(iCmd, text);
+      };
       if (isFn(lex.update)) lex.update(run, { discrete: true }); else run();
-      return true;
+      return handled !== false && sameEditorText(readEditor(ed), text);
     })) return true;
     if (T(() => {
       if (!isFn(doc?.execCommand) || !selAll()) return false;

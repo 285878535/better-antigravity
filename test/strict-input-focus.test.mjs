@@ -577,3 +577,40 @@ test('8. Ch1 bundle integration, schema/native/Swift <=121111B, host-selectors, 
     }
   }
 });
+
+test('9. Codex P1/P2 regression: Tab/Shift+Tab navigation, allowReturnFocus, and non-shadowing prototype restore', () => {
+  const env = createFocusEnv();
+  class SubTextArea extends env.MockHTMLElement {}
+  env.win.HTMLTextAreaElement = SubTextArea;
+  const guard = strictFocus.mountStrictInputFocus({ win: env.win, doc: env.doc, now: env.getNow });
+
+  // Tab / Shift+Tab from outside lets native focusin land cleanly, then consumes one-shot token
+  env.triggerPointerDown(env.outsideBtn);
+  env.doc.activeElement = env.outsideBtn;
+  env.triggerKeyDown({ key: 'Tab', shiftKey: false });
+  env.triggerAutoFocus(env.mainEditor);
+  assert.equal(env.doc.activeElement, env.mainEditor, 'Tab navigation into composer must NOT be blurred');
+
+  env.triggerPointerDown(env.outsideBtn);
+  env.doc.activeElement = env.outsideBtn;
+  env.triggerKeyDown({ key: 'Tab', shiftKey: true });
+  env.triggerAutoFocus(env.mainEditor);
+  assert.equal(env.doc.activeElement, env.mainEditor, 'Shift+Tab navigation into composer must NOT be blurred');
+
+  // Programmatic .focus() right after Tab without focusin must still stay blocked
+  env.triggerPointerDown(env.outsideBtn);
+  env.doc.activeElement = env.outsideBtn;
+  env.triggerKeyDown({ key: 'Tab' });
+  env.mainEditor.focus();
+  assert.equal(env.doc.activeElement, env.outsideBtn, 'Tab key must not unlock background programmatic .focus()');
+
+  // allowReturnFocus authorizes one explicit return focus (e.g. closing Dock) without opening general bypass
+  assert.equal(strictFocus.allowReturnFocus(env.doc, env.mainEditor, 120), true);
+  env.mainEditor.focus();
+  assert.equal(env.doc.activeElement, env.mainEditor);
+
+  // Teardown must NOT leave an own shadowing .focus on HTMLTextAreaElement.prototype
+  guard.destroy();
+  assert.equal(Object.prototype.hasOwnProperty.call(SubTextArea.prototype, 'focus'), false, 'Child prototype must not retain own .focus shadow after destroy()');
+  assert.equal(env.MockHTMLElement.prototype.focus, env.origProtoFocus);
+});
