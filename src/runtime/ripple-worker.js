@@ -17,9 +17,9 @@
 
   const isF = (v) => typeof v === 'function';
   const cl = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? M.max(lo, M.min(hi, n)) : lo; };
-  const capGlowDpr = (nw, nh, rawDpr) => {
+  const capGlowDpr = (nw, nh, rawDpr, isConv = true) => {
     let nd = cl(rawDpr || 1, 0.5, 2);
-    if (nw > 0 && nh > 0) {
+    if (isConv && nw > 0 && nh > 0) {
       const area = nw * nd * nh * nd;
       if (area > MAX_GLOW_BACKING_PIXELS) nd = M.max(0.5, M.floor(nd * M.sqrt(MAX_GLOW_BACKING_PIXELS / area) * 1000) / 1000);
     }
@@ -191,8 +191,9 @@
     const fs = ws?.glowFs || core?.HORIZON_FRAGMENT_SHADER || core?.GLOW_FRAG_SHADER, vs = ws?.glowVs || core?.GLOW_VERT_SHADER;
     if (!fs || !vs || !isF(core?.mountBrandHorizonGlow) || !checkProbe(o)) return null;
     const doc = cv.ownerDocument || getDoc(o.doc), iMs = M.max(200, Number(o.idleTimeoutMs) || IDLE_SLEEP_MS);
+    const isConvGlow = o.conv !== undefined ? !!o.conv : /\bag-cs-conv-glow\b/.test(String(cv?.className || ''));
     let paused = false, sleeping = false, pR = null, pD = null, cW = M.max(0, Number(o.width ?? 0)), cH = M.max(0, Number(o.height ?? 0));
-    let dpr = capGlowDpr(cW, cH, o.dpr), pw = cW > 0 ? M.max(1, M.round(cW * dpr)) : 0, ph = cH > 0 ? M.max(1, M.round(cH * dpr)) : 0;
+    let dpr = capGlowDpr(cW, cH, o.dpr, isConvGlow), pw = cW > 0 ? M.max(1, M.round(cW * dpr)) : 0, ph = cH > 0 ? M.max(1, M.round(cH * dpr)) : 0;
     const ext = { mode: 'worker-webgl2' };
     const ch = mkChan(ext, o, {
       onFail: () => { sleeping = paused = true; },
@@ -208,7 +209,7 @@
       canDraw: () => { const s = ch.state(); if (isHostPaused(doc)) { setPaused(true); return false; } return !s.disposed && !s.failed && pw > 0 && ph > 0; },
       resize(nwIn, nhIn, ndIn) {
         const nw = M.max(0, Number(nwIn || 0)), nh = M.max(0, Number(nhIn || 0));
-        const nd = capGlowDpr(nw, nh, ndIn ?? dpr);
+        const nd = capGlowDpr(nw, nh, ndIn ?? dpr, isConvGlow);
         const npw = nw > 0 ? M.max(1, M.round(nw * nd)) : 0, nph = nh > 0 ? M.max(1, M.round(nh * nd)) : 0;
         if (nw === cW && nh === cH && nd === dpr && npw === pw && nph === ph) return false;
         cW = nw; cH = nh; dpr = nd; pw = npw; ph = nph;

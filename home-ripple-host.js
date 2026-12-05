@@ -170,7 +170,7 @@
     const hasBuf = (c, i) => !!(c && (isW(i) ? i.getBufferSize?.().width > 0 && i.getBufferSize?.().height > 0 : hasSz(c)));
     const hasFSz = () => hasBuf(cv, fl), hasGSz = () => hasBuf(gc, gl), hasAnySz = () => hasFSz() || hasGSz();
     const invAll = () => { fl?.invalidate?.(); gl?.invalidate?.(); }, setV = (el, on) => { if (el?.style) el.style.display = on ? '' : 'none'; };
-    const isLost = (c, i) => !!(i?.isContextLost?.() || (mOf(i) !== '2d' && !isW(i) && c?.getContext?.('webgl2')?.isContextLost?.()));
+    const isLost = (c, i) => !!(i?.isContextLost?.() || (!fNeedSwap && !gNeedSwap && mOf(i) !== '2d' && !isW(i) && c?.getContext?.('webgl2')?.isContextLost?.()));
     const hasG = isF(rc.mountBrandHorizonGlow), rawDpr = () => winOf()?.devicePixelRatio || 1, gridOf = (w = sw0, h = sh0) => [ceil(w / CW), ceil(h / CH)];
     const rDpr = () => { const r = rawDpr(), m = pMode(), b = rw()?.resolveRippleDpr?.(r, d) ?? min(r, isPerf(m) ? 1 : m === 'balanced' ? 1.5 : 2); return isC() ? min(b, 1.25) : b; };
     const gDpr = () => { const r = rawDpr(), m = pMode(); return rw()?.resolveGlowDpr?.(r, d, 0.7) ?? (isPerf(m) ? 0.55 : m === 'balanced' ? 0.7 : m === 'quality' ? min(r, 2) : 0.6); };
@@ -277,8 +277,8 @@
       rzT = cT(rzT); rzPend = false; enterIdleSleep();
       if (shrunk && !hasFSz() && !hasGSz()) return;
       T(() => gl?.releaseBackingStore?.()); T(() => fl?.releaseBackingStore?.());
-      if (cv && !isW(fl)) cv.width = cv.height = 0;
-      if (gc && !isW(gl)) gc.width = gc.height = 0;
+      if (cv && !isW(fl) && !fNeedSwap) cv.width = cv.height = 0;
+      if (gc && !isW(gl) && !gNeedSwap) gc.width = gc.height = 0;
       shrunk = f1 = true; drawn = false;
     };
 
@@ -405,8 +405,8 @@
 
     st.wake = wake; st.reclaim = reclaim;
     st.reclaimWorkers = () => {
-      if (isW(fl)) { T(() => fl.dispose?.()); setF(NOOP_F); fNeedSwap = true; setDim(-1, sh0); }
-      if (isW(gl)) { T(() => gl.dispose?.()); setG(null); gNeedSwap = true; }
+      if (isW(fl)) { T(() => fl.dispose?.()); setF(NOOP_F); swF(); fNeedSwap = false; setDim(-1, sh0); }
+      if (isW(gl)) { T(() => gl.dispose?.()); setG(null); swG(); gNeedSwap = false; }
     };
     refLv = () => { f1 = true; invAll(); d.hidden ? reclaim() : wake(); };
     st.reattach = () => {

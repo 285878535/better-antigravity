@@ -217,6 +217,8 @@ export function buildPerfSampleExpression(durationMs = DEFAULT_DURATION_MS) {
         isConv: Boolean(doc && doc.querySelector && doc.querySelector('[data-testid="conversation-view"]')),
         rippleSleeping: (() => { const h = doc && doc.querySelector && doc.querySelector('.ag-cs-ripple-host'); return !h || h.getAttribute?.('data-ripple-sleep') === '1'; })(),
         auraSleeping: (() => { const h = doc && doc.querySelector && doc.querySelector('.ag-cs-conv-aura-host'); return !h || h.getAttribute?.('data-aura-sleep') === '1'; })(),
+        rippleMounted: Boolean(doc && doc.querySelector && doc.querySelector('.ag-cs-ripple-host')),
+        auraMounted: Boolean(doc && doc.querySelector && doc.querySelector('.ag-cs-conv-aura-host')),
         resizing: ga('data-ag-cs-resizing') === '1',
       },
       worker: workerStats,

@@ -176,11 +176,27 @@ function makeWorkerEnv(clock) {
     getTransferCalls: () => transferCalls,
     attachTransfer(cv) {
       let transferred = false;
+      let w = cv.width || 0;
+      let h = cv.height || 0;
+      Object.defineProperty(cv, 'width', {
+        configurable: true,
+        get: () => w,
+        set: (v) => { if (transferred) throw new Error('InvalidStateError: Cannot resize transferred placeholder canvas'); w = v; },
+      });
+      Object.defineProperty(cv, 'height', {
+        configurable: true,
+        get: () => h,
+        set: (v) => { if (transferred) throw new Error('InvalidStateError: Cannot resize transferred placeholder canvas'); h = v; },
+      });
+      cv.getContext = () => {
+        if (transferred) throw new Error('InvalidStateError: Cannot get context from transferred canvas');
+        return null;
+      };
       cv.transferControlToOffscreen = () => {
         if (transferred) throw new Error('InvalidStateError: Cannot transfer control twice');
         transferred = true;
         transferCalls += 1;
-        return new MockOffscreenCanvas(cv.width || 300, cv.height || 150);
+        return new MockOffscreenCanvas(w || 300, h || 150);
       };
       return cv;
     },
@@ -663,11 +679,14 @@ test('4. prism-rim-canvas.js sets display:none on clrEnt & 241..280px outer zone
   assert.equal(strokeCalls, 1, '241..280px outer zone must skip painting when dEdge >= maxDrawR');
   assert.equal(cv.style.display, 'none', 'clrEnt must immediately set display:none to eliminate empty GPU compositor layer');
 
-  // 4d) Subsequent far() pointer moves & far-idle transitionend schedule 0 rAFs
+  // 4d) Subsequent far() pointer moves & non-transform far-idle transitionend schedule 0 rAFs; transform wakes 1 frame to refresh rects
   ctl.onPointerMove({ clientX: 10, clientY: 10, target: doc.documentElement });
   assert.equal(clock.rafs.size, 0, 'far() pointer move after cleared 241..280px zone must schedule 0 rAF');
+  docBus.dispatch('transitionend', { type: 'transitionend', target: box1, propertyName: 'width' });
+  assert.equal(clock.rafs.size, 0, 'Non-transform onAnimEnd with rectAt>0 and far-idle cleared box must schedule 0 empty rAF');
   docBus.dispatch('transitionend', { type: 'transitionend', target: box1, propertyName: 'transform' });
-  assert.equal(clock.rafs.size, 0, 'onAnimEnd with rectAt>0 and far-idle cleared box must schedule 0 empty rAF');
+  assert.equal(clock.rafs.size, 1, 'Transform transitionend while pointer in window wakes 1 frame to recheck rects');
+  clock.flushRafs(16);
 
   // When pointer is inside range, geometric transitionend wakes cleanly
   ctl.onPointerMove({ clientX: 650, clientY: 320, target: box1 });

@@ -674,9 +674,9 @@
       const hit = (b) => !!(b && (b === t || ancOf(t, b)));
       if (!pB.some((e) => hit(e?.box)) && !hit(oE?.box)) return;
       if (/border.*radius/i.test(pName)) { for (const e of pB) if (hit(e?.box)) e.br = -1; }
-      const allFarIdle = !hasLitRim() && (!ptrIn() || farAll());
+      const wakeOk = hasLitRim() || (ptrIn() && (/transform|translate|scale/i.test(pName) || !farAll()) && canDraw());
       rectAt = 0; pD = true; rstP();
-      if (!allFarIdle && (hasLitRim() || canDraw())) wake();
+      if (wakeOk) wake();
     };
     const bindEv = (m) => {
       const d = getDoc(), w = winOf(d);

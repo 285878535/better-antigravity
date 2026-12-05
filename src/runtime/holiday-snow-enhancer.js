@@ -224,30 +224,35 @@
     const inv = () => {
       ep++;
       if (!cv || !activeShell) return;
+      const targetDpr = Math.min(2, Math.max(1, Number(W.devicePixelRatio) || 1));
       for (const e of sn.keys()) {
         if (e.parentElement === activeShell) {
           const w = e.getBoundingClientRect().width | 0;
-          if (w >= 80 && w !== cvWidth) ensureCanvas(activeShell, w);
+          if (w >= 80 && (w !== cvWidth || targetDpr !== cvDpr)) ensureCanvas(activeShell, w);
           break;
         }
       }
     };
 
-    const rF = (f) => oR.call(W, f);
-    const cF = (k) => oC.call(W, k);
-
+    const rF = (f) => oR.call(W, f), cF = (k) => oC.call(W, k);
+    const armPreWake = (k, s, rem) => {
+      s.t = sT(() => {
+        s.t = 0;
+        if (!sl.has(k)) return;
+        if (susp()) s.h = 1; else scheduleAlignedRaf(k, s);
+      }, Math.max(4, Math.round(rem - 8)));
+    };
     const scheduleAlignedRaf = (k, s) => {
-      s.h = 0;
-      s.t = 0;
+      s.h = s.t = 0;
       s.r = rF((ts) => {
         s.r = 0;
         if (!sl.has(k)) return;
         if (susp()) { s.h = 1; return; }
         const curTs = Number.isFinite(ts) && ts > 0 ? ts : nowMs();
-        const gap = getSnowMinGapMs(curTs);
-        if (lastRunTs > 0 && curTs - lastRunTs < gap - 2 && !s.d) {
-          s.d = 1;
-          scheduleAlignedRaf(k, s);
+        const rem = lastRunTs > 0 ? getSnowMinGapMs(curTs) - (curTs - lastRunTs) : 0;
+        if (rem > 3) {
+          if (rem >= 20) armPreWake(k, s, rem);
+          else scheduleAlignedRaf(k, s);
           return;
         }
         sl.delete(k);
@@ -258,24 +263,13 @@
 
     function wR(cb) {
       if (!isSnowRafCallback(cb, cc)) return rF(cb);
-      const k = ++sq;
-      const s = { c: cb, h: +susp(), t: 0, r: 0, d: 0 };
+      const k = ++sq, s = { c: cb, h: +susp(), t: 0, r: 0 };
       sl.set(k, s);
       if (!s.h) {
-        const now = nowMs();
-        const gap = getSnowMinGapMs(now);
+        const now = nowMs(), gap = getSnowMinGapMs(now);
         const remaining = lastRunTs > 0 ? Math.max(0, gap - (now - lastRunTs)) : gap;
-        if (remaining >= 28) {
-          // Pre-wake 8ms before target beat, then align strictly to native VSync
-          s.t = sT(() => {
-            s.t = 0;
-            if (!sl.has(k)) return;
-            if (susp()) s.h = 1;
-            else scheduleAlignedRaf(k, s);
-          }, Math.max(4, Math.round(remaining - 8)));
-        } else {
-          scheduleAlignedRaf(k, s);
-        }
+        if (remaining >= 20) armPreWake(k, s, remaining);
+        else scheduleAlignedRaf(k, s);
       }
       return k;
     }
@@ -292,14 +286,28 @@
     const onWinFocus = () => { winBlurred = false; syncState(); };
     const optCaptureKey = (opts) => (typeof opts === 'boolean' ? (opts ? '1' : '0') : opts?.capture ? '1' : '0');
 
+    const invokeRaw = (listener, ctx, ev) => (typeof listener === 'function' ? listener.call(ctx, ev) : listener?.handleEvent?.(ev));
+
     function wAdd(type, listener, opts) {
       if (type === 'pointermove' && isHostSnowPointerMove(listener, pmCache)) {
+        const sig = opts && typeof opts === 'object' ? opts.signal : null;
+        if (sig?.aborted) return oAdd.call(W, type, listener, opts);
         const capKey = optCaptureKey(opts);
         let byCap = pmWrappers.get(listener);
         if (!byCap) pmWrappers.set(listener, (byCap = new Map()));
         if (byCap.has(capKey)) return;
         let wasNearComposer = false;
+        const once = Boolean(opts && typeof opts === 'object' && opts.once);
+        const dropEntry = () => {
+          const m = pmWrappers.get(listener);
+          const e = m?.get(capKey);
+          if (!e) return;
+          m.delete(capKey);
+          if (m.size === 0) pmWrappers.delete(listener);
+          if (e.onAbort && e.sig?.removeEventListener) e.sig.removeEventListener('abort', e.onAbort);
+        };
         const wrapped = function guardedSnowPointerMove(ev) {
+          if (dead) return invokeRaw(listener, this, ev);
           if (susp()) {
             interceptedPointerMoves += 1;
             return;
@@ -312,13 +320,23 @@
               return;
             }
             wasNearComposer = false;
-            return listener.call(this, ev);
+            if (once) dropEntry();
+            return invokeRaw(listener, this, ev);
           }
           wasNearComposer = true;
           markInteraction();
-          return listener.call(this, ev);
+          if (once) dropEntry();
+          return invokeRaw(listener, this, ev);
         };
-        byCap.set(capKey, wrapped);
+        const entry = { wrapped, opts, sig, onAbort: null };
+        if (sig?.addEventListener) {
+          entry.onAbort = () => {
+            dropEntry();
+            oRm?.call(W, type, wrapped, opts);
+          };
+          sig.addEventListener('abort', entry.onAbort, { once: true });
+        }
+        byCap.set(capKey, entry);
         return oAdd.call(W, type, wrapped, opts);
       }
       return oAdd.call(W, type, listener, opts);
@@ -328,11 +346,12 @@
       if (type === 'pointermove') {
         const byCap = pmWrappers.get(listener);
         const capKey = byCap ? optCaptureKey(opts) : '';
-        const wrapped = byCap?.get(capKey);
-        if (wrapped) {
+        const entry = byCap?.get(capKey);
+        if (entry) {
           byCap.delete(capKey);
           if (byCap.size === 0) pmWrappers.delete(listener);
-          return oRm.call(W, type, wrapped, opts);
+          if (entry.onAbort && entry.sig?.removeEventListener) entry.sig.removeEventListener('abort', entry.onAbort);
+          return oRm.call(W, type, entry.wrapped, opts);
         }
       }
       return oRm.call(W, type, listener, opts);
@@ -366,6 +385,13 @@
         for (const t of ['scroll', 'resize']) oRm.call(W, t, inv, { capture: true, passive: true });
         oRm.call(W, 'blur', onWinBlur);
         oRm.call(W, 'focus', onWinFocus);
+        pmWrappers.forEach((byCap, listener) => {
+          byCap.forEach((entry) => {
+            if (entry.onAbort && entry.sig?.removeEventListener) entry.sig.removeEventListener('abort', entry.onAbort);
+            oRm.call(W, 'pointermove', entry.wrapped, entry.opts);
+            if (!entry.sig?.aborted) oAdd.call(W, 'pointermove', listener, entry.opts);
+          });
+        });
         pmWrappers.clear();
         oAdd = oRm = null;
       }
@@ -374,7 +400,8 @@
         if (W.cancelAnimationFrame === wC) W.cancelAnimationFrame = oC;
         sl.forEach((s) => {
           if (s.t) cT(s.t);
-          if (!s.r) rF(s.c);
+          if (s.r) cF(s.r);
+          rF(s.c);
         });
         sl.clear();
         oR = oC = 0;
