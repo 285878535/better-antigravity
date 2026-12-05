@@ -76,5 +76,6 @@
   "telemetryCardOrder": "",
   "storageGuard": "on",
   "hostPerf": "on",
-  "composerDrafts": "off"
+  "composerDrafts": "off",
+  "inlineDiff": "on"
 }

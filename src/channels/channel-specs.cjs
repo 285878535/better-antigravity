@@ -172,17 +172,17 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'inlineDiff', cacheFormat: 'minCode', channelNumber: 6, order: 60, tier: 'core', topLevelPack: true,
-    label: 'Inline Diff Preview', files: ['vendor/inline-diff/inline-diff-client.js'],
+    label: 'Inline Diff Preview', configKeys: ['inlineDiff'], files: ['vendor/inline-diff/inline-diff-client.js'],
     mountGlobal: '__agPrismInlineDiff', bindingConst: 'INLINE_DIFF_BINDING',
-    probeHashKey: '', tracksSkippedNonHost: true, budgetBytes: 56 * 1024,
+    probeHashKey: '', respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 56 * 1024,
     probeExpr: 'hasInlineDiff: Boolean(window.__agPrismInlineDiff && !window.__agPrismInlineDiff.getDebugState?.()?.destroyed)',
     fieldOverrides: {
       sigField: 'lastInlineDiffHash', scriptSigField: 'lastInlineDiffScriptHash',
       skippedField: 'inlineDiffSkipped', bindingAddedField: 'inlineDiffBindingAdded',
-      probeHashField: '', cdpShouldFn: '', cdpBuildFn: 'buildInlineDiffInjectExpression', cdpRemoveConst: 'INLINE_DIFF_REMOVE_EXPRESSION',
+      probeHashField: '', cdpShouldFn: 'shouldEnableInlineDiff', cdpBuildFn: 'buildInlineDiffInjectExpression', cdpRemoveConst: 'INLINE_DIFF_REMOVE_EXPRESSION',
     },
-    defaultShouldEnable: () => true,
-    cfgSig: () => 'on',
+    defaultShouldEnable: (cfg) => cfg?.inlineDiff !== 'off' && cfg?.inlineDiff !== false,
+    cfgSig: (cfg) => (cfg?.inlineDiff === 'off' || cfg?.inlineDiff === false ? 'off' : 'on'),
   }),
   defineSpec({
     id: 'wallpaper', cacheFormat: 'clientAndUi', channelNumber: 7, order: 70, tier: 'studio', topLevelPack: true,

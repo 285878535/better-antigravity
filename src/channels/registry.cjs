@@ -59,7 +59,7 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
     bindEntry('hostI18n', builders.shouldEnableHostI18n, builders.buildHostI18nExpression, (cfg, opts) => builders.buildHostI18nExpression(cfg, null, opts)),
     bindEntry('swarmI18n', builders.shouldEnableSwarmI18n, builders.buildSwarmI18nExpression, (cfg, opts) => builders.buildSwarmI18nExpression(cfg, null, opts)),
     bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
-    bindEntry('inlineDiff', alwaysEnabled, builders.buildInlineDiffInjectExpression),
+    bindEntry('inlineDiff', builders.shouldEnableInlineDiff, builders.buildInlineDiffInjectExpression),
     bindEntry('wallpaper', builders.shouldEnableWallpaper, builders.buildWallpaperExpression),
     bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
     bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
