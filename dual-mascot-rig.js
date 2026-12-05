@@ -960,7 +960,7 @@
     return null;
   }
 
-  // ── 迷你三蟹舞台走廊漫步与碰钳/翻越经过逻辑 ─────────────────────────────
+  // Mini-crab corridor walk & bump/pass logic
   function stepMiniCrabCorridor(crabs, opts = {}) {
     const minX = isFin(opts.minX) ? opts.minX : 2;
     const maxX = max(minX + 16, isFin(opts.maxX) ? opts.maxX : 220);
@@ -1044,7 +1044,7 @@
     return events;
   }
 
-  // ── Google 四色全息棱镜虹彩光谱插值 & 5 宠一维刚体防重叠 & 遇障决策纯函数 ──────
+  // Chroma palette & 1D rigid-body layout helpers
   const CHROMA_HEX = ['#4285F4', '#9B72CB', '#EA4335', '#FBBC04', '#5CC6FC'];
   const CHROMA_STOPS = CHROMA_HEX.map((h) => [0, 2, 4].map((o) => parseInt(h.slice(o + 1, o + 3), 16)));
 
@@ -1168,7 +1168,7 @@
     return 'greetTurn';
   }
 
-  // ── 自由点选桌宠阵容编解码（向后兼容 5 预设 + dual 别名，单物种纯开关 0/1，主宠总数 <= 4，旧多数量自动夹紧）──
+  // Mascot roster codec (5 presets + dual alias, 0/1 flags, max 4)
   const MASCOT_SPECIES_ORDER = ['c', 'k', 'd', 'w'];
   const MASCOT_MAX_PER_SPECIES = 1;
   const MASCOT_MAX_TOTAL = 4;
@@ -1336,7 +1336,7 @@
       return a;
     };
 
-    // 物种挂载顺序保持 k(cat) -> c(clawd) -> d(dragon) -> w(whale)，100% 兼容原有 ['cat','clawd'] / ['cat','clawd','dragon','whale'] 断言
+    // Species mount order: k(cat) -> c(clawd) -> d(dragon) -> w(whale)
     const SPECIES_DEF = [
       { key: 'k', kind: 'cat', label: 'Gemini Cat', basePhase: 14 },
       { key: 'c', kind: 'clawd', label: 'Claude Clawd', basePhase: 0 },
@@ -1473,7 +1473,7 @@
     const chromaSparks = [];
     let fxCanvasCleared = true;
 
-    // 打盹生态：45s（深夜 30s）无用户操作 → 哈欠 → 打盹；安稳入睡超静默阈值后 0Hz 停表转事件唤醒
+    // Doze idle timer (45s day / 30s night -> 0Hz sleep)
     const DOZE_AFTER_MS = 45000;
     const DOZE_AFTER_NIGHT_MS = 30000;
     const qMs = isFin(options.quietAfterMs) ? max(0, Number(options.quietAfterMs)) : 12000;
@@ -1605,7 +1605,7 @@
     releaseFxCanvas();
     hostEl.appendChild(fxCanvas);
 
-    // 右侧角落微缩像素栖息地摆件（11 款 crispEdges SVG + 纯 GPU 三层氛围光，0 Canvas 0 innerHTML）
+    // Right-corner habitat prop (11 crispEdges SVGs + 3-layer GPU glow)
     const habStyleTok = {};
     ensureHabitatStyle(doc, habStyleTok);
     const habitatEl = markNoTrOwned(doc.createElement('div'));
@@ -1640,7 +1640,8 @@
       if (save && a._habK === k && a._habL) return a._habL;
       const dxH = cx - max(24, sw - 40), dist = max(0, 1 - abs(dxH) / 240), vert = max(0, 1 - abs(fy) / 56);
       const str = dist * (0.45 + 0.55 * dist) * vert * (dk ? 1 : 0.55), lv = round(str * 10);
-      const res = { lv, dir: lv > 0 ? clamp(round(-dxH / 42), -2, 2) : 0, tone: tn, dark: dk, strength: round(str * 100) / 100 };
+      const dir = lv > 0 && abs(dxH) > 24 ? (dxH < 0 ? clamp(round(-dxH / 42), 1, 2) : -clamp(round(dxH / 42), 1, 2)) : 0;
+      const res = { lv, dir, tone: tn, dark: dk, strength: round(str * 100) / 100 };
       if (save) { a._habK = k; a._habL = res; }
       return res;
     };
@@ -1689,7 +1690,7 @@
       }
     };
 
-    // ── A1 VRAM 0x0 回收与唤醒恢复（document.hidden / park / hostSleep / detached） ──
+    // A1 VRAM 0x0 reclaim & wake restore
     const reclaimStageVram = () => {
       if (vramReclaimed) return;
       vramReclaimed = true;
@@ -1713,7 +1714,7 @@
       return true;
     };
 
-    // ── 多宠统一图腾塔拓扑、抽底重力补位与地面刚体防重叠核心 ─────────────────
+    // Multi-mascot totem stack & 1D rigid-body separation
     const miniById = new Map(miniCrabs.map((m) => [m.id, m]));
     const getEnt = (id) => (hasOwn(actors, id) ? actors[id] : miniById.get(id) || null);
     const isMiniEnt = (ent) => Boolean(ent?.kind === 'mini');
@@ -2262,7 +2263,7 @@
       }
     };
 
-    // ── 待机微动作：随机眨眼 / 呼吸下沉 / 耳尖抖动 / 单钳开合 / 左顾右盼 ──
+    // Idle micro-behaviors: blink, breath, twitch, snap, glance
     const updateIdleFx = (a, pose, now) => {
       // 眨眼计时在任何姿态下推进，仅在可眨眼姿态生效；减少动态时依旧保留
       if (tickIdx >= a.nextBlinkTick) {
@@ -2440,7 +2441,7 @@
       return true;
     };
 
-    // 迷你蟹骑头：走到 Clawd（或任意在场主宠）脚边 → 整格弧线跳上头顶坐一会儿（中途挥手）→ 跳下走回
+    // Mini-crab head-ride hop & dismount
     const runCrabRide = (force) => {
       const now = nowMs();
       const clawd = actors.clawd || activeMainActors().find((a) => a.kind === 'clawd') || activeMainActors()[0];
@@ -2500,7 +2501,7 @@
       return true;
     };
 
-    // 舞台棱镜像素星屑渲染器（无粒子时自动缩回 0×0 释放 GPU 显存纹理，0 常驻开销）
+    // Stage prism sparkles (0x0 reclaim when idle)
     const stepAndPaintChromaFx = () => {
       if (!chromaSparks.length) {
         if (!fxCanvasCleared || fxCanvas.width || fxCanvas.height) releaseFxCanvas();
@@ -2572,7 +2573,7 @@
         let pose = resolvePoseFor(a, now);
         const st = seqStep(a);
 
-        // 待机巡逻位移（每拍定步推进，底下散步时稳稳驮着头顶整串伙伴同步移动）
+        // Idle patrol step (carries stacked riders)
         if (pose === 'walk' && !a.dragging && !a.stackedOn && !a.leap && now < a.overrideUntil && !reducedMotion && a.walkStepTick !== tickIdx) {
           a.walkStepTick = tickIdx; movedAny = true;
           const { lo, hi } = entBounds(false);
@@ -2749,11 +2750,21 @@
                 }
                 if (hLv > 0) {
                   const p = RIM_PALS[hTone] || RIM_PALS.amber, o = hDark ? 0 : 2, lv = (hLv / 10) * (bLv > 0 ? 0.85 : 1);
-                  const gx = (oxG + 8) * pxS + hDir * 12, gy = (oyG + 6) * pxS;
-                  paintG(gx, gy, 32, 0, (oyG - 2) * pxS, cw, 13 * pxS, p[o], 0.42 * lv, p[o + 1], 0.18 * lv, 0.52);
-                  if (hDir !== 0) {
-                    const ex = (oxG + (hDir > 0 ? 14 : 1)) * pxS;
-                    paintG(ex + pxS * 0.5, gy, 20, ex - pxS, (oyG - 1) * pxS, pxS * 3, 11 * pxS, p[o], 0.34 * lv);
+                  const topY = (oyG - 2) * pxS, bodyH = 12 * pxS, midY = (oyG + 5) * pxS;
+                  if (hDir > 0) {
+                    const sideX = (oxG + 10.5) * pxS;
+                    paintG((oxG + 16.5) * pxS, midY, 7 * pxS, sideX, topY, cw - sideX, bodyH, p[o], 0.36 * lv, p[o + 1], 0.14 * lv, 0.48);
+                    paintG((oxG + 15.5) * pxS, midY, 4.5 * pxS, (oxG + 13.5) * pxS, topY, 3.5 * pxS, bodyH, p[o], 0.44 * lv);
+                  } else if (hDir < 0) {
+                    const sideW = (oxG + 5.5) * pxS;
+                    paintG((oxG - 0.5) * pxS, midY, 7 * pxS, 0, topY, sideW, bodyH, p[o], 0.36 * lv, p[o + 1], 0.14 * lv, 0.48);
+                    paintG((oxG + 0.5) * pxS, midY, 4.5 * pxS, (oxG - 1) * pxS, topY, 3.5 * pxS, bodyH, p[o], 0.44 * lv);
+                  } else {
+                    paintG((oxG + 8) * pxS, (oyG - 2.5) * pxS, 9.5 * pxS, (oxG - 0.5) * pxS, (oyG - 3.5) * pxS, 17 * pxS, 5 * pxS, p[o], 0.3 * lv, p[o + 1], 0.11 * lv, 0.55);
+                    paintG((oxG - 0.5) * pxS, midY, 5 * pxS, (oxG - 0.5) * pxS, (oyG - 1) * pxS, 2.8 * pxS, 11 * pxS, p[o], 0.28 * lv);
+                    paintG((oxG + 16.5) * pxS, midY, 5 * pxS, (oxG + 13.7) * pxS, (oyG - 1) * pxS, 2.8 * pxS, 11 * pxS, p[o], 0.28 * lv);
+                    c2.globalCompositeOperation = 'destination-over';
+                    paintG((oxG + 8) * pxS, midY, 12.5 * pxS, 0, (oyG - 5) * pxS, cw, 16 * pxS, p[o], 0.16 * lv, p[o + 1], 0.06 * lv, 0.52);
                   }
                 }
                 c2.restore();
@@ -2886,7 +2897,7 @@
       if (opts.patrolDir) actor.patrolDir = opts.patrolDir;
     };
 
-    // 统一清理角色瞬态姿态/物理状态，根治交叉打断导致的残余旋转/镜像/序列卡死
+    // Reset transient pose/physics state cleanly
     const rstEnt = (ent, opts = {}) => {
       if (!ent) return;
       if (!opts.keepFly) ent.flying += 1;
@@ -3027,7 +3038,7 @@
       renderAllFrames(now);
     };
 
-    // ── 紧凑时间轴剧本表驱动：日常剧场 + 彩蛋 + 合演（Batch 2 Slash 剧场复用此执行器）──
+    // Compact script timeline runner (daily + easter + slash)
     const DAILY_BASE = 'letter,plant,butterfly,walk'.split(',');
     const DAILY_POOL = {
       clawd: [...'polish,eat,stretch,spinHop,wave,yawn'.split(','), ...DAILY_BASE],
@@ -3485,7 +3496,7 @@
       });
     };
 
-    // ── 投喂彩蛋（右键=甜甜圈 / Alt+左键=热咖啡）：立即消气清 pokeCount 并解除 sulk ──
+    // Feeding easter egg (right-click donut / Alt+click coffee)
     const feedActor = (actor, item = 'donut') => {
       if (!actor || isMiniEnt(actor) || disposed) return false;
       const now = nowMs();
@@ -3749,7 +3760,7 @@
       }
     }
 
-    // ── 生态联动：活动唤醒 / 打盹 / 领衔交接 / 外部事件 notify ───────────────
+    // Ecology hooks: wake, doze, camp handoff, notify
     const faceToward = (from, to) => (!from || !to || to.x >= from.x ? 'right' : 'left');
 
     const isQS = (now = nowMs()) => dozing && !stageBusy() && !hasDozeTransition(now) && dAt > 0 && now - dAt >= qMs;
@@ -3801,7 +3812,7 @@
 
     const bumpSeq = (p) => [['squash', 1, 2, -1, 0], [p, 2, -1, 1, -2], ['idle', 1, 1, -1, 0]];
 
-    // 每拍生态检查：忙碌视为活动；空闲超时则打盹；检测自主散步遇障（撑跳越过 / 搭便车 / 礼貌转身）与伙伴碰撞
+    // Per-tick ecology: busy wake, idle doze, encounter checks
     const ecoTick = (now) => {
       if (stageBusy()) {
         lastActivityAt = now;
@@ -3855,7 +3866,7 @@
         }
       }
 
-      // 场景 4 · 散步遇障（主宠与自由迷你蟹相遇时触发撑跳越过 / 自动搭便车 / 驻足眨眼转身）
+      // Scene 4: stroll encounter with free mini-crab
       if (miniPileEnabled) {
         for (const a of mains) {
           if (!freeG(a)) continue;
@@ -3890,7 +3901,7 @@
       startClip(a, 'gaze', ms, { face: dir === 'left' ? 'left' : 'right', param: up ? 1 : 0, sym: sym || undefined });
     };
 
-    // 领衔位交接：新阵营下蹲小跳交换站位；落地后新阵营全员冒 spark、旧阵营点头，三蟹迎宾挥手
+    // Camp lead handoff swap & celebration
     const campHandoff = (prevCamp = null) => {
       const now = nowMs();
       if (now - lastHandoffAt < 700) return;
@@ -3956,7 +3967,7 @@
       mains.forEach((a) => hop(a, 'jiggle'));
     };
 
-    // ── 9 大 Slash 指令专属微剧场（2.4~2.8s，演完归零 0fps）──────────────────
+    // 9 Slash command micro-theaters (2.4-2.8s, then 0fps)
     let lastVialWarnAt = 0;
     const SLASH_HANDLERS = {
       plan(workers, partners, fP) {
