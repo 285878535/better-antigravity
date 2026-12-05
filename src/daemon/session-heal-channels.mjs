@@ -153,17 +153,19 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
           : probe[spec.probeHashKey] !== expectedHash;
     }
 
+    const expectedScriptSig = id === 'wallpaper' && expectedHash ? expectedHash : expectedSig;
     const scriptStale = Boolean(
       !entry[f.scriptField] ||
-        (expectedSig && !isAlwaysOnTrackable && id !== 'thought' && f.scriptSigField && entry[f.scriptSigField] !== expectedSig)
+        (expectedScriptSig && !isAlwaysOnTrackable && id !== 'thought' && f.scriptSigField && entry[f.scriptSigField] !== expectedScriptSig)
     );
     const missingMount = !isProbeChannelHealthy(spec, probe) || (spec.tracksSkippedNonHost || id === 'thought' ? !entry[f.mountedField] : false);
+    const sigStale = Boolean(id === 'hostPerf' && expectedSig && f.sigField && entry[f.sigField] !== expectedSig);
     const extraNeed = id === 'homeStudio' && Boolean(probe.needsHomeStudioChannel);
     const needsHeal =
       available &&
       !skipped &&
       !isChannelInCooldown(entry, id, now) &&
-      (missingMount || hashMismatch || scriptStale || extraNeed);
+      (missingMount || hashMismatch || scriptStale || sigStale || extraNeed);
     const needsCleanup =
       !available &&
       Boolean(hasProbeChannelResidue(spec, probe) || entry[f.scriptField] || entry[f.mountedField]);

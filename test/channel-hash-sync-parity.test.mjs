@@ -827,3 +827,132 @@ test('5. Ring 3B: dock-tab-system-modules.js caches modules-catalog/dlc-state, n
     cleanup();
   }
 });
+
+test('Ch26 hostPerf persists full chSig via recordTrackableSkipOutcome/broadcast and heals cleanly on motion/perf change', async () => {
+  const {
+    recordTrackableSkipOutcome,
+    healSingleChannelOnEntry,
+    runBroadcastConfigRefresh,
+  } = await import('../src/daemon/channel-sync-engine.mjs');
+  const { getChannelState } = await import('../src/daemon/session-fsm.mjs');
+
+  const baseOff = {
+    ...cdp.DEFAULT_CONFIG,
+    omniModule: 'off',
+    sidebarStudio: 'off',
+    hostLocalization: 'off',
+    thoughtTranslate: 'off',
+    inlineDiff: 'off',
+    wallpaper: 'off',
+    periodicModelPicker: 'off',
+    mascot: 'off',
+    homeLayout: 'default',
+    telemetryModule: 'off',
+    effortSliderModule: 'off',
+    workbenchEnhancer: 'off',
+    contextMenu: false,
+    projectPartitions: 'off',
+    sidePanelVerticalTabs: 'off',
+    customCss: 'off',
+    userBubbleStyle: 'classic',
+    permissionIconTone: 'off',
+    promptEnhancer: 'off',
+    contextGuard: 'off',
+    features: { wallpaper: false, mascot: false, ai: false },
+  };
+  const cfg1 = { ...baseOff, hostPerf: 'on', motionLevel: 'ultra', performanceMode: 'balanced' };
+  const cfg2 = { ...baseOff, hostPerf: 'on', motionLevel: 'reduced', performanceMode: 'eco' };
+
+  const daemon = Object.create(PrismDaemon.prototype);
+  daemon.rootDir = ROOT;
+  daemon.log = () => {};
+  let activeCfg = cfg1;
+  daemon.cdp = {
+    ...cdp,
+    readConfig: () => ({ ...activeCfg }),
+    buildConfigRefreshExpression: () => '(() => ({ ok: true }))()',
+  };
+  daemon.codeHash = 'ch1-hp-hash';
+  daemon.injectExpr = '/* ch1 */';
+  const orch = daemon.channelOrchestrator;
+  const spec = orch.getRegisteredChannel('hostPerf');
+  try {
+    // Backward compat: recordTrackableSkipOutcome still accepts string hash
+    const legacyEntry = { channelStates: Object.create(null) };
+    ensureEntryFsm(legacyEntry);
+    await recordTrackableSkipOutcome(orch, legacyEntry, spec, { ok: true }, 'legacy-hash');
+    assert.equal(legacyEntry.lastHostPerfSig, 'legacy-hash');
+    assert.equal(getChannelState(legacyEntry, 'hostPerf').codeHash, 'legacy-hash');
+
+    // Object form { codeHash, sig } persists full chSig on sigField while keeping codeHash in FSM state
+    const expr1 = orch.ensureChannelExpr(spec, cfg1);
+    const hash1 = orch.getChannelExprHash(spec, expr1);
+    const sig1 = orch.getChannelCfgSig(spec, cfg1, expr1);
+    assert.notEqual(sig1, hash1, 'hostPerf chSig includes live motion/perf flags beyond static codeHash');
+
+    const entry = {
+      wsUrl: 'ws://127.0.0.1:9999/devtools/page/hp-1',
+      pageId: 'hp-1',
+      url: 'vscode-file://vscode-app/index.html',
+      title: 'Antigravity',
+      targetType: 'page',
+      targetAttached: true,
+      session: {
+        closed: false,
+        close() { this.closed = true; },
+        async send() { return { identifier: 'hp-script-2' }; },
+        async evaluate() { return { ok: true }; },
+      },
+      mainFrameId: 'MAIN_F',
+      hasFrameTree: true,
+      contextFrames: new Map([[1, { frameId: 'MAIN_F', isDefault: true, type: 'default' }]]),
+      sidebarDocument: 1,
+      sidebarHostVerified: true,
+      sidebarHostContextId: 1,
+      lastVerifyAt: 0,
+      healthyStreak: 1,
+      verifyDirty: false,
+      lastVerifiedCodeHash: daemon.codeHash,
+      fsmState: ENTRY_FSM_STATES.HEALTHY_BACKOFF,
+      channelStates: Object.create(null),
+      scriptId: 'ch1-s1',
+    };
+    ensureEntryFsm(entry);
+    daemon.sessions = new Map([[entry.wsUrl, entry]]);
+
+    await runBroadcastConfigRefresh(orch, cfg1, 1);
+    assert.equal(entry.lastHostPerfSig, sig1, 'Broadcast refresh must persist full chSig on entry.lastHostPerfSig');
+    assert.equal(entry.lastHostPerfScriptSig, sig1);
+    assert.equal(getChannelState(entry, 'hostPerf').codeHash, hash1);
+
+    const healthyProbe = {
+      ready: true,
+      isHostDom: true,
+      href: 'vscode-file://vscode-app/index.html',
+      prismAttr: cdp.PLUGIN_VERSION,
+      hasPrism: true,
+      hasHostPerf: true,
+      hostPerfCodeHash: hash1,
+      codeHash: daemon.codeHash,
+    };
+    const planClean = planChannelsForHeal(orch, entry, cfg1, healthyProbe);
+    const hpClean = planClean.items.find((x) => x.spec.id === 'hostPerf');
+    assert.equal(hpClean.needsHeal, false, 'Healthy hostPerf with matching full chSig must trigger 0 false-positive heals');
+
+    // Switch motion/perf config -> sigStale + scriptStale trigger heal and re-persist sig2
+    activeCfg = cfg2;
+    const expr2 = orch.buildChannelExpr(spec, cfg2);
+    const sig2 = orch.getChannelCfgSig(spec, cfg2, expr2);
+    assert.notEqual(sig2, sig1);
+
+    const planStale = planChannelsForHeal(orch, entry, cfg2, healthyProbe);
+    const hpStale = planStale.items.find((x) => x.spec.id === 'hostPerf');
+    assert.equal(hpStale.needsHeal, true, 'Changed motionLevel/performanceMode must mark hostPerf stale for heal');
+
+    await healSingleChannelOnEntry(orch, entry, spec, cfg2, healthyProbe);
+    assert.equal(entry.lastHostPerfSig, sig2, 'healSingleChannelOnEntry must persist updated full chSig');
+    assert.equal(entry.lastHostPerfScriptSig, sig2, 'healSingleChannelOnEntry must replace new-doc script sig');
+  } finally {
+    try { await daemon.channelServices?.disposeAll?.(); } catch {}
+  }
+});

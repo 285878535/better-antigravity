@@ -480,3 +480,233 @@ test('style.css & migrated channels (Ch1/Ch5/Ch9/Ch12) maintain reduced budgets 
     assert.equal(ch.withinBudget, true, `Channel ${ch.id} (${ch.bytes} B) exceeded budget (${ch.budgetBytes} B)`);
   }
 });
+
+test('Ch26 resolves nested autoscroll-viewport turns, excludes composer/running turns, and CSS pauses non-exempt hist anims', () => {
+  const { doc, html, body, makeEl, MockIntersectionObserver, MockMutationObserver } = createMockHostDom();
+  const win = {
+    document: doc,
+    IntersectionObserver: MockIntersectionObserver,
+    MutationObserver: MockMutationObserver,
+    setTimeout,
+    clearTimeout,
+  };
+
+  const convView = makeEl('section');
+  convView.setAttribute('data-testid', 'conversation-view');
+  const viewport = makeEl('div');
+  viewport.setAttribute('data-testid', 'autoscroll-viewport');
+  const loadOlderBtn = makeEl('button');
+  loadOlderBtn.setAttribute('data-testid', 'load-older-messages-button');
+  const turnsInner = makeEl('div');
+  turnsInner.className = 'mx-auto w-full';
+
+  const msg0 = makeEl('div'); msg0.setAttribute('data-testid', 'user-message');
+  const msg1 = makeEl('div'); msg1.setAttribute('data-testid', 'assistant-message');
+  const msg1Pulse = makeEl('span'); msg1Pulse.className = 'animate-pulse'; msg1.appendChild(msg1Pulse);
+  const msg2Running = makeEl('div'); msg2Running.setAttribute('data-testid', 'assistant-message');
+  const taskRunBadge = makeEl('div'); taskRunBadge.setAttribute('data-testid', 'status-task-running');
+  msg2Running.appendChild(taskRunBadge);
+  const msg3 = makeEl('div'); msg3.setAttribute('data-testid', 'user-message');
+  const msg4 = makeEl('div'); msg4.setAttribute('data-testid', 'assistant-message');
+  for (const m of [msg0, msg1, msg2Running, msg3, msg4]) turnsInner.appendChild(m);
+
+  viewport.appendChild(loadOlderBtn);
+  viewport.appendChild(turnsInner);
+
+  const composer = makeEl('div');
+  composer.className = 'surface-composer-card';
+  const composerShimmer = makeEl('span'); composerShimmer.className = 'shimmer-text-track';
+  composer.appendChild(composerShimmer);
+
+  convView.appendChild(viewport);
+  convView.appendChild(composer);
+  body.appendChild(convView);
+
+  html.setAttribute('data-ag-cs-stream-active', '1');
+  const ctrl = hostPerf.mountHostPerfAccelerator({ doc, root: win, config: cdp.DEFAULT_CONFIG });
+
+  const resolved = hostPerf.resolveTurnContainerAndTurns(doc);
+  assert.equal(resolved.container, turnsInner);
+  assert.deepEqual(resolved.turns, [msg0, msg1, msg2Running, msg3, msg4]);
+
+  assert.equal(msg0.getAttribute('data-ag-hp-hist'), '1');
+  assert.equal(msg1.getAttribute('data-ag-hp-hist'), '1');
+  assert.equal(msg2Running.getAttribute('data-ag-hp-hist'), null, 'Hist turn with status-task-running must be exempted');
+  assert.equal(msg3.getAttribute('data-ag-hp-hist'), null);
+  assert.equal(msg4.getAttribute('data-ag-hp-hist'), null);
+  assert.equal(composer.getAttribute('data-ag-hp-hist'), null, 'Composer card must never be treated as a history turn');
+  assert.equal(ctrl.getStatus().histTurnsCount, 2);
+
+  const css = hostPerf.HOST_PERF_CSS;
+  assert.ok(
+    css.includes('html[data-ag-cs-host-perf="1"][data-ag-hp-streaming="1"] [data-testid="conversation-view"] [data-ag-hp-hist="1"]') &&
+      css.includes('animation-play-state:paused!important'),
+    'Streaming CSS must pause non-exempt animations inside [data-ag-hp-hist="1"]'
+  );
+  for (const ex of [
+    'data-ag-hp-active-turn="1"',
+    'data-ag-cs-streaming-turn="1"',
+    'data-ag-cs-row-running="1"',
+    'data-ag-sub-running="1"',
+    'data-ag-overview-running="1"',
+    'data-ag-sp-running="1"',
+    'status-task-running',
+    'status-loading-spinner',
+    'input-cancel-button',
+  ]) {
+    assert.ok(css.includes(ex), `HOST_PERF_CSS must exempt ${ex}`);
+  }
+  ctrl.destroy();
+});
+
+test('Ch26 bidirectional offscreen reconciliation & status-task-running via incremental DOM Bus without full doc rescan', () => {
+  const { doc, body, makeEl, MockIntersectionObserver, MockMutationObserver } = createMockHostDom();
+  let busHandler = null;
+  const origQsa = doc.querySelectorAll;
+  let fullAnimScanCount = 0;
+  doc.querySelectorAll = (sel) => {
+    if (sel === hostPerf.ANIM_SELECTOR) fullAnimScanCount += 1;
+    return origQsa(sel);
+  };
+  const win = {
+    document: doc,
+    IntersectionObserver: MockIntersectionObserver,
+    MutationObserver: MockMutationObserver,
+    setTimeout,
+    clearTimeout,
+    __agPrismDomBus: {
+      subscribe(_id, cb) {
+        busHandler = cb;
+        return () => { busHandler = null; };
+      },
+    },
+  };
+
+  const taskRow = makeEl('div');
+  taskRow.setAttribute('data-testid', 'status-task-running');
+  const taskSpin = makeEl('span');
+  taskSpin.className = 'animate-spin';
+  taskRow.appendChild(taskSpin);
+  const plainSpin = makeEl('div');
+  plainSpin.className = 'animate-pulse';
+  body.appendChild(taskRow);
+  body.appendChild(plainSpin);
+
+  const ctrl = hostPerf.mountHostPerfAccelerator({ doc, root: win, config: cdp.DEFAULT_CONFIG });
+  assert.equal(fullAnimScanCount, 1);
+  assert.equal(typeof busHandler, 'function');
+
+  ctrl._onIntersect([
+    { target: taskSpin, isIntersecting: false },
+    { target: plainSpin, isIntersecting: false },
+  ]);
+  assert.equal(taskSpin.getAttribute('data-ag-hp-offscreen'), null);
+  assert.equal(plainSpin.getAttribute('data-ag-hp-offscreen'), '1');
+  assert.equal(ctrl.getStatus().offscreenCount, 1);
+
+  // Removing status-task-running incrementally reconciles offscreen pause without another full doc scan
+  taskRow.removeAttribute('data-testid');
+  busHandler([{ type: 'attributes', target: taskRow, attributeName: 'data-testid' }]);
+  assert.equal(fullAnimScanCount, 1, 'Incremental attr update must NOT trigger full doc.querySelectorAll(ANIM_SELECTOR)');
+  assert.equal(taskSpin.getAttribute('data-ag-hp-offscreen'), '1');
+  assert.equal(ctrl.getStatus().offscreenCount, 2);
+
+  // Re-adding status-task-running immediately lifts offscreen pause
+  taskRow.setAttribute('data-testid', 'status-task-running');
+  busHandler([{ type: 'attributes', target: taskRow, attributeName: 'data-testid' }]);
+  assert.equal(taskSpin.getAttribute('data-ag-hp-offscreen'), null);
+  assert.equal(ctrl.getStatus().offscreenCount, 1);
+
+  ctrl.destroy();
+});
+
+test('Ch26 handles node remove/re-insert observedSet lifecycle, destroy->sync re-observation, stale IO guard & viewMo cleanup', () => {
+  const { doc, html, body, makeEl, MockMutationObserver } = createMockHostDom();
+  const ioInstances = [];
+  class TrackingIO {
+    constructor(cb, opts) {
+      this.cb = cb;
+      this.opts = opts;
+      this.observed = [];
+      this.unobserved = [];
+      this.disconnected = false;
+      ioInstances.push(this);
+    }
+    observe(el) { this.observed.push(el); }
+    unobserve(el) { this.unobserved.push(el); }
+    disconnect() { this.disconnected = true; }
+    trigger(entries) { this.cb(entries); }
+  }
+  let busHandler = null;
+  const win = {
+    document: doc,
+    IntersectionObserver: TrackingIO,
+    MutationObserver: MockMutationObserver,
+    setTimeout,
+    clearTimeout,
+    __agPrismDomBus: {
+      subscribe(_id, cb) {
+        busHandler = cb;
+        return () => { busHandler = null; };
+      },
+    },
+  };
+
+  const convView = makeEl('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  for (let i = 0; i < 4; i += 1) {
+    const t = makeEl('div');
+    t.setAttribute('data-turn', String(i));
+    convView.appendChild(t);
+  }
+  const reusableSpin = makeEl('span');
+  reusableSpin.className = 'animate-spin';
+  body.appendChild(convView);
+  body.appendChild(reusableSpin);
+
+  html.setAttribute('data-ag-cs-stream-active', '1');
+  const ctrl = hostPerf.mountHostPerfAccelerator({ doc, root: win, config: cdp.DEFAULT_CONFIG });
+  assert.equal(ioInstances.length, 1);
+  assert.equal(ioInstances[0].observed.length, 1);
+  assert.equal(ctrl.getDebugState().hasViewMo, true);
+  assert.equal(ctrl.getDebugState().observedView, convView);
+
+  // Remove node via DOM Bus then re-insert same node -> must unobserve and re-observe via observedSet.delete
+  reusableSpin.remove();
+  busHandler([{ type: 'childList', target: body, addedNodes: [], removedNodes: [reusableSpin] }]);
+  assert.equal(ioInstances[0].unobserved.includes(reusableSpin), true);
+  assert.equal(ctrl.getStatus().observedCount, 0);
+
+  body.appendChild(reusableSpin);
+  busHandler([{ type: 'childList', target: body, addedNodes: [reusableSpin], removedNodes: [] }]);
+  assert.equal(ioInstances[0].observed.length, 2, 'Re-inserted node must be observed again on current IO');
+  assert.equal(ctrl.getStatus().observedCount, 1);
+
+  // Ending stream detaches & nulls viewMo; removing conversation-view during active stream also clears viewMo
+  html.removeAttribute('data-ag-cs-stream-active');
+  ctrl.scanNow();
+  assert.equal(ctrl.getDebugState().hasViewMo, false);
+  assert.equal(ctrl.getDebugState().observedView, null);
+
+  html.setAttribute('data-ag-cs-stream-active', '1');
+  ctrl.scanNow();
+  assert.equal(ctrl.getDebugState().hasViewMo, true);
+  convView.remove();
+  ctrl.scanNow();
+  assert.equal(ctrl.getDebugState().hasViewMo, false);
+  assert.equal(ctrl.getDebugState().observedView, null);
+
+  // Destroy then re-sync same controller instance -> creates fresh IO & ignores stale IO callbacks
+  ctrl.destroy();
+  assert.equal(ioInstances[0].disconnected, true);
+  ctrl.sync(cdp.DEFAULT_CONFIG);
+  assert.equal(ioInstances.length, 2);
+  assert.equal(ioInstances[1].observed.includes(reusableSpin), true);
+
+  ioInstances[0].trigger([{ target: reusableSpin, isIntersecting: false }]);
+  assert.equal(reusableSpin.getAttribute('data-ag-hp-offscreen'), null, 'Stale IO instance must be ignored');
+  ioInstances[1].trigger([{ target: reusableSpin, isIntersecting: false }]);
+  assert.equal(reusableSpin.getAttribute('data-ag-hp-offscreen'), '1');
+
+  ctrl.destroy();
+});

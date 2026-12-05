@@ -1010,3 +1010,30 @@ test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Elem
   assert.equal(win.cancelAnimationFrame, origCaf, 'destroy() must restore exact original window.cancelAnimationFrame');
   assert.equal(roCbs[0].disconnected, true, 'destroy() must disconnect ResizeObserver');
 });
+
+test('Ch22 dynamic mono+prism preserves base prism-sh & dynamic cobalt/iris/amber keeps spinner specificity >= (0,6,1)', () => {
+  const fullCss = visualAccents.buildVisualAccentsCss();
+  const monoCombos = [
+    { label: 'dark-obsidian', theme: 'dark', palette: 'obsidian', lightPreset: 'default', accent: 'mono', bubbleStyle: 'prism', permTone: 'off', re: /--ag-prism-va-prism-sh:([^;}]+)/ },
+    { label: 'dark-warm', theme: 'dark', palette: 'warm', lightPreset: 'default', accent: 'mono', bubbleStyle: 'prism', permTone: 'off', base: { theme: 'dark', palette: 'warm', lightPreset: 'default', accent: 'follow', bubbleStyle: 'prism', permTone: 'off' } },
+    { label: 'light-obsidian', theme: 'light', palette: 'obsidian', lightPreset: 'default', accent: 'mono', bubbleStyle: 'prism', permTone: 'off', base: { theme: 'light', palette: 'obsidian', lightPreset: 'default', accent: 'follow', bubbleStyle: 'prism', permTone: 'off' } },
+    { label: 'light-warm', theme: 'light', palette: 'obsidian', lightPreset: 'alabaster', accent: 'mono', bubbleStyle: 'prism', permTone: 'off', base: { theme: 'light', palette: 'warm', lightPreset: 'alabaster', accent: 'follow', bubbleStyle: 'prism', permTone: 'off' } },
+  ];
+  assert.ok(fullCss.includes('--ag-prism-va-prism-sh:'));
+  for (const c of monoCombos) {
+    const css = visualAccents.buildVisualAccentsCss(c);
+    const shMatch = css.match(/--ag-prism-va-prism-sh:([^;}]+)/);
+    assert.ok(shMatch && shMatch[1].trim().length > 0, `Dynamic mono+prism (${c.label}) must emit --ag-prism-va-prism-sh`);
+    if (c.base) {
+      const baseCss = visualAccents.buildVisualAccentsCss(c.base);
+      const baseMatch = baseCss.match(/--ag-prism-va-prism-sh:([^;}]+)/);
+      assert.equal(shMatch[1], baseMatch?.[1], `Dynamic mono+prism (${c.label}) prism-sh must match base theme shadow`);
+    }
+  }
+
+  for (const accent of ['cobalt', 'iris', 'amber']) {
+    const dynCss = visualAccents.buildVisualAccentsCss({ theme: 'dark', palette: 'obsidian', lightPreset: 'default', accent, bubbleStyle: 'classic', permTone: 'off' });
+    const expectedSel = `html[data-ag-cs-style][data-ag-cs-accent="${accent}"]:not([data-ag-cs-accent="follow"]):not([data-ag-cs-accent="mono"]) [data-testid="status-loading-spinner"]`;
+    assert.ok(dynCss.includes(expectedSel), `Dynamic ${accent} spinner selector must keep full (0,6,1) specificity: ${expectedSel}`);
+  }
+});

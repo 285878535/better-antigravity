@@ -25,8 +25,16 @@
     return n;
   };
 
-  const SETTINGS_FALLBACK_CSS =
-    '.ag-cs-settings-fold-body:not(.is-open),.ag-cs-settings-group[hidden]{display:none!important}';
+  const SETTINGS_HEAD_STYLE_ID = 'ag-prism-settings-head-css';
+  const SETTINGS_FALLBACK_CSS = (() => {
+    const H = '#ag-cs-settings-sec', W = 'var(--warning,#D97706)', CM = 'color-mix(in srgb,';
+    return `.ag-cs-settings-fold-body:not(.is-open),.ag-cs-settings-group[hidden],${H} [hidden]{display:none!important}` +
+      `${H} h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;color:var(--foreground);display:inline-flex;align-items:center;gap:7px;line-height:20px;white-space:nowrap}` +
+      `${H} .ag-cs-settings-fold-left{display:flex;align-items:center;gap:9px;min-width:0;flex:0 0 auto;flex-wrap:nowrap}` +
+      `${H} .ag-cs-settings-fold-summary{font-size:11.5px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}` +
+      `${H} .ag-cs-settings-fold-right{display:inline-flex;align-items:center;gap:8px;margin-left:auto;min-width:0;flex:0 1 auto}` +
+      `${H} .ag-cs-update-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:15px;color:${W};background:${CM}${W} 14%,#0000);border:1px solid ${CM}${W} 38%,#0000)}`;
+  })();
 
   // Ch9 设置面板专属样式（按需注入）
   const SETTINGS_CH9_CSS = (() => {
@@ -38,12 +46,6 @@
     const F = 'var(--foreground)', MF = 'var(--muted-foreground)', SF = 'var(--secondary-foreground)', PR = 'var(--primary)';
     const B1 = `${V}border-1)`, B2 = `${V}border-2)`, PB = `${V}pill-bg)`;
     const scoped = `
-[hidden]{display:none!important}
-h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;color:${F};display:inline-flex;align-items:center;gap:7px;line-height:20px;white-space:nowrap}
-.ag-cs-settings-fold-left{display:flex;align-items:center;gap:9px;min-width:0;flex:0 0 auto;flex-wrap:nowrap}
-.ag-cs-settings-fold-summary{font-size:11.5px;line-height:16px;color:${MF};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
-.ag-cs-settings-fold-right{display:inline-flex;align-items:center;gap:8px;margin-left:auto;min-width:0;flex:0 1 auto}
-.ag-cs-update-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:15px;color:var(--warning,#D97706);background:${CM}var(--warning,#D97706) 14%,#0000);border:1px solid ${CM}var(--warning,#D97706) 38%,#0000)}
 .divide-y{overflow:hidden}
 .py-2{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 15px}
 .ag-cs-settings-title-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -2239,19 +2241,30 @@ h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;color:${F};disp
       const ensureSettingsStyle = (forceInject, targetSec = null) => {
         if (!doc.head || !forceInject) return;
         try {
-          const cssText = hasMainCss ? SETTINGS_CH9_CSS : `${SETTINGS_FALLBACK_CSS}\n${SETTINGS_CH9_CSS}`;
-          let stEl = doc.getElementById?.(SETTINGS_STYLE_ID);
-          if (!stEl) { stEl = doc.createElement('style'); stEl.id = SETTINGS_STYLE_ID; stEl[K_TC] = cssText; ap(doc.head, stEl); }
-          else if (stEl[K_TC] !== cssText) stEl[K_TC] = cssText;
+          syncStyleEl(SETTINGS_STYLE_ID, SETTINGS_CH9_CSS, doc.head);
           if (targetSec) armStyleDetachWatch(targetSec);
         } catch {}
+      };
+      const syncStyleEl = (id, cssText, host) => {
+        if (!host) return;
+        let stEl = host === doc.head
+          ? doc.getElementById?.(id)
+          : Array.from(host.children || []).find((node) => node && node.id === id);
+        if (!stEl) {
+          if (host !== doc.head) { const old = doc.getElementById?.(id); if (old) rm(old); }
+          stEl = doc.createElement('style'); stEl.id = id; stEl[K_TC] = cssText; ap(host, stEl);
+        } else if (stEl[K_TC] !== cssText) stEl[K_TC] = cssText;
+      };
+      const ensureHeadStyle = (targetSec) => {
+        try { syncStyleEl(SETTINGS_HEAD_STYLE_ID, SETTINGS_FALLBACK_CSS, targetSec); } catch {}
       };
 
       const existing = doc.getElementById(SETTINGS_SEC_ID);
       if (existing) {
         if (qs(panel, '#' + SETTINGS_SEC_ID) === existing && ga(existing, 'data-ag-cs-lang') === lang) {
-          if (ga(existing, 'data-open') === '1' || (!hasMainCss && ga(existing, 'data-body-built') === '1')) ensureSettingsStyle(true, existing);
-          else if (hasMainCss) removeSettingsStyle();
+          ensureHeadStyle(existing);
+          if (ga(existing, 'data-open') === '1') ensureSettingsStyle(true, existing);
+          else removeSettingsStyle();
           syncRootState(existing, lang, ui);
           return;
         }
@@ -2340,6 +2353,7 @@ h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;color:${F};disp
       sa(foldBody, 'data-open', initOpen ? '1' : '0');
       sa(foldBody, 'aria-hidden', !initOpen);
       ap(sec, foldHead, foldBody);
+      ensureHeadStyle(sec);
 
       let foldBodyBuilt = false;
       let cachedUpdStatus = null;

@@ -175,12 +175,14 @@ if (opts && typeof opts === 'object') {
 const isLight = lowStr(opts.theme) === 'light', pal = lowStr(opts.palette) || 'obsidian';
 const isWarm = pal === 'warm' || pal === 'claude' || (isLight && pal !== 'host' && lowStr(opts.lightPreset) === 'alabaster');
 const acRaw = lowStr(opts.accent), accent = /^(?:cobalt|iris|amber|mono)$/.test(acRaw) ? acRaw : 'follow';
-active = { isLight, isWarmL: isLight && isWarm, accent, themeIdx: accent === 'mono' ? (isLight ? 5 : 4) : (isLight ? (isWarm ? 3 : 2) : (isWarm ? 1 : 0)), bubbleStyle: opts.bubbleStyle == null ? CL : normalizeBubbleStyle(opts.bubbleStyle), permTone: opts.permTone == null ? 'off' : normalizePermTone(opts.permTone) };
+const baseIdx=isLight?(isWarm?3:2):(isWarm?1:0);
+active={isLight,isWarmL:isLight&&isWarm,accent,baseIdx,themeIdx:accent==='mono'?(isLight?5:4):baseIdx,bubbleStyle:opts.bubbleStyle==null?CL:normalizeBubbleStyle(opts.bubbleStyle),permTone:opts.permTone==null?'off':normalizePermTone(opts.permTone)};
 }
-const P = '--ag-prism-va-', I = '!important', T = 'transparent', CB = 'cubic-bezier(.22,1,.36,1)', EASE = `240ms ${CB}`, PEASE = `220ms ${CB}`;
+const P = '--ag-prism-va-', I = '!important', T = 'transparent', CB = 'cubic-bezier(.22,1,.36,1)', EASE = `240ms ${CB}`, PEASE = `220ms ${CB}`, CSA = 'var(--ag-cs-accent)';
 const BS = 'box-shadow:', BG = 'background:', BI = 'background-image:', BC = 'border-color:', TR = 'transition:', IS = 'inset 0 1px 0 ', LG = 'linear-gradient(', RG = 'radial-gradient(';
 const v = (k, fb) => `var(${P}${k}${fb ? ',' + fb : ''})`, hx = (s) => (s && s !== '-' ? '#' + s : ''), gVar = (a, b) => `${P}ga:${a};${P}gb:${b}`;
-const cm = (p, b) => `color-mix(in srgb,var(--ag-cs-accent) ${p},${b || T})`, cmP = (p) => `color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) ${p},${T})`;
+const cm = (p, b) => `color-mix(in srgb,${CSA} ${p},${b || T})`, cmP = (p) => `color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) ${p},${T})`;
+const spotGr = (c6, c7) => `${RG}48px 38px at 22px 50%,${c6} 0%,${c7} 55%,${T} 100%)`;
 const rules = [], push = (sel, body) => rules.push(`${sel}{${body}}`), pushRoot = (sel, body) => push(`${R} ${sel}`, body);
 const emitPrism = !active || active.bubbleStyle === 'prism', emitAura = !active || active.bubbleStyle === 'aura', emitBub = emitPrism || emitAura;
 const emitDuo = !active || active.permTone === DU, emitAccRun = !active || (active.accent !== 'follow' && active.accent !== 'mono');
@@ -194,7 +196,8 @@ return out;
 const tRow = active ? THEME_TOKENS[active.themeIdx] : null;
 for (const [selS, light, surf, b, df, globe] of (tRow ? [tRow] : THEME_TOKENS)) {
 const pf = b[0].split(' '), d = [];
-if (emitPrism) { d.push(`${P}prism-fill:${LG}180deg,${hx(pf[0])} 0%,${hx(pf[1])} ${pf[2]},${hx(pf[3])} 100%)`, `${P}prism-hsh:${b[5]}`); if (b[2]) d.push(`${P}prism-sh:${b[2]}`); }
+const prismSh=b[2]||(active?THEME_TOKENS[active.baseIdx][3][2]:'');
+if (emitPrism) { d.push(`${P}prism-fill:${LG}180deg,${hx(pf[0])} 0%,${hx(pf[1])} ${pf[2]},${hx(pf[3])} 100%)`, `${P}prism-hsh:${b[5]}`); if(prismSh)d.push(`${P}prism-sh:${prismSh}`); }
 if (emitBub && !(active && emitAccRun)) d.push(...bubAccentVars(b[1], b[3], b[4], b[6], b[7]));
 const sf = surf.split(' ').map(hx);
 d.push(`${P}rhov:${sf[0]}`, `${P}rtop:${sf[3]}`, `${P}twbd:${sf[6]}`);
@@ -202,7 +205,7 @@ if (!active || emitDuo) d.push(`${P}rsel:${LG}180deg,${sf[1]} 0%,${sf[2]} 100%)`
 if (emitDuo && !active) {
 for (let i = 0; i < DF_KEYS.length; i++) {
 const k = DF_KEYS[i], r = df[i].split(' ').map(hx), dp = `${P}df-${k}-`;
-d.push(`${dp}da:${r[0]}`, `${dp}db:${r[1]}`, `${dp}ha:${r[2]}`, `${dp}hb:${r[3]}`, `${dp}wa:${r[4]}`, `${dp}wb:${r[5]}`, `${dp}spot:${RG}48px 38px at 22px 50%,${r[6]} 0%,${r[7]} 55%,${T} 100%)`, `${dp}wglow:${!light && r[8] ? `drop-shadow(0 0 2.2px ${r[8]})` : 'none'}`);
+d.push(`${dp}da:${r[0]}`, `${dp}db:${r[1]}`, `${dp}ha:${r[2]}`, `${dp}hb:${r[3]}`, `${dp}wa:${r[4]}`, `${dp}wb:${r[5]}`, `${dp}spot:${spotGr(r[6],r[7])}`, `${dp}wglow:${!light && r[8] ? `drop-shadow(0 0 2.2px ${r[8]})` : 'none'}`);
 }
 const g = globe.split(' ').map(hx);
 d.push(`${P}df-globe-a:${g[0]}`, `${P}df-globe-b:${g[1]}`);
@@ -265,24 +268,24 @@ push(`${dHi} ${optP}${selM}${svgSel},${dHi} ${trigP}${tAwake}${svgSel}`, `${gVar
 }
 } else {
 const gSvg = `& .ag-prism-va-svg{filter:${v('wg', 'none')}}`;
-push(dHi, dfPairs.map(([, pr, r]) => `& [${ATTR_PRESET}="${pr}"]{${gVar(r[0], r[1])};${P}ha:${r[2]};${P}hb:${r[3]};${P}wa:${r[4]};${P}wb:${r[5]};${P}spot:${RG}48px 38px at 22px 50%,${r[6]} 0%,${r[7]} 55%,${T} 100%);${P}wg:${!tRow[1] && r[8] ? `drop-shadow(0 0 2.2px ${r[8]})` : 'none'}}`).join('')
+push(dHi, dfPairs.map(([, pr, r]) => `& [${ATTR_PRESET}="${pr}"]{${gVar(r[0], r[1])};${P}ha:${r[2]};${P}hb:${r[3]};${P}wa:${r[4]};${P}wb:${r[5]};${P}spot:${spotGr(r[6],r[7])};${P}wg:${!tRow[1] && r[8] ? `drop-shadow(0 0 2.2px ${r[8]})` : 'none'}}`).join('')
 + `& ${opt}{&${uHov}{${gVar(v('ha'), v('hb'))}}&${selM}{${gVar(v('wa'), v('wb'))};${gSvg}}}& ${trig}${tAwake}{${gVar(v('wa'), v('wb'))};${gSvg}}`);
 }
 }
-const acc = '[data-ag-cs-accent]:not([data-ag-cs-accent="follow"])', accRun = active ? `${R}[data-ag-cs-accent="${active.accent}"]` : `${R}${acc}:not([data-ag-cs-accent="mono"])`;
+const AC_F=':not([data-ag-cs-accent="follow"])',acc='[data-ag-cs-accent]'+AC_F,accRun=`${R}[data-ag-cs-accent${active?`="${active.accent}"`:''}]${AC_F}:not([data-ag-cs-accent="mono"])`;
 const warmLightAcc = active ? accRun : `${R}${TL}:is([data-ag-cs-palette="warm"],[data-ag-cs-light-preset="alabaster"])${acc}`;
 const runRow = `:is(${DT('conversation-row-sidebar')},.agy-sidebar-row)[data-ag-cs-row-running="1"]`, spRun = DT('status-loading-spinner');
 const gRun = '.ag-cs-sidebar-glide-pill[data-ag-cs-glide-running="1"]', gFrom = '.ag-cs-sidebar-glide-pill[data-ag-cs-glide-from-running="1"]';
-const wash = (a, b, s) => `${LG}90deg,${cm(a)},${cm(b)} ${s},${T})`, ring = (a, hi, deg) => `conic-gradient(${cm(a)},var(--ag-cs-accent) 160deg,${hi} ${deg},${cm(a)})`, RK = `${P}run-`;
+const wash = (a, b, s) => `${LG}90deg,${cm(a)},${cm(b)} ${s},${T})`, ring = (a, hi, deg) => `conic-gradient(${cm(a)},${CSA} 160deg,${hi} ${deg},${cm(a)})`, RK = `${P}run-`;
 if (emitAccRun) {
 const pushTone = (sel, ro, bA, bM, bB, wA, wB, wS, rA, rHi, rDeg, stC, sg, withRing) => {
-const items = [`${RK}ro:${ro}`, `${RK}bar:${LG}180deg,${bA},${bM ? `var(--ag-cs-accent) ${bM},` : ''}${bB})`, `${RK}wash:${wash(wA, wB, wS)}`];
+const items = [`${RK}ro:${ro}`, `${RK}bar:${LG}180deg,${bA},${bM ? `${CSA} ${bM},` : ''}${bB})`, `${RK}wash:${wash(wA, wB, wS)}`];
 if (withRing) items.push(`${RK}ring:${ring(rA, rHi, rDeg)}`, `${RK}star:${stC}`, `${RK}sglow:0 0 ${sg}`);
 push(sel, items.join(';'));
 };
-if (!active || !active.isLight) pushTone(accRun, `0 0 7px ${cm('44%')}`, cm('62%', '#FFF'), '', 'var(--ag-cs-accent)', '13%', '5%', '55%', '38%', cm('68%', '#FFF'), '270deg', cm('34%', '#FFF'), `5px ${cm('78%')}`, 1);
+if (!active || !active.isLight) pushTone(accRun, `0 0 7px ${cm('44%')}`, cm('62%', '#FFF'), '', CSA, '13%', '5%', '55%', '38%', cm('68%', '#FFF'), '270deg', cm('34%', '#FFF'), `5px ${cm('78%')}`, 1);
 if (!active || active.isLight) {
-const rHiL = cm('80%', '#0F172A'), pushLightTone = (sel, ink, bg, gloP, wA, wB, wS, withRing) => pushTone(sel, `0 1px 3px #${ink}1A,0 0 8px ${cm(gloP)}`, cm('82%', bg), '58%', cm('80%', '#' + ink), wA, wB, wS, '26%', rHiL, '275deg', 'var(--ag-cs-accent)', `6px ${cm('62%')}`, withRing);
+const rHiL = cm('80%', '#0F172A'), pushLightTone = (sel, ink, bg, gloP, wA, wB, wS, withRing) => pushTone(sel, `0 1px 3px #${ink}1A,0 0 8px ${cm(gloP)}`, cm('82%', bg), '58%', cm('80%', '#' + ink), wA, wB, wS, '26%', rHiL, '275deg', CSA, `6px ${cm('62%')}`, withRing);
 if (!active || !active.isWarmL) pushLightTone(active ? accRun : accRun + TL, '0F172A', '#FFF', '36%', '11%', '4%', '55%', 1);
 if (!active || active.isWarmL) pushLightTone(warmLightAcc, '2A2014', '#FFFDF9', '34%', '10%', '3.5%', '58%', active);
 }

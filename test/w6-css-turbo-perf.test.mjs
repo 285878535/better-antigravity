@@ -389,22 +389,41 @@ test('#1801 P0-1: settings-panel defers ag-prism-settings-v101-css (0 rules when
     const sec = doc.getElementById('ag-cs-settings-sec');
     assert.ok(sec, 'Fold header section must mount when settings dialog opens');
     assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Collapsed legacy settings fold must still inject 0 #ag-prism-settings-v101-css when main CSS is active');
+    const headCss = doc.getElementById('ag-prism-settings-head-css');
+    assert.ok(headCss, 'Collapsed #ag-cs-settings-sec must mount persistent #ag-prism-settings-head-css for fold header & hidden rules');
+    for (const ruleFrag of [
+      '#ag-cs-settings-sec [hidden]',
+      '#ag-cs-settings-sec h3',
+      '#ag-cs-settings-sec .ag-cs-settings-fold-left',
+      '#ag-cs-settings-sec .ag-cs-settings-fold-summary',
+      '#ag-cs-settings-sec .ag-cs-settings-fold-right',
+      '#ag-cs-settings-sec .ag-cs-update-badge',
+    ]) {
+      assert.ok(headCss.textContent.includes(ruleFrag), `Persistent head CSS missing ${ruleFrag}`);
+    }
+
+    // Re-sync existing collapsed section keeps single head style & 0 lazy style
+    settingsPanel.mountOrSyncSettingsSection(ctx);
+    assert.equal(sec.children.filter((c) => c.id === 'ag-prism-settings-head-css').length, 1);
+    assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null);
 
     // 3) User expands legacy settings fold -> injects #ag-prism-settings-v101-css instantaneously
     const toggleBtn = sec.querySelector('[data-ag-cs-fold-toggle]');
     toggleBtn.click();
     assert.ok(doc.getElementById('ag-prism-settings-v101-css'), 'Expanding legacy settings fold must inject #ag-prism-settings-v101-css on demand');
 
-    // 4) User collapses fold -> reclaims #ag-prism-settings-v101-css back to 0 rules
+    // 4) User collapses fold -> reclaims #ag-prism-settings-v101-css back to 0 rules, keeps head CSS
     toggleBtn.click();
     assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Collapsing legacy settings fold must reclaim #ag-prism-settings-v101-css');
+    assert.ok(doc.getElementById('ag-prism-settings-head-css'), 'Collapsing fold must retain #ag-prism-settings-head-css while section stays mounted');
 
-    // 5) Re-expand then close dialog -> next sync reclaims stale #ag-prism-settings-v101-css back to 0 rules
+    // 5) Re-expand then close dialog -> next sync reclaims both lazy CSS and head CSS
     toggleBtn.click();
     assert.ok(doc.getElementById('ag-prism-settings-v101-css'));
     dlg.remove();
     settingsPanel.mountOrSyncSettingsSection(ctx);
     assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Closing legacy settings dialog must reclaim #ag-prism-settings-v101-css back to 0');
+    assert.equal(doc.getElementById('ag-prism-settings-head-css'), null, 'Closing legacy settings dialog must unmount #ag-prism-settings-head-css with section');
   } finally {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;

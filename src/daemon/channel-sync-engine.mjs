@@ -168,25 +168,27 @@ export async function syncPersistentNewDocScript(entry, enabled, source, scriptP
 
 export async function recordTrackableSkipOutcome(orch, entry, spec, evalRes, hash, now = Date.now(), stage = 'apply') {
   const f = spec.fields;
+  const codeHash = typeof hash === 'object' && hash !== null ? (hash.codeHash || '') : (hash || '');
+  const sig = typeof hash === 'object' && hash !== null ? (hash.sig || codeHash) : codeHash;
   const isSkipped = Boolean(evalRes && typeof evalRes.status === 'string' && evalRes.status.startsWith('skipped-'));
   if (evalRes && evalRes.ok) {
     if (spec.respectSkippedByLiveCfg && evalRes.skippedByLiveCfg) {
       entry[f.mountedField] = false;
       if (f.skippedField) entry[f.skippedField] = false;
-      entry[f.sigField] = hash;
-      recordChannelSkipped(entry, spec.id, { codeHash: hash });
+      entry[f.sigField] = sig;
+      recordChannelSkipped(entry, spec.id, { codeHash });
       if (spec.id === 'projectPartitions') await removeChannelBinding(orch, entry, spec.id);
     } else {
       entry[f.mountedField] = true;
       if (f.skippedField) entry[f.skippedField] = false;
-      entry[f.sigField] = hash;
-      recordChannelSuccess(entry, spec.id, { codeHash: hash, scriptId: entry[f.scriptField] });
+      entry[f.sigField] = sig;
+      recordChannelSuccess(entry, spec.id, { codeHash, scriptId: entry[f.scriptField] });
     }
   } else if (isSkipped) {
     entry[f.mountedField] = false;
     if (f.skippedField) entry[f.skippedField] = true;
-    entry[f.sigField] = hash;
-    recordChannelSkipped(entry, spec.id, { codeHash: hash });
+    entry[f.sigField] = sig;
+    recordChannelSkipped(entry, spec.id, { codeHash });
     if (evalRes.status === 'skipped-non-host') await removeChannelBinding(orch, entry, spec.id);
   } else {
     entry[f.mountedField] = false;
@@ -200,7 +202,7 @@ async function recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash,
   const id = spec.id;
   const f = spec.fields;
   if (spec.tracksSkippedNonHost) {
-    await recordTrackableSkipOutcome(orch, entry, spec, evalRes, chHash, now, stage);
+    await recordTrackableSkipOutcome(orch, entry, spec, evalRes, { codeHash: chHash, sig: chSig || chHash }, now, stage);
   } else if (id === 'omni') {
     if (evalRes && evalRes.ok !== false) recordChannelSuccess(entry, 'omni', { scriptId });
     else recordChannelEvalFailure(orch, entry, 'omni', evalRes, { now, stage });
@@ -353,11 +355,13 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
 
   const chHash = orch.getChannelExprHash(spec, activeExpr);
   const chSig = id === 'omni' ? activeExpr : orch.getChannelCfgSig(spec, cfg, activeExpr);
+  const isAlwaysOnTrack = isAlwaysOnTrackable(spec);
+  const expectedScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
   const needScriptReplace = Boolean(
     f.scriptField && id !== 'sidebar' && (
       !entry[f.scriptField] ||
       (HASH_RECONCILE_CHANNELS.has(id) && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
-      (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig))
+      (id !== 'omni' && id !== 'thought' && !isAlwaysOnTrack && Boolean(expectedScriptSig && entry[f.scriptSigField] !== expectedScriptSig))
     )
   );
 
@@ -374,10 +378,10 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
     else if (id === 'inlineDiff') needsEval = !probe.hasInlineDiff || !entry.inlineDiffMounted;
     else if (id === 'wallpaper') needsEval = !probe.hasWallpaper || !probe.hasWallpaperUi || hashMismatch || !entry.wallpaperMounted;
     else if (id === 'suggester') needsEval = probe.hasSuggester === false || probe.hasSuggesterUi === false || !entry.suggesterMounted;
-    else needsEval = !probe[f.probeHasField] || Boolean(chHash && f.probeHashField && probe[f.probeHashField] !== chHash);
+    else needsEval = !probe[f.probeHasField] || Boolean(chHash && f.probeHashField && probe[f.probeHashField] !== chHash) || (id === 'hostPerf' && Boolean(chSig && f.sigField && entry[f.sigField] !== chSig));
   }
 
-  const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+  const nextScriptSig = expectedScriptSig;
   const evalTimeoutMs = id === 'omni' || id === 'sidebar' ? 3500 : 4500;
   const scriptTask = needScriptReplace
     ? replaceEntryNewDocScript(entry, f.scriptField, activeExpr).then((addedId) => {

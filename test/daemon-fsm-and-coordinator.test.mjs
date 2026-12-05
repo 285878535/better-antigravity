@@ -135,6 +135,7 @@ function makeMinimalDaemon({
   daemon.effortSliderExpr = '';
   daemon.workbenchEnhancerExpr = '';
   daemon.contextMenuExpr = '';
+  daemon.hostPerfExpr = '';
   daemon.sessions = new Map();
   daemon.swarmSessions = new Map();
   daemon._swarmAttaching = new Set();
@@ -167,6 +168,7 @@ function makeMinimalDaemon({
     effortSliderModule: 'off',
     workbenchEnhancer: 'off',
     contextMenu: false,
+    hostPerf: 'off',
   };
   daemon.cdp = {
     PLUGIN_VERSION: cdp.PLUGIN_VERSION,
@@ -179,7 +181,7 @@ function makeMinimalDaemon({
     shouldEnableOmni: () => false,
     shouldEnableSidebarStudio: () => false,
     shouldEnableHostI18n: () => false,
-    shouldEnableThought: () => false,
+    shouldEnableThought: () => true,
     shouldEnableInlineDiff: () => false,
     shouldEnableWallpaper: () => false,
     shouldEnableSuggester: () => false,
@@ -190,6 +192,7 @@ function makeMinimalDaemon({
     shouldEnableEffortSlider: () => false,
     shouldEnableWorkbenchEnhancer: () => false,
     shouldEnableContextMenu: () => false,
+    shouldEnableHostPerf: () => false,
     buildConfigRefreshExpression: () => `/* CFG_SYNC ${JSON.stringify(daemon.cdp.readConfig())} */`,
   };
   daemon.rebuildBundle = () => {};
@@ -289,6 +292,7 @@ test('FSM 2: Per-Channel circuit breaker trips to cooldown after 3 consecutive f
       periodicModelPicker: 'off',
       mascot: 'off',
       homeLayout: 'default',
+      hostPerf: 'off',
     },
   });
   daemon.cdp.shouldEnableThought = () => true;
