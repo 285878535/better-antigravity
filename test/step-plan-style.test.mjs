@@ -1023,11 +1023,11 @@ test('2.38.0 holiday snow/frost seamless composer alignment, official model-sele
     'Home input-box-bottom-toolbar must reserve 12px bottom clearance above the 6px snow ridge peaks'
   );
   assert.ok(
-    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{z-index:0!important;border-radius:inherit!important;overflow:hidden!important;contain:strict;transform:translateZ(0)}') &&
-      flat.includes('[data-ag-cs-palette="warm"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.74!important;filter:saturate(.72) sepia(.16)}') &&
-      flat.includes('.surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.82!important}') &&
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{z-index:0!important;border-radius:inherit!important;overflow:hidden!important;opacity:1!important;filter:brightness(1.22) contrast(1.14);contain:layout style;transform:translateZ(0)}') &&
+      flat.includes('[data-ag-cs-palette="warm"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.92!important;filter:brightness(1.14) contrast(1.08) saturate(.84) sepia(.1)}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-theme="light"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:1!important;filter:contrast(1.12) saturate(1.1)}') &&
       flat.includes('[data-ag-cs-doc-hidden="1"] :is([data-testid="holiday-snow-overlay"],[data-testid="holiday-frost-overlay"],.ag-cs-snow-shed-cv){display:none!important}'),
-    'Flattened CSS must lift/clip holiday-frost-overlay, soften warm/light palettes, and hide snow/frost on doc-hidden/performance/motion=off'
+    'Flattened CSS must lift/clip holiday-frost-overlay, rescue frost visibility across dark/light/warm palettes, and hide snow/frost on doc-hidden'
   );
   assert.ok(
     css.includes('position:relative!important;z-index:auto!important;contain:style;') &&

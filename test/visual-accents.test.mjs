@@ -843,6 +843,19 @@ test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Elem
   inputBox.setAttribute('data-testid', 'agent-input-box');
   const snowEl = makeNode('div');
   snowEl.setAttribute('data-testid', 'holiday-snow-overlay');
+  const snowCv = makeNode('canvas');
+  snowCv.width = 520;
+  snowCv.height = 124;
+  snowCv.getContext = () => ({
+    getImageData(_x, _y, w, h) {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = 248; data[i + 1] = 252; data[i + 2] = 255; data[i + 3] = 210;
+      }
+      return { data };
+    },
+  });
+  snowEl.appendChild(snowCv);
   const otherEl = makeNode('div');
   const card = makeNode('div');
   card.className = 'surface-composer-card';
@@ -877,8 +890,11 @@ test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Elem
     const el = origCreateEl(tag);
     if (String(tag).toLowerCase() === 'canvas') {
       el.getContext = () => ({
+        globalAlpha: 1,
         scale() {}, clearRect() {}, beginPath() {}, arc() {},
-        fill() { shedDrawCalls += 1; },
+        fill() {}, fillRect() {},
+        createRadialGradient: () => ({ addColorStop() {} }),
+        drawImage() { shedDrawCalls += 1; },
       });
     }
     return el;
@@ -946,14 +962,14 @@ test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Elem
   win.cancelAnimationFrame(sId);
   assert.equal(timers.size, 0, 'cancelAnimationFrame must clear pending snow throttle timer');
 
-  // Re-arm and verify 34ms cadence (>= 33ms host gate to eliminate skip-every-other-frame jitter)
+  // Re-arm and verify VSync-aligned pre-wake cadence (52ms idle gap -> 44ms pre-wake timer -> 1 native rAF)
   win.requestAnimationFrame(hostSnowLoopCb);
-  nowMs += 30;
+  nowMs += 40;
   for (const [id, t] of [...timers]) { if (t.due <= nowMs) { timers.delete(id); t.fn(); } }
-  assert.equal(rafs.size, 0, 'Must NOT fire before 33ms host gate (30ms must still be pending)');
+  assert.equal(rafs.size, 0, 'Must NOT fire before 44ms pre-wake timer (40ms must still be pending)');
   nowMs += 4;
   for (const [id, t] of [...timers]) { if (t.due <= nowMs) { timers.delete(id); t.fn(); } }
-  assert.equal(rafs.size, 1, 'After 34ms timer, snow loop schedules 1 native rAF aligned with >=33ms host step');
+  assert.equal(rafs.size, 1, 'After 44ms pre-wake timer, snow loop schedules 1 native rAF aligned with VSync');
   for (const [, fn] of [...rafs]) { rafs.clear(); fn(nowMs); }
   assert.equal(snowRuns, 1);
 
@@ -964,6 +980,7 @@ test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Elem
   assert.equal(rafs.size, 0, 'motion="off" must suspend snow loop at 0 rAF / 0fps');
   assert.equal(ctl.getStatus().heldSlots, 1);
   html.setAttribute('data-ag-cs-motion', 'ultra');
+  nowMs += 52;
   ctl.syncState();
   assert.equal(rafs.size, 1, 'Restoring motion must automatically resume held snow loop');
   for (const [, fn] of [...rafs]) { rafs.clear(); fn(nowMs); }

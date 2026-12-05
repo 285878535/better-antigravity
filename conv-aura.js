@@ -609,12 +609,13 @@
         } else if (!bkRel) applySize(w, parentH);
       }
 
-      function slp(reason = 'settled') {
+      function enterAuraSleep(reason = 'settled') {
         clrT('timer'); clrRaf(); frameWanted = false;
         state.sleeping = true; state.sleepReason = reason;
         state.glow?.setPaused?.(true);
         setA(host, SL_A, '1');
       }
+      const slp = enterAuraSleep;
 
       function drawNow(now) {
         state.rafId = 0;
@@ -690,7 +691,7 @@
           state.pendingErrorClear = false; if (hasCvBuf()) T(() => state.glow?.clear?.());
           setPh(state, 'idle', now - IDLE_MS);
           opt.strength = opt.surge = opt.speed = 0; state.lastOptics = opt;
-          return slp();
+          return enterAuraSleep();
         }
         const hold = (l, r, p, m, f) => { const o = fillOptics(OPTICS_BUF, l, scaleConvReach(r), p, 0, 0, m, 0); state.lastOptics = o; state[f] = true; paint(o, true); };
         if (stDec) { hold(dark ? .22 : .42, .18, .3, 'awaiting-decision', 'decisionHolding'); return slp(); }
