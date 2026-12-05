@@ -11,7 +11,7 @@
   const COVER_FADE_MS = 260;
   const HOT_SWITCH_GUARD_MS = 2500;
   const INTERACTION_HOLD_MS = 200;
-  const MICA_WORKER_INTERVAL_MS = 360;
+  const MICA_WORKER_INTERVAL_MS = 1800;
   const CODEC_PRIMARY = 'avc1.42E01F';
   const CODEC_FALLBACK = 'avc1.640028';
   const NO_TR_ATTRS = [['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1'], ['data-ag-no-i18n', ''], ['data-ag-owned', '1']];
@@ -109,24 +109,18 @@
   function parseLiveSceneFrameHeader(buf) {
     const bytes = toUint8View(buf);
     if (!bytes || bytes.byteLength < HEADER_BYTES) return null;
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const type = view.getUint8(0);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), type = view.getUint8(0);
     if (type !== FRAME_TYPE_VIDEO) return null;
     const flags = view.getUint8(1);
-    const isKey = (flags & 1) !== 0;
-    const width = view.getUint16(2, true);
-    const height = view.getUint16(4, true);
-    const tsMs = view.getUint32(6, true);
-    const payload = bytes.subarray(HEADER_BYTES);
-    return { type, flags, isKey, width, height, tsMs, payload };
+    return { type, flags, isKey: (flags & 1) !== 0, width: view.getUint16(2, true), height: view.getUint16(4, true), tsMs: view.getUint32(6, true), payload: bytes.subarray(HEADER_BYTES) };
   }
 
-  // Compact inline Blob Worker source (pure static string)
+  // Inline Blob Worker source
   const LIVE_SCENE_WORKER_SRC = [
     "'use strict';",
     "var H=10,TV=1,BO=[300,600,1200,2400,5000],C1='avc1.42E01F',C2='avc1.640028';",
     "var cv=null,bCtx=null,c2d=null,m1=null,mx1=null,m2=null,mx2=null,d1=null,dx1=null;",
-    "var ws=null,dec=null,ac=C1,port=0,tok='',lw=0,lh=0,dead=0,pa=0,th=0,bf=60,tf=30,wk=1,fs=0,hs=0,swg=0,sq=0,stSq=0,sqQ=[],ra=0,rt=null,dc=0,mInt=360,lMica=0,bBusy=0;",
+    "var ws=null,dec=null,ac=C1,port=0,tok='',lw=0,lh=0,dead=0,pa=0,th=0,bf=60,tf=30,wk=1,fs=0,hs=0,swg=0,sq=0,stSq=0,sqQ=[],ra=0,rt=null,dc=0,mInt=1800,lMica=0,bBusy=0;",
     "var pm=(o,tr)=>{try{tr?self.postMessage(o,tr):self.postMessage(o)}catch{}};",
     "var nw=()=>typeof performance!=='undefined'&&performance.now?performance.now():Date.now();",
     "var clT=()=>{if(rt!==null){try{clearTimeout(rt)}catch{}rt=null}};",
@@ -145,7 +139,7 @@
     "var onBin=(raw)=>{if(dead||!raw)return;var b=raw instanceof Uint8Array?raw:raw instanceof ArrayBuffer?new Uint8Array(raw):ArrayBuffer.isView(raw)?new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength):null;if(!b||b.byteLength<H)return;var dv=new DataView(b.buffer,b.byteOffset,b.byteLength);if(dv.getUint8(0)!==TV)return;var fl=dv.getUint8(1),ik=(fl&1)!==0,w=dv.getUint16(2,true),h=dv.getUint16(4,true),ts=dv.getUint32(6,true),pl=b.subarray(H);if(!pl.byteLength)return;if(w>0)lw=w;if(h>0)lh=h;if(wk){if(!ik)return;wk=0}if(!ik&&dec&&Number(dec.decodeQueueSize)>=2){wk=1;return}if(!ensD())return;var sSeq=sq;sqQ.push(sSeq);try{dec.decode(new EncodedVideoChunk({type:ik?'key':'delta',timestamp:ts*1000,data:pl}))}catch(e){sqQ.pop();wk=1;pm({type:'error',code:'decode-error',error:String(e&&e.message||e)})}};",
     "var schR=()=>{if(dead||rt!==null)return;var d=BO[Math.min(ra,BO.length-1)];ra+=1;wk=1;rt=setTimeout(()=>{rt=null;if(!dead)conn()},d)};",
     "var conn=()=>{if(dead)return;clT();clW('reconnect');wk=1;var u='ws://127.0.0.1:'+port+'/stream?token='+encodeURIComponent(tok),s=null;try{s=new WebSocket(u);s.binaryType='arraybuffer'}catch(e){pm({type:'error',code:'ws-connect-failed',error:String(e&&e.message||e)});schR();return}ws=s;s.onopen=()=>{if(dead||ws!==s)return;ra=0;wk=1;ensD();if(pa)snd({type:'pause'});if(th)snd({type:'throttle',fps:tf})};s.onmessage=(ev)=>{if(dead||ws!==s||!ev)return;var d=ev.data;if(!d)return;if(typeof d==='string'){try{var m=JSON.parse(d);if(m&&m.type==='scene_state'){var ms=Number(m.switchSeq)||0;if(!ms||!sq||ms>=sq){if(m.status==='switching'){swg=1;if(ms>0)sq=ms;if(!ms||ms>=stSq)stSq=0}else if(m.status==='streaming'){swg=0;if(ms>0){sq=ms;if(ms>stSq)stSq=ms}if(pa)snd({type:'pause'});if(th)snd({type:'throttle',fps:tf})}}pm({type:'scene_state',workshopId:m.workshopId,switchSeq:m.switchSeq,status:m.status})}else if(m&&m.type==='scene_switched'){var ss=Number(m.switchSeq)||0;if(m.ok===false&&(!ss||ss>=sq)){swg=0;pm({type:'scene_switched',ok:false,switchSeq:ss,error:m.error||''})}}}catch{}return}if(typeof d.arrayBuffer==='function'&&!(d instanceof ArrayBuffer)&&!ArrayBuffer.isView(d)){d.arrayBuffer().then((ab)=>{if(!dead&&ws===s)onBin(ab)},()=>{});return}onBin(d)};s.onerror=(e)=>{if(!dead&&ws===s)pm({type:'error',code:'ws-error',error:String(e&&e.message||e||'ws-error')})};s.onclose=()=>{if(dead||ws!==s)return;ws=null;wk=1;schR()}};",
-    "self.onmessage=(ev)=>{var m=ev&&ev.data;if(!m||dead)return;var tp=m.type;if(tp==='init'){if(typeof WebSocket!=='function'||typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return fb('worker-webcodecs-unavailable');cv=m.canvas;port=Number(m.port)||0;tok=String(m.token||'');lw=Number(m.width)||0;lh=Number(m.height)||0;pa=!!m.paused;th=!!m.throttled;bf=Number(m.baseFps)>0?Math.min(60,Math.max(1,Math.round(Number(m.baseFps)))):60;tf=Math.min(30,bf);sq=Number(m.switchSeq)||0;mInt=Number(m.micaIntervalMs)>0?Number(m.micaIntervalMs):360;if(!cv||!cv.getContext)return fb('worker-canvas-missing');if(typeof createImageBitmap==='function'){try{bCtx=cv.getContext('bitmaprenderer')||null}catch{bCtx=null}}if(!bCtx){try{c2d=cv.getContext('2d',{alpha:false})||null}catch{c2d=null}}if(!bCtx&&!c2d)return fb('worker-context-unavailable');if(!ensD())return;conn();return}if(tp==='pause'){pa=1;snd({type:'pause'});return}if(tp==='resume'){pa=0;snd({type:'resume'});return}if(tp==='throttle'){var fps=Math.max(1,Math.min(60,Number(m.fps)||bf));th=fps<bf?1:0;snd({type:'throttle',fps:fps});return}if(tp==='mouse'){if(!pa)snd({type:'mouse',nx:m.nx,ny:m.ny});return}if(tp==='hot_switch'){sq=Number(m.switchSeq)||0;hs=1;swg=(sq>0&&stSq>=sq)?0:1;wk=1;lMica=0;sqQ.length=0;if(dec){var ok=0;if(dec.state!=='closed'&&dec.reset){try{dec.reset();dec.configure({codec:ac,optimizeForLatency:true});ok=1}catch{}}if(!ok){clD();if(ws)ensD()}}return}if(tp==='clear_switch_guard'){swg=0;return}if(tp==='destroy'){dead=1;clT();clW('destroy');clD();try{if(m1)m1.width=m1.height=0;if(m2)m2.width=m2.height=0;if(d1)d1.width=d1.height=0;if(cv)cv.width=cv.height=0}catch{}m1=mx1=m2=mx2=d1=dx1=cv=bCtx=c2d=null;try{self.close&&self.close()}catch{}}};",
+    "self.onmessage=(ev)=>{var m=ev&&ev.data;if(!m||dead)return;var tp=m.type;if(tp==='init'){if(typeof WebSocket!=='function'||typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return fb('worker-webcodecs-unavailable');cv=m.canvas;port=Number(m.port)||0;tok=String(m.token||'');lw=Number(m.width)||0;lh=Number(m.height)||0;pa=!!m.paused;th=!!m.throttled;bf=Number(m.baseFps)>0?Math.min(60,Math.max(1,Math.round(Number(m.baseFps)))):60;tf=Math.min(30,bf);sq=Number(m.switchSeq)||0;mInt=Number(m.micaIntervalMs)>0?Number(m.micaIntervalMs):1800;if(!cv||!cv.getContext)return fb('worker-canvas-missing');if(typeof createImageBitmap==='function'){try{bCtx=cv.getContext('bitmaprenderer')||null}catch{bCtx=null}}if(!bCtx){try{c2d=cv.getContext('2d',{alpha:false})||null}catch{c2d=null}}if(!bCtx&&!c2d)return fb('worker-context-unavailable');if(!ensD())return;conn();return}if(tp==='pause'){pa=1;snd({type:'pause'});return}if(tp==='resume'){pa=0;snd({type:'resume'});return}if(tp==='throttle'){var fps=Math.max(1,Math.min(60,Number(m.fps)||bf));th=fps<bf?1:0;snd({type:'throttle',fps:fps});return}if(tp==='mouse'){if(!pa)snd({type:'mouse',nx:m.nx,ny:m.ny});return}if(tp==='hot_switch'){sq=Number(m.switchSeq)||0;hs=1;swg=(sq>0&&stSq>=sq)?0:1;wk=1;lMica=0;sqQ.length=0;if(dec){var ok=0;if(dec.state!=='closed'&&dec.reset){try{dec.reset();dec.configure({codec:ac,optimizeForLatency:true});ok=1}catch{}}if(!ok){clD();if(ws)ensD()}}return}if(tp==='clear_switch_guard'){swg=0;return}if(tp==='destroy'){dead=1;clT();clW('destroy');clD();try{if(m1)m1.width=m1.height=0;if(m2)m2.width=m2.height=0;if(d1)d1.width=d1.height=0;if(cv)cv.width=cv.height=0}catch{}m1=mx1=m2=mx2=d1=dx1=cv=bCtx=c2d=null;try{self.close&&self.close()}catch{}}};",
   ].join('');
 
   function createLiveSceneController(opts = {}) {
@@ -174,15 +168,18 @@
     const clrT = (id) => { if (id != null) try { (isFn(win?.clearTimeout) ? win.clearTimeout : clearTimeout)(id); } catch {} };
     const nowMs = () => (win?.Date && isFn(win.Date.now) ? win.Date.now() : Date.now());
     const emitError = (code, err) => { if (!destroyed && onError) try { onError({ code, error: String(err?.message || err || code) }); } catch {} };
-    const isDomStreaming = () => {
-      const bus = win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
-      if (isFn(bus?.isStreaming)) try { if (bus.isStreaming()) return true; } catch {}
-      return doc.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
+    const getBus = () => win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
+    const hasDomFlag = (methodName, attrName) => {
+      try { if (getBus()?.[methodName]?.()) return true; } catch {}
+      return doc.documentElement?.getAttribute?.(attrName) === '1';
     };
+    const isDomStreaming = () => hasDomFlag('isStreaming', 'data-ag-cs-stream-active');
+    const isDomBusy = () => hasDomFlag('isBusy', 'data-ag-perf-busy');
+    const isDomFrozen = () => isDomStreaming() || isDomBusy();
 
     const ResizeObsCtor = win?.ResizeObserver || G?.ResizeObserver || null;
     let destroyed = false, paused = false, throttled = false, interactionActive = false, interactionTimer = null;
-    let waitingForKey = true, firstFrameShown = false, hotSwitchPending = false, switchingGuard = false, hotSwitchGuardTimer = null;
+    let waitingForKey = true, firstFrameShown = false, firstMicaSent = false, hotSwitchPending = false, switchingGuard = false, hotSwitchGuardTimer = null;
     let activeSwitchSeq = Number(liveScene.switchSeq) || 0, lastStreamingSeq = 0, workshopId = String(liveScene.workshopId || ''), sceneStatus = 'streaming';
     let reconnectAttempt = 0, reconnectTimer = null, coverRemoveTimer = null;
     let lastMouseSentAt = 0, pendingMouse = null, mouseTrailingTimer = null;
@@ -262,7 +259,7 @@
         switchingGuard = false;
         if (ms > lastStreamingSeq) lastStreamingSeq = ms;
         if (paused) sendJson({ type: 'pause' });
-        if (throttled || isDomStreaming()) { throttled = true; sendJson({ type: 'throttle', fps: throttleFps }); }
+        if (throttled || isDomFrozen()) { throttled = true; sendJson({ type: 'throttle', fps: throttleFps }); }
       }
       if (onSceneState) { try { onSceneState(msg); } catch {} }
     }
@@ -274,13 +271,8 @@
         if (destroyed || switchingGuard || frameSeq < activeSwitchSeq) return;
         const fw = Number(frame.displayWidth || frame.codedWidth || lastFrameW || 0);
         const fh = Number(frame.displayHeight || frame.codedHeight || lastFrameH || 0);
-        if (fw > 0 && fh > 0 && (canvas.width !== fw || canvas.height !== fh)) {
-          canvas.width = fw;
-          canvas.height = fh;
-        }
-        if (ctx && isFn(ctx.drawImage)) {
-          ctx.drawImage(frame, 0, 0);
-        }
+        if (fw > 0 && fh > 0 && (canvas.width !== fw || canvas.height !== fh)) { canvas.width = fw; canvas.height = fh; }
+        if (ctx && isFn(ctx.drawImage)) ctx.drawImage(frame, 0, 0);
         decodedCount += 1;
         completeFrameReveal(fw, fh, frameSeq);
         if (onFrameDrawn) { try { onFrameDrawn(canvas); } catch {} }
@@ -368,7 +360,7 @@
         if (destroyed || ws !== sock) return;
         reconnectAttempt = 0; waitingForKey = true; ensureDecoder();
         if (paused) sendJson({ type: 'pause' });
-        if (throttled || isDomStreaming()) { throttled = true; sendJson({ type: 'throttle', fps: throttleFps }); }
+        if (throttled || isDomFrozen()) { throttled = true; sendJson({ type: 'throttle', fps: throttleFps }); }
       };
       sock.onmessage = (ev) => {
         if (destroyed || ws !== sock || !ev || !ev.data) return;
@@ -377,10 +369,7 @@
           try {
             const msg = JSON.parse(d);
             if (msg?.type === 'scene_state') handleSceneStateMsg(msg);
-            else if (msg?.type === 'scene_switched' && msg.ok === false && (!Number(msg.switchSeq) || Number(msg.switchSeq) >= activeSwitchSeq)) {
-              switchingGuard = false; if (hotSwitchPending) { hotSwitchPending = false; clearHotSwitchGuard(); fadeOutCover(); }
-              emitError('hot-switch-failed', msg.error || 'hot-switch-failed');
-            }
+            else if (msg?.type === 'scene_switched') handleSceneSwitchFailed(msg);
           } catch {}
           return;
         }
@@ -392,6 +381,12 @@
       };
       sock.onerror = (err) => { if (!destroyed && ws === sock) emitError('ws-error', err?.message || err || 'WebSocket error'); };
       sock.onclose = () => { if (!destroyed && ws === sock) { ws = null; waitingForKey = true; scheduleReconnect(); } };
+    }
+    function handleSceneSwitchFailed(msg) {
+      if (msg.ok !== false || (Number(msg.switchSeq) && Number(msg.switchSeq) < activeSwitchSeq)) return;
+      switchingGuard = false;
+      if (hotSwitchPending) { hotSwitchPending = false; clearHotSwitchGuard(); fadeOutCover(); }
+      emitError('hot-switch-failed', msg.error || 'hot-switch-failed');
     }
     function revokeWorkerUrl() { if (!workerUrl) return; const u = workerUrl; workerUrl = ''; try { UrlApi?.revokeObjectURL?.(u); } catch {} }
     function terminateWorker() {
@@ -421,7 +416,7 @@
       try {
         const offscreen = canvas.transferControlToOffscreen();
         transferred = true; workerMode = true;
-        if (isDomStreaming()) throttled = true;
+        if (isDomFrozen()) throttled = true;
         w.onmessage = (ev) => {
           if (destroyed || worker !== w || !ev?.data) return;
           const m = ev.data;
@@ -433,12 +428,10 @@
             decodedCount += 1; completeFrameReveal(Number(m.width) || 0, Number(m.height) || 0, mSeq, dMeta);
             if (onFrameDrawn) { try { onFrameDrawn(canvas); } catch {} }
           } else if (m.type === 'mica') {
-            if (onMicaPixels && m.rgba) { try { const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba); onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17); } catch {} }
+            if (onMicaPixels && m.rgba && (!firstMicaSent || !isDomFrozen())) { firstMicaSent = true; try { const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba); onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17); } catch {} }
           } else if (m.type === 'scene_state') { handleSceneStateMsg(m); }
-          else if (m.type === 'scene_switched' && m.ok === false && (!Number(m.switchSeq) || Number(m.switchSeq) >= activeSwitchSeq)) {
-            switchingGuard = false; if (hotSwitchPending) { hotSwitchPending = false; clearHotSwitchGuard(); fadeOutCover(); }
-            emitError('hot-switch-failed', m.error || 'hot-switch-failed');
-          } else if (m.type === 'fallback') { fallbackFromWorker(); }
+          else if (m.type === 'scene_switched') { handleSceneSwitchFailed(m); }
+          else if (m.type === 'fallback') { fallbackFromWorker(); }
           else if (m.type === 'error') { emitError(m.code || 'worker-error', m.error || 'worker-error'); }
         };
         w.onerror = () => { if (!destroyed && worker === w) fallbackFromWorker(); };
@@ -517,7 +510,7 @@
       throttled = want;
       return postOrSend({ type: 'throttle', fps: throttled ? throttleFps : baseFps });
     }
-    function syncThrottle() { if (!destroyed) setThrottle(interactionActive || isDomStreaming()); return throttled; }
+    function syncThrottle() { if (!destroyed) setThrottle(interactionActive || isDomFrozen()); return throttled; }
     function notifyInteraction(ms = INTERACTION_HOLD_MS) {
       if (destroyed) return;
       const holdMs = Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : INTERACTION_HOLD_MS;
@@ -531,7 +524,7 @@
       if (nextWorkshopId !== undefined && nextWorkshopId !== null && String(nextWorkshopId).trim()) workshopId = String(nextWorkshopId).trim();
       const seqN = Number(nextSwitchSeq);
       activeSwitchSeq = Number.isFinite(seqN) ? seqN : activeSwitchSeq + 1;
-      hotSwitchPending = true;
+      hotSwitchPending = true; firstMicaSent = false;
       switchingGuard = !(Number.isFinite(seqN) && seqN > 0 && lastStreamingSeq >= seqN);
       waitingForKey = true;
       chunkSeqQueue.length = 0;

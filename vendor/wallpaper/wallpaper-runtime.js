@@ -37,7 +37,7 @@
       listenersBound: false, parallaxBound: false, lastLayoutChanged: true, pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null,
       postTransitionTimer: null, postTransitionIdleId: 0, parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
       lastHoleState: null, lastTelemetrySig: '', peekActive: false, admireActive: false, admireEnteredAt: 0, admireKeyDownAt: 0, admireKeyHeld: false,
-      splitActive: false, splitPct: 50, varsCssText: '', paletteData: null, dnaData: null, focalPoint: { fx: 0.5, fy: 0.42 },
+      splitActive: false, splitPct: 50, varsCssText: '', lastSeatEl: null, lastShellEl: null, paletteData: null, dnaData: null, focalPoint: { fx: 0.5, fy: 0.42 },
       smartComposition: null, polarityPressure: null, apcaDiagnostics: null, currentApcaLc: 0, currentContrast: 14.0, lowContrastWarning: false,
       activeRimRgb: [91, 137, 214], activeMediaKey: '', lastCuratedMediaKey: '', pendingCuratorResetKey: '', highlightRolloff: 0,
       procEngine: null, liveSceneCtl: null, dnaCanvas: null, dnaCtx: null, lastVpW: 0, lastVpH: 0, layoutMetrics: createDefaultLayoutMetrics(),
@@ -88,7 +88,9 @@
     function refreshLayout() {
       const prev = rt.layoutMetrics, next = measureLayoutMetrics(doc, win, { resizeObserver: rt.resizeObserver, observedResizeNodes: rt.observedResizeNodes, enabled: rt.state.enabled, prevMetrics: prev });
       rt.layoutMetrics = next;
-      rt.lastLayoutChanged = haveLayoutMetricsChanged ? haveLayoutMetricsChanged(prev, next) : (!prev || !next || prev.scene !== next.scene);
+      const seat = doc.querySelector?.('[data-ag-cs-conv-seat="1"]') || null, shell = doc.querySelector?.('.agy-shell') || null;
+      rt.lastLayoutChanged = seat !== rt.lastSeatEl || shell !== rt.lastShellEl || (haveLayoutMetricsChanged ? haveLayoutMetricsChanged(prev, next) : (!prev || !next || prev.scene !== next.scene));
+      rt.lastSeatEl = seat; rt.lastShellEl = shell;
       rt.liveSceneCtl?.invalidateGeometry?.();
       return next;
     }

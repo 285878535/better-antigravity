@@ -327,11 +327,15 @@ test('moat-0-flicker: focusin/out, 45s idle, 650ms blank hover, agentic-thinking
   img.dispatchEvent({ type: 'load' });
   env.advanceTimers(100);
 
+  const wpRootEl = env.doc.getElementById('ag-prism-wallpaper-root');
+  assert.ok(wpRootEl, '#ag-prism-wallpaper-root must exist');
   const readingAlphas = [];
   const dimOverlays = [];
   const sample = () => {
-    const ra = Number(env.html.style.getPropertyValue('--ag-prism-wp-reading-alpha'));
-    const da = Number(env.html.style.getPropertyValue('--ag-wp-dim-alpha'));
+    assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-reading-alpha'), '');
+    assert.equal(env.html.style.getPropertyValue('--ag-wp-dim-alpha'), '');
+    const ra = Number(convSeat.style.getPropertyValue('--ag-prism-wp-reading-alpha'));
+    const da = Number(wpRootEl.style.getPropertyValue('--ag-wp-dim-alpha'));
     assert.ok(Number.isFinite(ra) && ra > 0, 'readingAlpha must be finite');
     assert.ok(Number.isFinite(da) && da > 0, 'dimOverlay must be finite');
     readingAlphas.push(ra);
@@ -504,8 +508,13 @@ test('moat-2-spatial-zones: clean high-contrast zones stay near 0 while cluttere
   });
   env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
   const varsCss = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  const wpZoneRoot = env.doc.getElementById('ag-prism-wallpaper-root');
+  const wpZoneDim = wpZoneRoot?.querySelector('.ag-prism-wp-dim');
+  assert.ok(wpZoneRoot && wpZoneDim, '#ag-prism-wallpaper-root and .ag-prism-wp-dim must exist');
   for (const z of ['top', 'left', 'center', 'bottom']) {
-    assert.match(varsCss, new RegExp(`--ag-wp-zone-${z}-a:[0-9.]+`), `vars stylesheet must emit --ag-wp-zone-${z}-a`);
+    assert.equal(varsCss.includes(`--ag-wp-zone-${z}-a`), false, `:root #ag-prism-wp-vars-css must not carry stage var --ag-wp-zone-${z}-a`);
+    assert.match(wpZoneRoot.style.getPropertyValue(`--ag-wp-zone-${z}-a`), /^[0-9.]+$/, `#ag-prism-wallpaper-root must set --ag-wp-zone-${z}-a`);
+    assert.match(wpZoneDim.style.getPropertyValue(`--ag-wp-zone-${z}-a`), /^[0-9.]+$/, `.ag-prism-wp-dim must set --ag-wp-zone-${z}-a`);
   }
   client.destroy();
 });

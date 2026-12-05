@@ -9,21 +9,51 @@
     G.__agPrismWpOpticsColor ||
     (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) ||
     (isFn(typeof require !== 'undefined' ? require : null) ? require('./optics-color.js') : null);
-  const { clampNum, rgbToOklch, oklchToRgb, rgbTuple } = colorMod;
+  const { clampNum, rgbToOklch, oklchToRgb, rgbTuple, oklabDeltaE } = colorMod;
+  const stageMod =
+    G.__agPrismWpStageBridge ||
+    (typeof window !== 'undefined' && window.__agPrismWpStageBridge) ||
+    (isFn(typeof require !== 'undefined' ? require : null) ? require('./stage-bridge.js') : null);
 
   const MICA_ATTR = 'data-ag-wp-mica';
   const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
   const MICA_SHELL_SELS = [
     '.agy-shell>div.shrink-0.flex,.agy-inset-shell>div.shrink-0.flex:not(.absolute),.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar:not(.absolute),[data-testid="title-menu-bar"]',
     'first:[data-testid="sidebar-split"]',
-    'last:[data-testid="aux-pane-split"]',
-    '.surface-composer-card,.ag-cs-home-panel',
+    'last:[data-testid="aux-pane-split"],[data-split-panes] [data-tiling-pane]',
+    '.surface-composer-card,[data-testid="subagent-tab-composer"]>div.rounded-xl,.ag-cs-home-panel',
     '[data-ag-cs-conv-seat="1"]',
   ];
   const MICA_ZONE_SWATCHES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11], [12]];
-  const MICA_MIN_INTERVAL_MS = 360, MICA_SCROLL_COOLDOWN_MS = 180, MICA_KEY_COOLDOWN_MS = 250;
-  const MICA_EMPTY_TTL_MS = 4000, MICA_RGB_DIRTY_TOL = 2;
+  const MICA_ZONE_FALLBACK_RECTS = [
+    [0, 0, 1, 0.18],
+    [0, 0, 0.20, 1],
+    [0.80, 0, 0.20, 1],
+    [0.18, 0.78, 0.64, 0.22],
+    [0.26, 0.22, 0.48, 0.52],
+  ];
+  const MICA_MIN_INTERVAL_MS = 1800, MICA_SCROLL_COOLDOWN_MS = 320, MICA_KEY_COOLDOWN_MS = 250;
+  const MICA_EMPTY_TTL_MS = 4000, MICA_RGB_DIRTY_TOL = 10, MICA_DELTA_E_TOL = 0.025;
   const MICA_W1 = 240, MICA_H1 = 135, MICA_W2 = 30, MICA_H2 = 17;
+  const IMG_MAX_BAKE_W = 960, IMG_MAX_BAKE_H = 540, IMG_RESIZE_DEBOUNCE_MS = 200;
+
+  function calcOklabDeltaE(a, b) {
+    if (isFn(oklabDeltaE)) return oklabDeltaE(a, b);
+    const o1 = rgbToOklch(a), o2 = rgbToOklch(b);
+    if (!o1 || !o2) return 0;
+    const deg = Math.PI / 180, r1 = o1.H * deg, r2 = o2.H * deg;
+    const dL = (o1.L || 0) - (o2.L || 0);
+    const dA = (o1.C || 0) * Math.cos(r1) - (o2.C || 0) * Math.cos(r2);
+    const dB = (o1.C || 0) * Math.sin(r1) - (o2.C || 0) * Math.sin(r2);
+    return Math.sqrt(dL * dL + dA * dA + dB * dB);
+  }
+
+  function fallbackCalcCoverRect(sw, sh, dw, dh, fx, fy, contain) {
+    if (!(sw > 0 && sh > 0 && dw > 0 && dh > 0)) return { x: 0, y: 0, width: dw || 0, height: dh || 0 };
+    const sc = contain ? Math.min(dw / sw, dh / sh) : Math.max(dw / sw, dh / sh);
+    const rw = sw * sc, rh = sh * sc;
+    return { x: (dw - rw) * (Number.isFinite(fx) ? fx : 0.5), y: (dh - rh) * (Number.isFinite(fy) ? fy : 0.5), width: rw, height: rh };
+  }
 
   function sampleRegionAvg(data, w, h, x0, x1, y0, y1) {
     const sx0 = Math.max(0, Math.min(w - 1, x0)), sx1 = Math.max(sx0, Math.min(w - 1, x1));
@@ -52,8 +82,8 @@
     const {
       win, doc, isDestroyed, isEnabled, isBrowserHoleActive, getActiveSlot,
       getMediaEl, getMediaTag, getRenderMode, getIsLivePaused, isLiveSceneWorkerMica,
-      isPeekOrSplitActive, isReducedMotion, isEcoMode, isStreamActive, getLastInputAt,
-      ensureScrollListener, scheduleRvfcFrame, cancelRvfcLoop, isAmbilightActive, getRvfcHandle,
+      isPeekOrSplitActive, isReducedMotion, isEcoMode, isStreamActive, isPerfBusy, getLastInputAt,
+      getOpticalComposition, ensureScrollListener, scheduleRvfcFrame, cancelRvfcLoop, isAmbilightActive, getRvfcHandle,
       getRvfcVideoEl, clearTimer,
     } = ctx;
 
@@ -63,16 +93,41 @@
     let micaNodeCache = [null, null, null, null, null];
     let lastMicaRgbs = [null, null, null, null, null];
     let lastMicaNodes = [null, null, null, null, null];
+    let activeStaticUrls = [], staticResizeTimer = null, staticResizeBound = false;
+    let lastStaticContentSig = '', lastStaticGeomSig = '', lastStaticSrc = '', staticBakeGen = 0;
     const micaApplied = new Set();
 
+    const nowFn = () => (isFn(win?.Date?.now) ? win.Date.now() : Date.now());
     const clrT = (t) => (isFn(clearTimer) ? clearTimer(t) : (t ? (() => { try { clearTimeout(t); } catch {} return null; })() : null));
+    const urlApi = () => win?.URL || G.URL || (typeof URL !== 'undefined' ? URL : null);
+    const revokeUrlList = (urls) => {
+      const api = urlApi();
+      if (!Array.isArray(urls) || !isFn(api?.revokeObjectURL)) return;
+      for (let i = 0; i < urls.length; i++) if (urls[i]) { try { api.revokeObjectURL(urls[i]); } catch {} }
+    };
+    const revokeStaticUrls = () => {
+      if (activeStaticUrls.length > 0) { const prev = activeStaticUrls; activeStaticUrls = []; revokeUrlList(prev); }
+    };
     const isAdmireActive = () => Boolean(doc?.documentElement?.getAttribute?.('data-ag-wp-admire') === '1');
-    const isMicaTag = () => { const t = getMediaTag(); return t === 'VIDEO' || t === 'LIVE_SCENE'; };
+    const isMicaTag = () => { const t = getMediaTag(); return t === 'IMG' || t === 'VIDEO' || t === 'LIVE_SCENE'; };
     const canEnableMica = () => Boolean(
       !isDestroyed() && isEnabled() && isMicaTag() && getRenderMode() !== 'fallback-builtin' &&
       !isEcoMode() && !isReducedMotion() && !isBrowserHoleActive() &&
       !(isFn(isPeekOrSplitActive) && isPeekOrSplitActive()) && !isAdmireActive()
     );
+    const getDomBus = () => win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
+    const isStreamFrozen = () => {
+      if (isFn(isStreamActive) && isStreamActive()) return true;
+      const bus = getDomBus();
+      if (isFn(bus?.isStreaming)) { try { if (bus.isStreaming()) return true; } catch {} }
+      return doc?.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
+    };
+    const isBusyFrozen = () => {
+      if (isFn(isPerfBusy) && isPerfBusy()) return true;
+      const bus = getDomBus();
+      if (isFn(bus?.isBusy)) { try { if (bus.isBusy()) return true; } catch {} }
+      return doc?.documentElement?.getAttribute?.('data-ag-perf-busy') === '1';
+    };
     const isSidecarFocused = () => {
       const ae = doc?.activeElement;
       if (!ae || String(ae.tagName || '').toUpperCase() !== 'IFRAME') return false;
@@ -81,13 +136,17 @@
     };
     const isLoopPaused = (m) => {
       if (!m || doc.hidden === true || (isFn(doc.hasFocus) && !doc.hasFocus() && !isSidecarFocused())) return true;
-      if (getMediaTag() === 'LIVE_SCENE') return isFn(getIsLivePaused) ? Boolean(getIsLivePaused()) : false;
+      const t = getMediaTag();
+      if (t === 'IMG') return false;
+      if (t === 'LIVE_SCENE') return isFn(getIsLivePaused) ? Boolean(getIsLivePaused()) : false;
       return m.paused === true;
     };
     const isMicaFrozen = () => {
-      const now = Date.now(), inp = isFn(getLastInputAt) ? getLastInputAt() : null;
+      const now = nowFn(), inp = isFn(getLastInputAt) ? getLastInputAt() : null;
       const sAt = Number(inp?.scrollAt) || 0, kAt = Number(inp?.keyAt) || 0;
-      return isLoopPaused(getMediaEl()) || isStreamActive() || (now - sAt < MICA_SCROLL_COOLDOWN_MS) || (now - kAt < MICA_KEY_COOLDOWN_MS);
+      return isLoopPaused(getMediaEl()) || isStreamFrozen() || isBusyFrozen() ||
+        (sAt > 0 && now - sAt < MICA_SCROLL_COOLDOWN_MS) ||
+        (kAt > 0 && now - kAt < MICA_KEY_COOLDOWN_MS);
     };
 
     const isMicaNodeAlive = (n) => Boolean(n && n.isConnected !== false && n.parentNode !== null);
@@ -116,22 +175,42 @@
     const getMicaNodes = (i) => {
       const c = micaNodeCache[i];
       if (Array.isArray(c) && c.length > 0 && c.every(isMicaNodeAlive)) return c;
-      const now = Date.now();
+      const now = nowFn();
       if (c && c.empty === true && (now - c.at) < MICA_EMPTY_TTL_MS) return [];
       const n = queryMicaNodes(MICA_SHELL_SELS[i]);
       micaNodeCache[i] = n.length > 0 ? n : { empty: true, at: now };
       return n;
     };
 
+    const zeroCanvas = (cv) => { if (cv) { try { cv.width = cv.height = 0; } catch {} } };
     const releaseMicaCanvases = () => {
-      if (micaCanvas1) { try { micaCanvas1.width = micaCanvas1.height = 0; } catch {} micaCanvas1 = micaCtx1 = null; }
-      if (micaCanvas2) { try { micaCanvas2.width = micaCanvas2.height = 0; } catch {} micaCanvas2 = micaCtx2 = null; }
+      zeroCanvas(micaCanvas1); micaCanvas1 = micaCtx1 = null;
+      zeroCanvas(micaCanvas2); micaCanvas2 = micaCtx2 = null;
+      revokeStaticUrls();
+    };
+    const onStaticResize = () => {
+      if (isDestroyed() || !canEnableMica() || getMediaTag() !== 'IMG') { staticResizeTimer = clrT(staticResizeTimer); return; }
+      staticResizeTimer = clrT(staticResizeTimer);
+      staticResizeTimer = setTimeout(() => {
+        staticResizeTimer = null;
+        if (!isDestroyed() && canEnableMica() && getMediaTag() === 'IMG') bakeStaticImgMica(true);
+      }, IMG_RESIZE_DEBOUNCE_MS);
+    };
+    const syncStaticResizeListener = (bind) => {
+      if (bind === staticResizeBound) return;
+      staticResizeBound = bind;
+      try { if (bind) win?.addEventListener?.('resize', onStaticResize, { passive: true }); else win?.removeEventListener?.('resize', onStaticResize); } catch {}
     };
 
     function clearMicaDom() {
+      staticBakeGen += 1;
+      staticResizeTimer = clrT(staticResizeTimer);
+      syncStaticResizeListener(false);
+      revokeStaticUrls();
       lastMicaVars = {};
       lastMicaRgbs = [null, null, null, null, null];
       lastMicaNodes = [null, null, null, null, null];
+      lastStaticContentSig = lastStaticGeomSig = lastStaticSrc = '';
       clearMicaCache();
       const clearNodeVars = (n) => {
         if (!n?.style?.removeProperty) return;
@@ -146,12 +225,13 @@
     }
 
     function stopMica(clearVars) {
-      micaTimer = clrT(micaTimer); micaMode = 'off';
+      micaTimer = clrT(micaTimer); staticResizeTimer = clrT(staticResizeTimer); micaMode = 'off';
       if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();
       if (clearVars) {
         micaActive = micaSampledOnce = false; micaEma = lastMicaVideoEl = null; lastMicaRvfcMs = 0;
         clearMicaDom();
-      }
+        releaseMicaCanvases();
+      } else syncStaticResizeListener(false);
     }
 
     const sameNodes = (prev, cur) => {
@@ -159,15 +239,16 @@
       for (let j = 0; j < cur.length; j++) if (prev[j] !== cur[j]) return false;
       return true;
     };
-    const isZoneRgbClean = (zoneIdx, nextEma) => {
+    const isSwatchWithinDeadband = (prev, next) => {
+      if (!prev || !next) return false;
+      const dist = Math.hypot(next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]);
+      return dist < MICA_RGB_DIRTY_TOL && calcOklabDeltaE(prev, next) < MICA_DELTA_E_TOL;
+    };
+    const isZoneRgbClean = (zoneIdx, rawSamples) => {
       const prev = lastMicaRgbs[zoneIdx];
       if (!prev) return false;
       const sw = MICA_ZONE_SWATCHES[zoneIdx];
-      for (let j = 0; j < sw.length; j++) {
-        const a = nextEma[sw[j]], b = prev[j];
-        if (!a || !b) return false;
-        if (Math.abs(a[0] - b[0]) > MICA_RGB_DIRTY_TOL || Math.abs(a[1] - b[1]) > MICA_RGB_DIRTY_TOL || Math.abs(a[2] - b[2]) > MICA_RGB_DIRTY_TOL) return false;
-      }
+      for (let j = 0; j < sw.length; j++) if (!isSwatchWithinDeadband(prev[j], rawSamples[sw[j]])) return false;
       return true;
     };
 
@@ -185,10 +266,9 @@
         [sx(0.18), sx(0.40), yI, effH - 1], [sx(0.40), sx(0.60), yI, effH - 1], [sx(0.60), sx(0.82), yI, effH - 1],
         [sx(0.26), sx(0.74), sy(0.22), sy(0.74)],
       ];
-      const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb, i < 3)));
-      micaEma = nextEma; micaSampledOnce = true;
-      const html = doc.documentElement;
-      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+      const rawSamples = boxes.map((b) => sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb);
+      const prevEma = micaEma || new Array(boxes.length);
+      const nextEma = micaEma ? micaEma.slice() : new Array(boxes.length);
       const mkLin = (deg, a, i0, i1, i2) => `linear-gradient(${deg}deg,rgba(${rgbTuple(nextEma[i0])},${a}) 0%,rgba(${rgbTuple(nextEma[i1])},${a}) 50%,rgba(${rgbTuple(nextEma[i2])},${a}) 100%)`;
       const fmtVal = (i) => (
         i === 0 ? mkLin(90, '0.82', 0, 1, 2)
@@ -197,21 +277,36 @@
               : i === 3 ? mkLin(90, '0.80', 9, 10, 11)
                 : `radial-gradient(88% 72% at 50% 48%,rgba(${rgbTuple(nextEma[12])},0.50) 0%,rgba(${rgbTuple(nextEma[12])},0.22) 100%)`
       );
+      let anyCommitted = false;
       for (let i = 0; i < MICA_VARS.length; i++) {
-        const nodes = getMicaNodes(i);
-        const p = MICA_VARS[i], v = fmtVal(i);
+        const nodes = getMicaNodes(i), p = MICA_VARS[i];
+        if (nodes.length === 0) {
+          lastMicaNodes[i] = null;
+          if (!micaSampledOnce) {
+            for (const idx of MICA_ZONE_SWATCHES[i]) nextEma[idx] = blendMicaRgb(prevEma[idx], softenMicaRgb(rawSamples[idx], idx < 3));
+            lastMicaVars[p] = fmtVal(i);
+          }
+          continue;
+        }
+        const nodesUnchanged = sameNodes(lastMicaNodes[i], nodes) && nodes.every((n) => micaApplied.has(n));
+        if (nodesUnchanged && isZoneRgbClean(i, rawSamples)) continue;
+        for (const idx of MICA_ZONE_SWATCHES[i]) nextEma[idx] = blendMicaRgb(prevEma[idx], softenMicaRgb(rawSamples[idx], idx < 3));
+        const v = fmtVal(i);
         lastMicaVars[p] = v;
-        if (nodes.length === 0) { lastMicaNodes[i] = null; continue; }
-        if (sameNodes(lastMicaNodes[i], nodes) && nodes.every((n) => micaApplied.has(n)) && isZoneRgbClean(i, nextEma)) continue;
         lastMicaNodes[i] = nodes.slice();
-        lastMicaRgbs[i] = MICA_ZONE_SWATCHES[i].map((idx) => nextEma[idx].slice());
+        lastMicaRgbs[i] = MICA_ZONE_SWATCHES[i].map((idx) => rawSamples[idx].slice());
         for (const node of nodes) {
           if (!node?.style?.setProperty) continue;
           micaApplied.add(node);
           if (!node.style.getPropertyValue || node.style.getPropertyValue(p) !== v) node.style.setProperty(p, v);
         }
+        anyCommitted = true;
       }
-      return true;
+      if (!anyCommitted && micaSampledOnce) return false;
+      micaEma = nextEma; micaSampledOnce = true;
+      const html = doc.documentElement;
+      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+      return anyCommitted;
     }
 
     function reapplyCachedMicaNodes() {
@@ -232,15 +327,186 @@
     }
 
     function applyExternalMicaPixels(rgba, w, h) {
-      if (!canEnableMica() || !rgba || rgba.length < 16) return false;
+      if (!canEnableMica() || getMediaTag() === 'IMG' || !rgba || rgba.length < 16) return false;
       ensureScrollListener?.(); micaActive = true; micaTimer = clrT(micaTimer);
       micaMode = isLoopPaused(getMediaEl()) ? 'frozen' : 'worker';
-      if (micaSampledOnce && isMicaFrozen()) { reapplyCachedMicaNodes(); return false; }
+      if (micaSampledOnce && isMicaFrozen()) return false;
       return applyMicaRgba(rgba, w, h);
+    }
+
+    function getStaticComp(slot, opts) {
+      const comp = isFn(getOpticalComposition) ? getOpticalComposition() : null;
+      const fx = clampNum(Number(opts?.fx ?? comp?.fx ?? slot?.focusPoint?.x ?? 0.5), 0, 1, 0.5);
+      const fy = clampNum(Number(opts?.fy ?? comp?.fy ?? slot?.focusPoint?.y ?? 0.5), 0, 1, 0.5);
+      const yieldShiftX = clampNum(Number(opts?.yieldShiftX ?? comp?.yieldShiftX ?? 0), -25, 25, 0);
+      const fit = String(opts?.fit || comp?.fit || slot?.fit || 'cover');
+      const rawBlur = opts?.blurPx ?? comp?.blurPx ?? slot?.blurPx;
+      const blurPx = rawBlur !== undefined && Number.isFinite(Number(rawBlur)) ? clampNum(Number(rawBlur), 0, 48, 0) : 0;
+      const micaBlurPx = Number.isFinite(Number(opts?.micaBlurPx ?? slot?.advanced?.micaBlurPx)) ? clampNum(Number(opts?.micaBlurPx ?? slot?.advanced?.micaBlurPx), 0, 24, 9) : 9;
+      return { fx: clampNum(fx + yieldShiftX / 100, 0, 1, 0.5), fy, yieldShiftX, fit, contain: fit === 'contain', blurPx, micaBlurPx };
+    }
+
+    function computeStaticCropRects(bw, bh, scale) {
+      return MICA_ZONE_FALLBACK_RECTS.map((fb, i) => {
+        const nodes = getMicaNodes(i);
+        let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
+        for (let j = 0; j < nodes.length; j++) {
+          const n = nodes[j];
+          if (!isFn(n?.getBoundingClientRect)) continue;
+          try {
+            const r = n.getBoundingClientRect();
+            if (r && r.width > 0 && r.height > 0) {
+              minL = Math.min(minL, r.left); minT = Math.min(minT, r.top);
+              maxR = Math.max(maxR, r.right ?? (r.left + r.width)); maxB = Math.max(maxB, r.bottom ?? (r.top + r.height));
+            }
+          } catch {}
+        }
+        if (Number.isFinite(minL) && maxR > minL && maxB > minT) {
+          const x = Math.max(0, Math.min(bw - 1, Math.floor(minL * scale)));
+          const y = Math.max(0, Math.min(bh - 1, Math.floor(minT * scale)));
+          const r = Math.max(x + 1, Math.min(bw, Math.ceil(maxR * scale)));
+          const b = Math.max(y + 1, Math.min(bh, Math.ceil(maxB * scale)));
+          return [x, y, r - x, b - y];
+        }
+        const x = Math.max(0, Math.min(bw - 1, Math.floor(fb[0] * bw)));
+        const y = Math.max(0, Math.min(bh - 1, Math.floor(fb[1] * bh)));
+        const w = Math.max(1, Math.min(bw - x, Math.ceil(fb[2] * bw)));
+        const h = Math.max(1, Math.min(bh - y, Math.ceil(fb[3] * bh)));
+        return [x, y, w, h];
+      });
+    }
+
+    function commitStaticVals(vals, createdUrls) {
+      const prevUrls = activeStaticUrls;
+      const html = doc.documentElement;
+      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+      for (let i = 0; i < MICA_VARS.length; i++) {
+        const p = MICA_VARS[i], v = vals[i];
+        lastMicaVars[p] = v;
+        const nodes = getMicaNodes(i);
+        if (nodes.length === 0) { lastMicaNodes[i] = null; continue; }
+        lastMicaNodes[i] = nodes.slice();
+        for (const node of nodes) {
+          if (!node?.style?.setProperty) continue;
+          micaApplied.add(node);
+          if (!node.style.getPropertyValue || node.style.getPropertyValue(p) !== v) node.style.setProperty(p, v);
+        }
+      }
+      activeStaticUrls = createdUrls || [];
+      micaSampledOnce = true; micaMode = 'static';
+      if (prevUrls.length > 0) revokeUrlList(prevUrls);
+      return true;
+    }
+
+    function bakeStaticImgMica(force, opts) {
+      if (!canEnableMica() || getMediaTag() !== 'IMG') return false;
+      const imgEl = getMediaEl();
+      if (!imgEl || !isFn(doc.createElement)) return false;
+      const nw = Number(imgEl.naturalWidth || imgEl.width || 0), nh = Number(imgEl.naturalHeight || imgEl.height || 0);
+      if (imgEl.complete === false || (typeof imgEl.naturalWidth === 'number' && imgEl.naturalWidth <= 0) || nw <= 0 || nh <= 0) return false;
+      const vw = Math.max(1, Number(win?.innerWidth) || Number(doc?.documentElement?.clientWidth) || 1440);
+      const vh = Math.max(1, Number(win?.innerHeight) || Number(doc?.documentElement?.clientHeight) || 900);
+      const comp = getStaticComp(isFn(getActiveSlot) ? getActiveSlot() : null, opts);
+      const imgSrc = String(imgEl.currentSrc || imgEl.src || '');
+      const contentSig = `${imgSrc}|${comp.fx.toFixed(3)},${comp.fy.toFixed(3)},${comp.fit},${comp.blurPx},${comp.micaBlurPx}`;
+      const geomSig = `${vw}x${vh}`;
+      if (!force && micaSampledOnce && contentSig === lastStaticContentSig && geomSig === lastStaticGeomSig && !opts?.layoutChanged) return false;
+      const scale = Math.min(0.5, IMG_MAX_BAKE_W / vw, IMG_MAX_BAKE_H / vh);
+      const bw = Math.max(1, Math.round(vw * scale)), bh = Math.max(1, Math.round(vh * scale));
+      const bakeCv = doc.createElement('canvas');
+      if (!bakeCv) return false;
+      bakeCv.width = bw; bakeCv.height = bh;
+      const bakeCtx = bakeCv.getContext?.('2d', { willReadFrequently: true }) || bakeCv.getContext?.('2d') || null;
+      if (!bakeCtx?.drawImage) { zeroCanvas(bakeCv); return false; }
+      const coverFn = isFn(stageMod?.calcCoverRect) ? stageMod.calcCoverRect : fallbackCalcCoverRect;
+      const cr = coverFn(nw, nh, bw, bh, comp.fx, comp.fy, comp.contain);
+      try {
+        bakeCtx.fillStyle = '#12161e'; bakeCtx.fillRect?.(0, 0, bw, bh);
+        try { if ('filter' in bakeCtx || typeof bakeCtx.filter === 'string' || bakeCtx.filter === undefined) bakeCtx.filter = `blur(${comp.micaBlurPx}px) saturate(108%)`; } catch {}
+        bakeCtx.drawImage(imgEl, cr.x, cr.y, cr.width, cr.height);
+        try { if ('filter' in bakeCtx) bakeCtx.filter = 'none'; } catch {}
+      } catch { zeroCanvas(bakeCv); return false; }
+
+      lastStaticContentSig = contentSig; lastStaticGeomSig = geomSig; lastStaticSrc = imgSrc;
+      const gen = (staticBakeGen += 1);
+      const crops = computeStaticCropRects(bw, bh, scale);
+      const sliceCv = doc.createElement('canvas');
+      const sliceCtx = sliceCv?.getContext?.('2d') || null;
+      const api = urlApi();
+      const canBlob = Boolean(sliceCv && isFn(sliceCv.toBlob) && sliceCtx?.drawImage && isFn(api?.createObjectURL));
+      if (canBlob) {
+        const nextUrls = new Array(MICA_VARS.length).fill('');
+        const vals = new Array(MICA_VARS.length).fill('none');
+        let pending = MICA_VARS.length;
+        const finishZone = (idx, blob) => {
+          if (gen !== staticBakeGen || isDestroyed() || !canEnableMica() || getMediaTag() !== 'IMG') { pending -= 1; if (pending === 0) { zeroCanvas(bakeCv); zeroCanvas(sliceCv); } return; }
+          if (blob) {
+            try {
+              const u = api.createObjectURL(blob);
+              if (u) { nextUrls[idx] = u; vals[idx] = `url("${u}")`; }
+            } catch {}
+          }
+          pending -= 1;
+          if (pending === 0) {
+            zeroCanvas(bakeCv); zeroCanvas(sliceCv);
+            if (gen !== staticBakeGen || isDestroyed() || !canEnableMica() || getMediaTag() !== 'IMG') { revokeUrlList(nextUrls); return; }
+            if (nextUrls.some(Boolean)) commitStaticVals(vals, nextUrls.filter(Boolean));
+          }
+        };
+        for (let i = 0; i < MICA_VARS.length; i++) {
+          const [cx, cy, cw, ch] = crops[i];
+          sliceCv.width = cw; sliceCv.height = ch;
+          try {
+            sliceCtx.clearRect?.(0, 0, cw, ch);
+            sliceCtx.globalAlpha = i === 4 ? 0.28 : 0.34;
+            sliceCtx.drawImage(bakeCv, cx, cy, cw, ch, 0, 0, cw, ch);
+            sliceCtx.globalAlpha = 1;
+            let handled = false;
+            sliceCv.toBlob((b) => {
+              if (handled) return;
+              handled = true;
+              if (b) { finishZone(i, b); return; }
+              try { sliceCv.toBlob((b2) => finishZone(i, b2), 'image/png'); } catch { finishZone(i, null); }
+            }, 'image/webp', 0.82);
+          } catch { finishZone(i, null); }
+        }
+        return true;
+      }
+      if (sliceCv && sliceCtx?.drawImage && isFn(sliceCv.toDataURL)) {
+        const vals = new Array(MICA_VARS.length).fill('none');
+        let okCount = 0;
+        for (let i = 0; i < MICA_VARS.length; i++) {
+          const [cx, cy, cw, ch] = crops[i];
+          sliceCv.width = cw; sliceCv.height = ch;
+          try {
+            sliceCtx.clearRect?.(0, 0, cw, ch);
+            sliceCtx.globalAlpha = i === 4 ? 0.28 : 0.34;
+            sliceCtx.drawImage(bakeCv, cx, cy, cw, ch, 0, 0, cw, ch);
+            sliceCtx.globalAlpha = 1;
+            let du = '';
+            try { du = sliceCv.toDataURL('image/webp', 0.82) || ''; } catch {}
+            if (!du || !String(du).startsWith('data:image/')) { try { du = sliceCv.toDataURL('image/png') || ''; } catch {} }
+            if (du) { vals[i] = `url("${du}")`; okCount += 1; }
+          } catch {}
+        }
+        zeroCanvas(bakeCv); zeroCanvas(sliceCv);
+        if (okCount > 0) return commitStaticVals(vals, []);
+        return false;
+      }
+      if (sliceCv) zeroCanvas(sliceCv);
+      let okGrad = false;
+      try {
+        const imgData = bakeCtx.getImageData?.(0, 0, bw, bh);
+        if (imgData?.data?.length >= 16) okGrad = applyMicaRgba(imgData.data, imgData.width || bw, imgData.height || bh);
+      } catch {}
+      zeroCanvas(bakeCv);
+      if (okGrad) micaMode = 'static';
+      return okGrad;
     }
 
     function sampleMicaFrame(allowInitial) {
       if (!canEnableMica()) return false;
+      if (getMediaTag() === 'IMG') return bakeStaticImgMica(!micaSampledOnce);
       const mediaEl = getMediaEl();
       const initial = Boolean(allowInitial || !micaSampledOnce);
       if (!initial && isMicaFrozen()) return false;
@@ -271,21 +537,49 @@
     function onMicaTick() {
       micaTimer = null;
       if (!canEnableMica()) { stopMica(true); return; }
+      if (getMediaTag() === 'IMG') { micaMode = 'static'; return; }
       if (isLoopPaused(getMediaEl())) { micaMode = 'frozen'; return; }
-      sampleMicaFrame(!micaSampledOnce);
-      if (canEnableMica() && !isLoopPaused(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
+      if (!micaSampledOnce || !isMicaFrozen()) sampleMicaFrame(!micaSampledOnce);
+      if (canEnableMica() && getMediaTag() !== 'IMG' && !isLoopPaused(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
       else micaMode = canEnableMica() ? 'frozen' : 'off';
     }
 
-    function syncMicaLoop() {
+    function syncMicaLoop(opts) {
       if (!canEnableMica()) { stopMica(true); return; }
-      const html = doc.documentElement, mediaEl = getMediaEl(), wasActive = micaActive;
+      const html = doc.documentElement, mediaEl = getMediaEl(), tag = getMediaTag(), wasActive = micaActive;
       ensureScrollListener?.(); micaActive = true;
-      if (mediaEl !== lastMicaVideoEl) {
-        lastMicaVideoEl = mediaEl; micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; lastMicaRgbs = [null, null, null, null, null]; lastMicaVars = {};
+      const imgSrc = tag === 'IMG' ? String(mediaEl?.currentSrc || mediaEl?.src || '') : '';
+      const mediaChanged = mediaEl !== lastMicaVideoEl || (tag === 'IMG' && imgSrc !== lastStaticSrc);
+      if (mediaChanged) {
+        staticBakeGen += 1; staticResizeTimer = clrT(staticResizeTimer);
+        revokeStaticUrls();
+        lastMicaVideoEl = mediaEl; lastStaticSrc = imgSrc; lastStaticContentSig = lastStaticGeomSig = '';
+        micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; lastMicaRgbs = [null, null, null, null, null]; lastMicaVars = {};
         if (html && (!html.hasAttribute || html.hasAttribute(MICA_ATTR))) html.removeAttribute?.(MICA_ATTR);
       }
-      if (getMediaTag() === 'LIVE_SCENE' && isFn(isLiveSceneWorkerMica) && isLiveSceneWorkerMica()) {
+      if (tag === 'IMG') {
+        micaTimer = clrT(micaTimer);
+        if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();
+        syncStaticResizeListener(true);
+        const vw = Math.max(1, Number(win?.innerWidth) || Number(doc?.documentElement?.clientWidth) || 1440);
+        const vh = Math.max(1, Number(win?.innerHeight) || Number(doc?.documentElement?.clientHeight) || 900);
+        const comp = getStaticComp(isFn(getActiveSlot) ? getActiveSlot() : null, opts);
+        const nextContentSig = `${imgSrc}|${comp.fx.toFixed(3)},${comp.fy.toFixed(3)},${comp.fit},${comp.blurPx},${comp.micaBlurPx}`;
+        const nextGeomSig = `${vw}x${vh}`;
+        if (!micaSampledOnce || opts?.layoutChanged || nextContentSig !== lastStaticContentSig) {
+          staticResizeTimer = clrT(staticResizeTimer);
+          bakeStaticImgMica(true, opts);
+        } else if (nextGeomSig !== lastStaticGeomSig) {
+          onStaticResize();
+        } else {
+          if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+          reapplyCachedMicaNodes();
+        }
+        micaMode = 'static';
+        return;
+      }
+      syncStaticResizeListener(false); staticResizeTimer = clrT(staticResizeTimer);
+      if (tag === 'LIVE_SCENE' && isFn(isLiveSceneWorkerMica) && isLiveSceneWorkerMica()) {
         micaTimer = clrT(micaTimer);
         if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();
         if (micaSampledOnce) {
@@ -314,15 +608,20 @@
     }
 
     return {
-      canEnableMica, syncMicaLoop, stopMica, applyMicaRgba, applyExternalMicaPixels, sampleMicaFrame, clearMicaDom, clearMicaCache, releaseMicaCanvases, isLoopPaused,
-      onRvfcBind: (videoEl) => { if (micaActive && !isLoopPaused(videoEl)) micaMode = 'rvfc'; },
+      canEnableMica, syncMicaLoop, stopMica, applyMicaRgba, applyExternalMicaPixels, sampleMicaFrame, clearMicaDom, clearMicaCache, releaseMicaCanvases, isLoopPaused, isMicaFrozen,
+      getLastCommittedRgbs: () => lastMicaRgbs.map((z) => (z ? z.map((c) => c.slice()) : null)),
+      getActiveStaticUrls: () => activeStaticUrls.slice(),
+      onRvfcBind: (videoEl) => { if (micaActive && getMediaTag() !== 'IMG' && !isLoopPaused(videoEl)) micaMode = 'rvfc'; },
       onRvfcTick: (ts) => {
-        const micaOk = canEnableMica();
-        if (micaOk && (!micaSampledOnce || lastMicaRvfcMs === 0 || ts - lastMicaRvfcMs >= MICA_MIN_INTERVAL_MS || ts < lastMicaRvfcMs)) { lastMicaRvfcMs = ts; sampleMicaFrame(!micaSampledOnce); }
-        if (!micaOk && micaActive) stopMica(true);
-        return canEnableMica() && !isLoopPaused(getMediaEl());
+        const micaOk = canEnableMica() && getMediaTag() !== 'IMG';
+        if (micaOk && (!micaSampledOnce || ((lastMicaRvfcMs === 0 || ts - lastMicaRvfcMs >= MICA_MIN_INTERVAL_MS || ts < lastMicaRvfcMs) && !isMicaFrozen()))) {
+          lastMicaRvfcMs = ts;
+          sampleMicaFrame(!micaSampledOnce);
+        }
+        if (!canEnableMica() && micaActive) stopMica(true);
+        return micaOk && !isLoopPaused(getMediaEl());
       },
-      onRvfcIdle: () => { micaMode = canEnableMica() ? 'frozen' : 'off'; },
+      onRvfcIdle: () => { micaMode = canEnableMica() ? (getMediaTag() === 'IMG' ? 'static' : 'frozen') : 'off'; },
       getStatusSlice: (rvfcHandle) => ({
         micaActive,
         micaRunning: Boolean(micaActive && ((micaMode === 'rvfc' && rvfcHandle) || micaTimer || micaMode === 'worker')),
@@ -333,8 +632,8 @@
 
   const exported = {
     MICA_ATTR, MICA_VARS, MICA_SHELL_SELS, MICA_MIN_INTERVAL_MS, MICA_SCROLL_COOLDOWN_MS, MICA_KEY_COOLDOWN_MS,
-    MICA_EMPTY_TTL_MS, MICA_RGB_DIRTY_TOL, MICA_W1, MICA_H1, MICA_W2, MICA_H2,
-    sampleRegionAvg, softenMicaRgb, blendMicaRgb, createMicaSamplerController,
+    MICA_EMPTY_TTL_MS, MICA_RGB_DIRTY_TOL, MICA_DELTA_E_TOL, MICA_W1, MICA_H1, MICA_W2, MICA_H2,
+    sampleRegionAvg, softenMicaRgb, blendMicaRgb, calcOklabDeltaE, createMicaSamplerController,
   };
   G.__agPrismWpMicaSampler = exported;
   if (typeof window !== 'undefined') window.__agPrismWpMicaSampler = exported;

@@ -479,13 +479,15 @@ test('beta4 integrations: dynamic plaque sidebar avoidance (68/316), Issue #101 
   const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
   sbFirst.setMockRect({ left: 0, top: 0, right: 52, bottom: 900, width: 52, height: 900 });
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-facets' } } } });
-  assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-plaque-left'), '68px');
   const plaque = env.doc.getElementById('ag-prism-wp-plaque');
   assert.ok(plaque && plaque.hidden === false, 'Home plaque must mount visible on Home scene');
+  assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-plaque-left'), '', '--ag-prism-wp-plaque-left must not sit on html.style');
+  assert.equal(plaque.style.getPropertyValue('--ag-prism-wp-plaque-left'), '68px');
 
   sbFirst.setMockRect({ left: 0, top: 0, right: 300, bottom: 900, width: 300, height: 900 });
   client.previewVisualVars({});
-  assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-plaque-left'), '316px');
+  assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-plaque-left'), '');
+  assert.equal(plaque.style.getPropertyValue('--ag-prism-wp-plaque-left'), '316px');
 
   // Conversation scene hides plaque
   const convSeat = env.makeNode('div');
@@ -1381,7 +1383,7 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
     `Unexpected act sequence: ${JSON.stringify(actsSeen)}`
   );
 
-  // 2) 4K video rVFC sampling (750ms interval), root/ambient isolation, scroll cooldown (250ms), unfocused skip & strict ordered teardown
+  // 2) 4K video rVFC sampling (1800ms interval), root/ambient isolation, scroll cooldown (250ms), unfocused skip & strict ordered teardown
   const mockWpRoot = env.makeNode('div', { id: 'ag-prism-wallpaper-root' });
   env.body.appendChild(mockWpRoot);
   const triggerLatestRvfc = (nowMs) => {
@@ -1395,8 +1397,8 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.equal(ls.getStatus().ambilightMode, 'rvfc');
   assert.ok(mock4kVideo.__agRvfcHandle > 0);
 
-  // First sample (ts=1500 >= 750ms) -> isolated onto #ag-prism-wallpaper-root / .ag-prism-wp-ambient, 0 writes to env.html
-  triggerLatestRvfc(1500);
+  // First sample (ts=1800 >= 1800ms) -> isolated onto #ag-prism-wallpaper-root / .ag-prism-wp-ambient, 0 writes to env.html
+  triggerLatestRvfc(1800);
   assert.equal(env.html.getAttribute('data-ag-prism-wp-amb'), null, 'Ambilight must NOT write data-ag-prism-wp-amb onto html');
   for (const ambVar of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) {
     assert.equal(env.html.style.getPropertyValue(ambVar), '', `Ambilight must NOT write ${ambVar} onto html.style`);
@@ -1408,33 +1410,33 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.equal(ambLayer.style.opacity, '1');
   assert.ok(ambLayer.style.backgroundImage.includes('radial-gradient'));
 
-  // rVFC interval throttle: < 750ms skipped cleanly, >= 750ms samples new color
+  // rVFC interval throttle: < 1800ms skipped cleanly, >= 1800ms samples new color
   const rgbInitial = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
   env.setFramePainter(() => [240, 60, 40, 255]);
-  triggerLatestRvfc(2100); // 600ms < 750ms -> throttled
-  assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbInitial, 'rVFC callback < 750ms apart must be throttled');
-  triggerLatestRvfc(2300); // 800ms >= 750ms -> sampled
+  triggerLatestRvfc(3200); // 1400ms < 1800ms -> throttled
+  assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbInitial, 'rVFC callback < 1800ms apart must be throttled');
+  triggerLatestRvfc(3700); // 1900ms >= 1800ms -> sampled
   const rgbAfterSample = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
-  assert.notEqual(rgbAfterSample, rgbInitial, 'rVFC callback >= 750ms must sample new frame color');
+  assert.notEqual(rgbAfterSample, rgbInitial, 'rVFC callback >= 1800ms must sample new frame color');
   assert.equal(env.html.getAttribute('data-ag-prism-wp-amb'), null);
 
   // Scroll cooldown (250ms): skips sampling without clearing last-frame colors, resumes once >= 250ms elapsed
   env.setFramePainter(() => [20, 220, 90, 255]);
   env.doc.dispatchEvent({ type: 'scroll' });
   fakeNow += 100; // < 250ms cooldown
-  triggerLatestRvfc(3100);
+  triggerLatestRvfc(5600);
   assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbAfterSample, 'Scroll cooldown (< 250ms) must skip sampling without clearing last-frame colors');
   assert.equal(mockWpRoot.getAttribute('data-ag-prism-wp-amb'), '1', 'Scroll cooldown must preserve data-ag-prism-wp-amb on root');
   assert.equal(ambLayer.style.opacity, '1', 'Scroll cooldown must preserve .ag-prism-wp-ambient visibility');
   fakeNow += 200; // total 300ms >= 250ms cooldown
-  triggerLatestRvfc(3900);
+  triggerLatestRvfc(7500);
   const rgbAfterScroll = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
   assert.notEqual(rgbAfterScroll, rgbAfterSample, 'Ambilight must resume sampling after 250ms scroll cooldown');
 
   // Unfocused window (hasFocus() === false): skips sampling without clearing last-frame colors
   env.setFramePainter(() => [250, 200, 10, 255]);
   env.doc.hasFocus = () => false;
-  triggerLatestRvfc(4700);
+  triggerLatestRvfc(9400);
   assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbAfterScroll, 'Unfocused window must skip sampling without clearing last-frame colors');
   assert.equal(mockWpRoot.getAttribute('data-ag-prism-wp-amb'), '1', 'Unfocused skip must preserve last-frame ambilight attribute');
   assert.equal(ambLayer.style.opacity, '1', 'Unfocused skip must preserve .ag-prism-wp-ambient opacity');
@@ -2286,6 +2288,9 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
   // 2) 运行时 data-ag-wp-surface 双形态切换与关闭零残留验收
   const surfEnv = createCuratorSandbox();
   loadFullRuntimeInSandbox(surfEnv);
+  const surfConvSeat = surfEnv.makeNode('div');
+  surfConvSeat.setAttribute('data-ag-cs-conv-seat', '1');
+  surfEnv.body.appendChild(surfConvSeat);
   const surfClient = surfEnv.sandbox.__agPrismWallpaperFactory({ window: surfEnv.sandbox, document: surfEnv.doc });
   surfClient.applyConfig({
     enabled: true,
@@ -2293,7 +2298,8 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     slots: { dark: { stage: 'melt', directorMood: 'auto', source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } },
   });
   assert.equal(surfEnv.html.getAttribute('data-ag-wp-surface'), 'clear', 'Default melt+auto must activate clear full-bleed surface');
-  assert.match(surfEnv.html.style.getPropertyValue('--ag-prism-wp-melt-bg'), /^radial-gradient\(.*transparent 100%\)$/);
+  assert.equal(surfEnv.html.style.getPropertyValue('--ag-prism-wp-melt-bg'), '', 'conv layout --ag-prism-wp-melt-bg must not sit on html.style');
+  assert.match(surfConvSeat.style.getPropertyValue('--ag-prism-wp-melt-bg'), /^radial-gradient\(.*transparent 100%\)$/);
 
   surfClient.previewVisualVars({ directorMood: 'focus' });
   assert.equal(surfEnv.html.getAttribute('data-ag-wp-surface'), 'smoked', 'focus directorMood must switch to smoked floating glass surface');

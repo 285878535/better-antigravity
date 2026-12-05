@@ -345,6 +345,8 @@ test('runtime-dom unified dark stage: restores cb8027b bright-wallpaper clear tr
   const html = makeNode('html');
   const head = makeNode('head');
   const body = makeNode('body');
+  const convSeat = makeNode('div');
+  convSeat.setAttribute('data-ag-cs-conv-seat', '1');
   const styleNodes = new Map();
   const doc = {
     hidden: false, documentElement: html, head, body,
@@ -355,7 +357,8 @@ test('runtime-dom unified dark stage: restores cb8027b bright-wallpaper clear tr
       return n;
     },
     getElementById: (id) => styleNodes.get(id) || null,
-    querySelector: () => null,
+    querySelector: (sel) => (String(sel).includes('conv-seat') ? convSeat : null),
+    querySelectorAll: () => [],
   };
   const win = { innerWidth: 1440, innerHeight: 900, dispatchEvent() {}, addEventListener() {}, removeEventListener() {} };
   const sandbox = {
@@ -412,12 +415,14 @@ test('runtime-dom unified dark stage: restores cb8027b bright-wallpaper clear tr
   dom.applyCssVars({ forceSync: true });
   assert.equal(html.getAttribute('data-ag-wp-live'), 'dark');
   assert.equal(html.getAttribute('data-ag-wp-bright-veil'), null, 'Wave P: bright snow wallpaper in clear stage must NEVER set data-ag-wp-bright-veil and must strip stale attr');
-  const dimA = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
+  assert.equal(html.style.getPropertyValue('--ag-wp-dim-alpha'), '', '--ag-wp-dim-alpha must sit on rootEl, not html.style');
+  assert.equal(html.style.getPropertyValue('--ag-prism-wp-melt-bg'), '', '--ag-prism-wp-melt-bg must sit on conv-seat, not html.style');
+  const dimA = Number(rootEl.style.getPropertyValue('--ag-wp-dim-alpha'));
   assert.ok(dimA >= 0.04 && dimA <= 0.16, `Wave P: snow wallpaper clear --ag-wp-dim-alpha must stay <= 0.16 (got ${dimA})`);
   const flt = rootEl.style.getPropertyValue('--ag-prism-wp-filter');
   const bm = /brightness\(([0-9.]+)\)/.exec(flt);
   assert.ok(bm && Number(bm[1]) >= 0.74 && Number(bm[1]) <= 0.92, `Wave P: snow wallpaper filter brightness must stay >= 0.74 (got ${flt})`);
-  assert.ok(html.style.getPropertyValue('--ag-prism-wp-melt-bg').startsWith('radial-gradient('), 'Clear stage must keep borderless radial feather cloud');
+  assert.ok(convSeat.style.getPropertyValue('--ag-prism-wp-melt-bg').startsWith('radial-gradient('), 'Clear stage must keep borderless radial feather cloud');
 
   // Switch to smoked focus mood -> keeps dark stage; explicit bottomAura=false -> "0"
   activeSlot = { stage: 'melt', directorMood: 'focus', exposure: 0.4, blurPx: 0, vibe: 'static', advanced: { bottomAura: false } };
@@ -1345,16 +1350,18 @@ test('Wave U3: 6 golden controls live wiring (exposure/mediaOp, blur>0.2, Eco cu
 
   // Low exposure = 0.10
   dom.applyCssVars({ forceSync: true });
-  const lowOp = Number(html.style.getPropertyValue('--ag-prism-wp-media-opacity'));
-  const lowDim = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
+  assert.equal(html.style.getPropertyValue('--ag-prism-wp-media-opacity'), '');
+  assert.equal(html.style.getPropertyValue('--ag-wp-dim-alpha'), '');
+  const lowOp = Number(rootEl.style.getPropertyValue('--ag-prism-wp-media-opacity'));
+  const lowDim = Number(dimEl.style.getPropertyValue('--ag-wp-dim-alpha'));
   assert.ok(lowOp >= 0.28 && lowOp <= 0.45, `Low exposure=0.10 media-opacity must be restrained (got ${lowOp})`);
   assert.equal(liveCanvas.style.opacity, String(lowOp), 'Live scene canvas inline opacity must sync with media-opacity');
 
   // High exposure = 0.95 + fit=contain + blurPx=1 (live-wgc > 0.2 threshold)
   activeSlot = { ...activeSlot, exposure: 0.95, blurPx: 1, fit: 'contain' };
   dom.applyCssVars({ forceSync: true });
-  const highOp = Number(html.style.getPropertyValue('--ag-prism-wp-media-opacity'));
-  const highDim = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
+  const highOp = Number(rootEl.style.getPropertyValue('--ag-prism-wp-media-opacity'));
+  const highDim = Number(dimEl.style.getPropertyValue('--ag-wp-dim-alpha'));
   assert.ok(highOp >= 0.99, `High exposure=0.95 media-opacity must reach ~1.0 (got ${highOp})`);
   assert.ok(highOp - lowOp >= 0.55, `Exposure sweep 0.10..0.95 must create clear visual delta >= 0.55 (got ${highOp - lowOp})`);
   assert.ok(highDim < lowDim, `High exposure must lower scrim dim alpha (${highDim} < ${lowDim})`);

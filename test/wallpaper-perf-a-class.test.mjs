@@ -389,25 +389,30 @@ test('Top 1.2: live-scene-stage inline Blob Worker, 360ms Worker Mica (0 main-th
   assert.ok(shells.topEl.style.getPropertyValue('--ag-wp-mica-top').includes('linear-gradient'));
   assert.ok(shells.readEl.style.getPropertyValue('--ag-wp-mica-read').includes('radial-gradient'));
 
-  // Next frame at +100ms (<360ms) -> no extra Mica; at +360ms -> emits 2nd Mica
+  // Next frame at +100ms & +1200ms (<1800ms) -> no extra Mica; at +1900ms (>=1800ms) -> emits 2nd Mica
   clock.setNow(2100);
   workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 133 }));
   await new Promise((r) => setImmediate(r));
-  assert.equal(micaCalls, 1, 'Worker Mica must throttle inside 360ms window');
+  assert.equal(micaCalls, 1, 'Worker Mica must throttle inside 1800ms window');
 
-  clock.setNow(2400);
+  clock.setNow(3200);
+  workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 233 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(micaCalls, 1, 'Worker Mica must remain throttled at 1200ms (<1800ms)');
+
+  clock.setNow(3900);
   workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 433 }));
   await new Promise((r) => setImmediate(r));
-  assert.equal(micaCalls, 2, 'Worker Mica must sample again once >= 360ms elapsed');
+  assert.equal(micaCalls, 2, 'Worker Mica must sample again once >= 1800ms elapsed');
 
   // While throttled (30fps interaction/streaming yield), Worker skips extra Mica readbacks
   liveCtlRef.setThrottle(true);
-  clock.setNow(2900);
+  clock.setNow(5800);
   workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 933 }));
   await new Promise((r) => setImmediate(r));
   assert.equal(micaCalls, 2, 'Worker Mica must pause readback while throttled');
   liveCtlRef.setThrottle(false);
-  clock.setNow(3000);
+  clock.setNow(6000);
   workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 1033 }));
   await new Promise((r) => setImmediate(r));
   assert.equal(micaCalls, 3, 'Worker Mica must resume once throttle clears');
@@ -584,7 +589,7 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
   }
 });
 
-test('Top 2: living-stage Mica 360ms interval, 5-shell node cache, willReadFrequently, stream & keydown pause', () => {
+test('Top 2: living-stage Mica 1800ms interval, 5-shell node cache, willReadFrequently, stream & keydown pause', () => {
   const { doc, ctxCalls } = createCanvasDom();
   doc.hasFocus = () => true;
   doc.hidden = false;
@@ -1149,7 +1154,7 @@ test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on 
   workerSelf.onmessage({
     data: {
       type: 'init', canvas: mockCanvas, port: 59997, token: 'tok', width: 1280, height: 720,
-      paused: true, throttled: true, baseFps: 60, switchSeq: 1, micaIntervalMs: 360,
+      paused: true, throttled: true, baseFps: 60, switchSeq: 1, micaIntervalMs: 1800,
     },
   });
   workerWs.onopen({});
@@ -1353,12 +1358,12 @@ test('Wave R Track 3 (2/3): mica-sampler 4000ms empty-selector cache TTL, clearM
   const afterFirstWrite = setPropCount;
 
   fillRgba(101, 121, 139);
-  assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), true);
-  assert.equal(setPropCount, afterFirstWrite, 'RGB delta <= 2 must skip style.setProperty completely');
+  assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), false, 'Dual deadband hit must return false and commit nothing');
+  assert.equal(setPropCount, afterFirstWrite, 'RGB+OKLCH deadband hit must skip style.setProperty completely');
 
   fillRgba(150, 80, 210);
   assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), true);
-  assert.ok(setPropCount > afterFirstWrite, 'RGB delta > 2 must write updated Mica gradients');
+  assert.ok(setPropCount > afterFirstWrite, 'RGB/OKLCH change >= deadband must write updated Mica gradients');
   ctl.stopMica(true);
 });
 
@@ -1567,4 +1572,357 @@ test('Wave R Track 3 (6): effort-slider upstream-client narrows MO root to seatR
 
   doc.querySelectorAll = origQsa;
   agObs.stop();
+});
+
+test('Stage 1 (A): Static IMG single-pass offscreen pre-blur, blob: URL lifecycle, 200ms resize debounce & fallbacks', () => {
+  const micaMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'mica-sampler.js'));
+  const clock = createFakeClock(1000);
+  const { doc } = createCanvasDom();
+  doc.hidden = false;
+  doc.hasFocus = () => true;
+  const shells = mountFiveMicaShells(doc);
+
+  let blobSeq = 0;
+  const createdUrls = [];
+  const revokedUrls = [];
+  const filtersSeen = [];
+  const bakeSizes = [];
+  const winLs = new Map();
+  let drawCount = 0;
+  let canvasMode = 'blob';
+  const origCreate = doc.createElement;
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      let curFilter = 'none';
+      const origGetCtx = el.getContext;
+      el.getContext = (kind, opts) => {
+        const c = origGetCtx(kind, opts);
+        if (!c) return c;
+        Object.defineProperty(c, 'filter', { get: () => curFilter, set: (v) => { curFilter = String(v); filtersSeen.push(curFilter); } });
+        const origDraw = c.drawImage.bind(c);
+        c.drawImage = (src, ...rest) => {
+          drawCount += 1;
+          if (src && src.tagName === 'IMG') bakeSizes.push({ w: el.width, h: el.height });
+          return origDraw(src, ...rest);
+        };
+        if (canvasMode === 'noimgdata') c.getImageData = undefined;
+        return c;
+      };
+      el.toBlob = canvasMode === 'blob'
+        ? (cb, mime) => { cb({ type: mime || 'image/webp', w: el.width, h: el.height }); }
+        : undefined;
+      el.toDataURL = (canvasMode === 'dataurl' || canvasMode === 'blob')
+        ? (mime) => `data:${mime || 'image/png'};base64,AA==`
+        : undefined;
+    }
+    return el;
+  };
+
+  let peekActive = false;
+  let imgEl = { tagName: 'IMG', src: 'file:///a.jpg', currentSrc: 'file:///a.jpg', complete: true, naturalWidth: 1920, naturalHeight: 1080 };
+  const fakeWin = {
+    innerWidth: 1920, innerHeight: 1080,
+    Date: { now: clock.getNow },
+    URL: {
+      createObjectURL: () => { const u = `blob:wp-mica-${++blobSeq}`; createdUrls.push(u); return u; },
+      revokeObjectURL: (u) => { revokedUrls.push(u); },
+    },
+    addEventListener: (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => { winLs.get(t)?.delete(fn); },
+  };
+  const ctl = micaMod.createMicaSamplerController({
+    win: fakeWin, doc,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    getActiveSlot: () => ({ vibe: 'static', advanced: {} }),
+    getMediaEl: () => imgEl, getMediaTag: () => 'IMG', getRenderMode: () => 'http',
+    getIsLivePaused: () => false, isLiveSceneWorkerMica: () => false,
+    isPeekOrSplitActive: () => peekActive, isReducedMotion: () => false, isEcoMode: () => false,
+    isStreamActive: () => false, getLastInputAt: () => ({ scrollAt: 0, keyAt: 0 }),
+  });
+
+  // Override global timers cleanly inside test via vm-free check of controller timers -> wait: mica-sampler uses global setTimeout, so wrap global setTimeout briefly
+  const origSetT = globalThis.setTimeout, origClrT = globalThis.clearTimeout;
+  const activeTimeouts = new Map();
+  let tSeq = 1;
+  globalThis.setTimeout = (fn, ms) => { const id = tSeq++; activeTimeouts.set(id, { fn, ms }); return id; };
+  globalThis.clearTimeout = (id) => { activeTimeouts.delete(id); };
+  try {
+    ctl.syncMicaLoop();
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-mica'), '1', 'Static IMG must set data-ag-wp-mica="1"');
+    assert.equal(doc.documentElement.style.getPropertyValue('--ag-wp-mica-top'), '', 'Static IMG Mica must never write html.style');
+    assert.ok(filtersSeen.includes('blur(9px) saturate(108%)'), 'Offscreen bake canvas must set blur(9px) saturate(108%)');
+    assert.ok(bakeSizes.length === 1 && bakeSizes[0].w <= 960 && bakeSizes[0].h <= 540, 'Bake canvas must cap <= 0.5x / 960x540');
+    assert.equal(ctl.getStatusSlice(0).micaMode, 'static');
+    assert.equal(activeTimeouts.size, 0, 'Static IMG must arm 0 periodic polling timers');
+    for (const [el, prop] of [
+      [shells.topEl, '--ag-wp-mica-top'], [shells.sideChild, '--ag-wp-mica-side'],
+      [shells.auxChild, '--ag-wp-mica-aux'], [shells.inputEl, '--ag-wp-mica-input'], [shells.readEl, '--ag-wp-mica-read'],
+    ]) {
+      assert.match(el.style.getPropertyValue(prop), /^url\("blob:wp-mica-\d+"\)$/, `Shell ${prop} must receive blob URL`);
+    }
+    const drawAfterInit = drawCount;
+    ctl.syncMicaLoop();
+    assert.equal(drawCount, drawAfterInit, 'Repeated syncMicaLoop on unchanged IMG must do 0 re-bakes');
+
+    // Resize debounce: 200ms single re-bake revoking prior 5 URLs
+    fakeWin.innerWidth = 1440; fakeWin.innerHeight = 900;
+    for (const fn of [...(winLs.get('resize') || [])]) fn({});
+    assert.equal(drawCount, drawAfterInit, 'Resize event must debounce before baking');
+    assert.equal(activeTimeouts.size, 1, 'Resize must arm single 200ms debounce timer');
+    const resizeEntry = [...activeTimeouts.values()][0];
+    assert.equal(resizeEntry.ms, 200, 'Resize debounce must be 200ms');
+    activeTimeouts.clear();
+    resizeEntry.fn();
+    assert.ok(drawCount > drawAfterInit, '200ms resize debounce expiry must trigger single re-bake');
+    assert.equal(revokedUrls.length, 5, 'Re-bake after resize must revoke previous 5 blob URLs');
+    assert.equal(activeTimeouts.size, 0, 'Post-resize bake must leave 0 active timers');
+
+    // Switch image -> revokes prior 5 URLs and bakes new URLs
+    const drawBeforeSwitch = drawCount;
+    imgEl = { tagName: 'IMG', src: 'file:///b.jpg', currentSrc: 'file:///b.jpg', complete: true, naturalWidth: 1280, naturalHeight: 720 };
+    ctl.syncMicaLoop();
+    assert.ok(drawCount > drawBeforeSwitch, 'Image switch must trigger single re-bake');
+    assert.equal(revokedUrls.length, 10, 'Image switch must revoke previous 5 blob URLs');
+
+    // setPeek(true) -> revokes all URLs, clears Mica; restore + stopMica(true) -> revokes remaining URLs
+    peekActive = true;
+    ctl.syncMicaLoop();
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-mica'), null);
+    assert.equal(revokedUrls.length, 15, 'setPeek(true) must revoke all active blob URLs');
+    peekActive = false;
+    ctl.syncMicaLoop();
+    ctl.stopMica(true);
+    assert.equal(revokedUrls.length, createdUrls.length, 'stopMica(true)/destroy() must revoke 100% of created blob URLs');
+
+    // toDataURL fallback when toBlob missing
+    canvasMode = 'dataurl';
+    ctl.syncMicaLoop();
+    assert.match(shells.topEl.style.getPropertyValue('--ag-wp-mica-top'), /^url\("data:image\/webp;base64,/, 'Must fall back to toDataURL when toBlob missing');
+    ctl.stopMica(true);
+
+    // Fake canvas with neither toBlob/toDataURL nor getImageData -> clean non-throwing noop fallback
+    canvasMode = 'noimgdata';
+    assert.equal(ctl.syncMicaLoop(), undefined);
+    ctl.stopMica(true);
+  } finally {
+    globalThis.setTimeout = origSetT;
+    globalThis.clearTimeout = origClrT;
+  }
+});
+
+test('Stage 1 (A.1/A.2): TLP & maximized side panel Mica zero-blur + Composer +.08 opacity while floating glass stays intact', () => {
+  const css = opticsCss.WALLPAPER_CSS;
+  assert.ok(Buffer.byteLength(css, 'utf8') <= 94000 && Buffer.byteLength(css, 'utf8') < 95 * 1024, 'WALLPAPER_CSS must respect 94KB & 95KiB ceilings');
+
+  const micaZeroBlurRule = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-split-panes] [data-tiling-pane]') && r.includes('[data-side-panel-maximized] [data-side-panel-body]') && r.includes('backdrop-filter:none !important;'));
+  assert.ok(micaZeroBlurRule, 'Mica zero-blur rule must include TLP and [data-side-panel-maximized] [data-side-panel-body]');
+
+  const micaAuxRule = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('var(--ag-wp-mica-aux,none)') && r.includes('[data-split-panes] [data-tiling-pane]'));
+  assert.ok(micaAuxRule, 'Mica aux background rule must expand to :is(AUX, TLP)');
+
+  const micaCompRule = opticsSurfaces.SURFACE_CSS_RULES.find((r) => r.includes('var(--ag-wp-mica-input,none)') && r.includes('[data-testid="subagent-tab-composer"]>div.rounded-xl'));
+  assert.ok(micaCompRule && micaCompRule.includes('min(.88,calc(var(--ag-wp-glass-input-a,.74)+.08))'), 'Mica composer rule must include subagent-tab-composer and raise opacity to +.08');
+
+  const hdrRule = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-header="true"]::before') && r.includes('blur(18px)'));
+  assert.ok(hdrRule, 'HDR::before must preserve live blur(18px)');
+  assert.ok(opticsSurfaces.SURFACE_CSS_RULES.some((r) => r.includes('[role="dialog"]') && r.includes('var(--ag-wp-glass-blur')), 'Dialog floating glass must remain preserved');
+});
+
+test('Stage 1 (B.1-B.3): 1800ms throttle, RGB+OKLCH dual deadband zero-write, and freeze zero reapplyCachedMicaNodes', () => {
+  const micaMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'mica-sampler.js'));
+  assert.equal(micaMod.MICA_MIN_INTERVAL_MS, 1800);
+  assert.equal(micaMod.MICA_SCROLL_COOLDOWN_MS, 320);
+  assert.equal(liveSceneMod.MICA_WORKER_INTERVAL_MS, 1800);
+  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('mInt=1800'));
+
+  const clock = createFakeClock(5000);
+  const { doc } = createCanvasDom();
+  doc.hidden = false; doc.hasFocus = () => true;
+  const shells = mountFiveMicaShells(doc);
+  let setPropCount = 0;
+  let setAttrCount = 0;
+  for (const node of [shells.topEl, shells.sideChild, shells.auxChild, shells.inputEl, shells.readEl]) {
+    const origSP = node.style.setProperty.bind(node.style);
+    node.style.setProperty = (k, v) => { setPropCount += 1; return origSP(k, v); };
+  }
+  const origSetAttr = doc.documentElement.setAttribute.bind(doc.documentElement);
+  doc.documentElement.setAttribute = (k, v) => { if (k === 'data-ag-wp-mica') setAttrCount += 1; return origSetAttr(k, v); };
+
+  const rgba = new Uint8ClampedArray(30 * 17 * 4);
+  const fill = (r, g, b) => {
+    for (let i = 0; i < rgba.length; i += 4) { rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255; }
+  };
+
+  let busyFlag = false;
+  const vid = doc.createElement('video');
+  vid.readyState = 4; vid.paused = false;
+  const fakeWin = { Date: { now: clock.getNow }, __agDomBus: { isBusy: () => busyFlag, isStreaming: () => false } };
+  const ctl = micaMod.createMicaSamplerController({
+    win: fakeWin, doc,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    getActiveSlot: () => ({ vibe: 'ambient', advanced: {} }),
+    getMediaEl: () => vid, getMediaTag: () => 'VIDEO', getRenderMode: () => 'http',
+    getIsLivePaused: () => false, isLiveSceneWorkerMica: () => false,
+    isPeekOrSplitActive: () => false, isReducedMotion: () => false, isEcoMode: () => false,
+    isStreamActive: () => false, getLastInputAt: () => ({ scrollAt: 0, keyAt: 0 }),
+  });
+
+  fill(100, 120, 140);
+  assert.equal(ctl.applyMicaRgba(rgba, 30, 17), true);
+  const snapshot0 = ctl.getLastCommittedRgbs();
+  const writes0 = setPropCount, attr0 = setAttrCount;
+
+  // Dual deadband hit: hypot(4,3,3)=5.83 < 10 && oklabDeltaE < 0.025 -> 0 DOM writes, 0 lastCommittedRgbs mutation
+  fill(104, 123, 143);
+  assert.equal(ctl.applyMicaRgba(rgba, 30, 17), false, 'Dual deadband hit must return false');
+  assert.equal(setPropCount, writes0, 'Deadband hit must perform 0 style.setProperty');
+  assert.equal(setAttrCount, attr0, 'Deadband hit must perform 0 setAttribute');
+  assert.deepEqual(ctl.getLastCommittedRgbs(), snapshot0, 'Deadband hit must leave lastCommittedRgbs completely untouched');
+
+  // Step >= 10 RGB distance -> commits immediately
+  fill(112, 120, 140);
+  assert.equal(ctl.applyMicaRgba(rgba, 30, 17), true, 'RGB dist >= 10 must exceed deadband and commit');
+  assert.ok(setPropCount > writes0);
+
+  // Freeze suppression via __agDomBus.isBusy / data-ag-perf-busy="1": 0 reapplyCachedMicaNodes on detached/remounted shell
+  shells.inputEl.remove();
+  const newInput = doc.createElement('div');
+  newInput.className = 'surface-composer-card';
+  doc.body.appendChild(newInput);
+  busyFlag = true;
+  const writesBeforeFreeze = setPropCount;
+  fill(220, 40, 40);
+  assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), false, 'isBusy freeze must skip applyExternalMicaPixels');
+  assert.equal(setPropCount, writesBeforeFreeze, 'Freeze must cause 0 style.setProperty writes');
+  assert.equal(newInput.style.getPropertyValue('--ag-wp-mica-input'), '', 'Freeze must NOT reapplyCachedMicaNodes onto new nodes');
+
+  busyFlag = false;
+  doc.documentElement.setAttribute('data-ag-perf-busy', '1');
+  assert.equal(ctl.onRvfcTick(10000), true);
+  assert.equal(setPropCount, writesBeforeFreeze, 'data-ag-perf-busy="1" must suppress rVFC Mica sampling');
+
+  doc.documentElement.removeAttribute('data-ag-perf-busy');
+  assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), true, 'Unfrozen applyExternalMicaPixels must resume and write');
+  assert.ok(newInput.style.getPropertyValue('--ag-wp-mica-input').includes('linear-gradient'));
+  ctl.stopMica(true);
+});
+
+test('Stage 1 (B.4): 3-tier --ag-wp-* scope sinking & paletteSig dirty cache avoid :root/html.style churn', () => {
+  const color = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-color.js'));
+  const dnaMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-dna.js'));
+  const { doc } = createCanvasDom();
+  const html = doc.documentElement;
+  const rootEl = doc.createElement('div'); rootEl.id = 'ag-prism-wallpaper-root';
+  const dimEl = doc.createElement('div'); dimEl.className = 'ag-prism-wp-dim';
+  rootEl.appendChild(dimEl);
+  const stageEl = doc.createElement('div'); stageEl.className = 'ag-prism-wp-stage';
+  const mediaEl = doc.createElement('img'); mediaEl.className = 'ag-prism-wp-media';
+  const shellEl = doc.createElement('div'); shellEl.className = 'agy-shell';
+  const convSeatEl = doc.createElement('div'); convSeatEl.setAttribute('data-ag-cs-conv-seat', '1');
+  const plaqueEl = doc.createElement('div'); plaqueEl.id = 'ag-prism-wp-plaque';
+  const curtainEl = doc.createElement('div'); curtainEl.id = 'ag-prism-wp-split-curtain';
+  shellEl.appendChild(convSeatEl);
+  doc.body.appendChild(rootEl); doc.body.appendChild(shellEl); doc.body.appendChild(plaqueEl); doc.body.appendChild(curtainEl);
+
+  let styleWriteCount = 0;
+  const origHeadAppend = doc.head.appendChild.bind(doc.head);
+  doc.head.appendChild = (el) => {
+    if (el && el.id === 'ag-prism-wp-vars-css') {
+      let txt = el.textContent || '';
+      Object.defineProperty(el, 'textContent', {
+        get: () => txt,
+        set: (v) => { txt = String(v); styleWriteCount += 1; },
+        configurable: true,
+      });
+    }
+    return origHeadAppend(el);
+  };
+
+  const sb = {
+    window: { document: doc, innerWidth: 1440, innerHeight: 900, dispatchEvent() {}, addEventListener() {}, removeEventListener() {} },
+    globalThis: null, document: doc,
+    Float32Array, Float64Array, Int32Array, Uint8Array, Uint8ClampedArray,
+    Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, RegExp, WeakMap,
+  };
+  sb.globalThis = sb;
+  for (const rel of [
+    'optics-color.js', 'optics-vision.js', 'optics-dna.js', 'optics-tokens.js',
+    'optics-css-stages.js', 'optics-css-theater.js', 'optics-css-surfaces.js', 'optics-css-secondary.js',
+    'optics-css.js', 'living-stage.js', 'runtime-curator.js', 'optics-vars-applier.js', 'runtime-dom.js',
+  ]) {
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', rel), 'utf8'), sb, { filename: rel });
+  }
+
+  const px = new Uint8ClampedArray(64 * 36 * 4);
+  for (let i = 0; i < px.length; i += 4) { px[i] = 60; px[i + 1] = 110; px[i + 2] = 210; px[i + 3] = 255; }
+  const dna = dnaMod.analyzeArtworkDna(px, 64, 36, { isLight: false });
+  let slot = { stage: 'aperture', directorMood: 'focus', exposure: 0.45, blurPx: 4, fit: 'cover', vibe: 'ambient', advanced: {} };
+  let lm = { scene: 'conv', narrow: false, colLeft: 260, colRight: 1180, colWidth: 920, seatWidth: 1180, apL: 280, apT: 60, apR: 20, apB: 20, apW: 880, apH: 760, sbApT: 12, sbApB: 12, sbApH: 700, plaqueLeft: 276 };
+  const rt = {
+    destroyed: false, peekActive: false, splitActive: true, splitPct: 48, varsCssText: '', lastPaletteSig: '',
+    focalPoint: { fx: 0.5, fy: 0.42 }, rootEl, stageEl, mediaEl, dimEl, splitCurtainEl: curtainEl,
+    state: { enabled: true, _hasV2: true, adaptiveTint: true }, dnaData: dna, paletteData: dna,
+    layoutMetrics: lm,
+    curator: {
+      getThemeProfile: () => color.DEFAULT_THEME_PROFILES['obsidian-dark'],
+      getActiveSlot: () => slot,
+      detectHostThemeMeta: () => ({ palette: 'obsidian', motion: 'standard' }),
+      getCurrentMediaKey: () => 'local:test',
+      isMediaCustomized: () => false,
+    },
+    homePlaque: { sync() {}, unmount() {}, syncVisibilityOnly() {} },
+    livingStage: { syncTheaterAct() {}, syncMicaLoop() {}, stopMica() {}, teardownAll() {} },
+  };
+  const dom = sb.__agPrismWpRuntimeDom.createRuntimeDomHelpers({
+    win: sb.window, doc, bridge: {}, rt, notify() {}, getProceduralMod: () => null,
+    isBrowserHoleActive: () => false, shouldPauseDynamic: () => false,
+  });
+
+  dom.applyCssVars({ forceSync: true });
+
+  // 1) html.style keeps only --ag-wp-glass-* (0 stage/conv/plaque/workbench leakage)
+  for (const forbidden of [
+    '--ag-wp-dim-alpha', '--ag-wp-focal-x', '--ag-wp-zone-top-a',
+    '--ag-prism-wp-media-opacity', '--ag-prism-wp-obj-pos', '--ag-prism-wp-col-left',
+    '--ag-prism-wp-melt-bg', '--ag-prism-wp-plaque-left', '--ag-prism-wp-split-x',
+    '--ag-prism-wp-l2', '--ag-prism-wp-border', '--ag-prism-wp-reading-alpha',
+  ]) {
+    assert.equal(html.style.getPropertyValue(forbidden), '', `html.style must NOT carry sunk var ${forbidden}`);
+  }
+  assert.ok(html.style.getPropertyValue('--ag-wp-glass-top-a').length > 0, 'html.style must retain --ag-wp-glass-* for floating portals');
+
+  // 2) :root vars stylesheet holds only palette tokens
+  const varsCss = doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  assert.ok(varsCss.includes('--ag-wp-prism-0:') && varsCss.includes('--ag-wp-titlebar-overlay-fg:'));
+  assert.equal(varsCss.includes('--ag-wp-zone-top-a'), false);
+  assert.equal(varsCss.includes('--ag-wp-focal-x'), false);
+
+  // 3) Stage / Conv / Plaque / Shell receive their scoped tokens
+  assert.ok(rootEl.style.getPropertyValue('--ag-prism-wp-media-opacity').length > 0);
+  assert.ok(rootEl.style.getPropertyValue('--ag-wp-focal-x').length > 0);
+  assert.ok(dimEl.style.getPropertyValue('--ag-wp-dim-alpha').length > 0);
+  assert.equal(convSeatEl.style.getPropertyValue('--ag-prism-wp-col-left'), '260.0px');
+  assert.equal(convSeatEl.style.getPropertyValue('--ag-prism-wp-ap-l'), '280px');
+  assert.ok(convSeatEl.style.getPropertyValue('--ag-prism-wp-melt-bg').length > 0);
+  assert.equal(plaqueEl.style.getPropertyValue('--ag-prism-wp-plaque-left'), '276px');
+  assert.equal(shellEl.style.getPropertyValue('--ag-prism-wp-split-x'), '48.00%');
+  assert.equal(curtainEl.style.getPropertyValue('--ag-prism-wp-split-x'), '48.00%');
+
+  // 4) paletteSig dirty cache skips rewriting :root <style> when layout/split/fit/blur change with same palette
+  const writesAfterInit = styleWriteCount;
+  slot = { ...slot, blurPx: 8, fit: 'contain' };
+  lm = { ...lm, colLeft: 320, colWidth: 860, plaqueLeft: 336 };
+  rt.layoutMetrics = lm;
+  rt.splitPct = 62;
+  dom.applyCssVars({ forceSync: true });
+  assert.equal(styleWriteCount, writesAfterInit, 'paletteSig dirty cache must avoid rewriting #ag-prism-wp-vars-css when palette/overlay unchanged');
+  assert.equal(convSeatEl.style.getPropertyValue('--ag-prism-wp-col-left'), '320.0px');
+  assert.equal(plaqueEl.style.getPropertyValue('--ag-prism-wp-plaque-left'), '336px');
+  assert.equal(shellEl.style.getPropertyValue('--ag-prism-wp-split-x'), '62.00%');
+
+  // Changing exposure alters titlebar-overlay-bg -> invalidates paletteSig and updates :root <style> once
+  slot = { ...slot, exposure: 0.75 };
+  dom.applyCssVars({ forceSync: true });
+  assert.equal(styleWriteCount, writesAfterInit + 1, 'Exposure change affecting overlay bg must update #ag-prism-wp-vars-css');
 });

@@ -9,7 +9,7 @@
     G.__agPrismWpOpticsColor ||
     (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) ||
     (isFn(typeof require !== 'undefined' ? require : null) ? require('./optics-color.js') : null);
-  const { clampNum, rgbToOklch, oklchToRgb, rgbTuple } = colorMod;
+  const { clampNum, rgbToOklch, oklchToRgb, rgbTuple, oklabDeltaE } = colorMod;
   const micaMod =
     G.__agPrismWpMicaSampler ||
     (typeof window !== 'undefined' && window.__agPrismWpMicaSampler) ||
@@ -19,9 +19,26 @@
   const WALLPAPER_BREATH_ATTR = 'data-ag-prism-wp-breath', WALLPAPER_AMB_ATTR = 'data-ag-prism-wp-amb';
   const THEATER_ACT_ATTR = 'data-ag-wp-act', THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple', SPLIT_PANES_ATTR = 'data-ag-wp-split-panes', OV_ATTR = 'data-ag-wp-overview';
   const SB_SCROLLED_ATTR = 'data-ag-wp-sb-scrolled', SB_LIST_SEL = '[data-testid="conversation-list-sidebar"]';
-  const RVFC_MIN_INTERVAL_MS = 750, FALLBACK_AMB_INTERVAL_MS = 800, SCROLL_COOLDOWN_MS = 250;
+  const RVFC_MIN_INTERVAL_MS = 1800, FALLBACK_AMB_INTERVAL_MS = 1800, SCROLL_COOLDOWN_MS = 250;
+  const AMB_RGB_DEADBAND = 10, AMB_DELTA_E_DEADBAND = 0.025;
   const AMB_PROPS = ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim'];
   const RIPPLE_DURATION_MS = 600;
+
+  function calcOklabDeltaE(a, b) {
+    if (isFn(oklabDeltaE)) return oklabDeltaE(a, b);
+    const o1 = rgbToOklch(a), o2 = rgbToOklch(b);
+    if (!o1 || !o2) return 0;
+    const deg = Math.PI / 180, r1 = o1.H * deg, r2 = o2.H * deg;
+    const dL = (o1.L || 0) - (o2.L || 0);
+    const dA = (o1.C || 0) * Math.cos(r1) - (o2.C || 0) * Math.cos(r2);
+    const dB = (o1.C || 0) * Math.sin(r1) - (o2.C || 0) * Math.sin(r2);
+    return Math.sqrt(dL * dL + dA * dA + dB * dB);
+  }
+  const isAmbColorClean = (prev, next) => Boolean(
+    prev && next &&
+    Math.hypot(next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]) < AMB_RGB_DEADBAND &&
+    calcOklabDeltaE(prev, next) < AMB_DELTA_E_DEADBAND
+  );
 
   // 静态图 blur=0 免挂 WebGL2 包装器：直出原生 <img>，调糊热挂载，归零释放 VRAM
   function wrapStageBridgeForZeroBlur(raw, ctx = {}) {
@@ -120,20 +137,27 @@
     } = ctx;
 
     let ambCanvas = null, ambCtx = null, ambilightTimer = null, ambRvfcHandle = 0, ambRvfcVideoEl = null;
-    let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
+    let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null, lastCommittedAmb = null;
     let lastScrollAt = 0, lastKeyAt = 0, scrollBound = false;
     let lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
     let breathIdleTimer = null, lastAuraThinking = false, currentAct = '';
     let rippleRingEl = null, rippleTimer = null, rippleActive = false;
     let sbScrollEl = null, sbActiveEl = null, sbScrolled = false;
 
+    const nowFn = () => (isFn(win?.Date?.now) ? win.Date.now() : Date.now());
     const clrTimer = (t) => { if (t) { try { clearTimeout(t); } catch {} } return null; };
     const getH = () => doc.documentElement;
     const isPeriodicPickerOpen = () => Boolean(getH()?.getAttribute?.('data-ag-pp-open') === '1');
+    const getDomBus = () => win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
     const isStreamActive = () => {
-      const b = win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
+      const b = getDomBus();
       if (isFn(b?.isStreaming)) { try { if (b.isStreaming()) return true; } catch {} }
       return getH()?.getAttribute?.('data-ag-cs-stream-active') === '1';
+    };
+    const isPerfBusy = () => {
+      const b = getDomBus();
+      if (isFn(b?.isBusy)) { try { if (b.isBusy()) return true; } catch {} }
+      return getH()?.getAttribute?.('data-ag-perf-busy') === '1';
     };
     const setSbScrolled = (on) => {
       const next = Boolean(on); if (next === sbScrolled) return;
@@ -159,7 +183,7 @@
       if (typeof el?.scrollTop === 'number' || nt > 0) setSbScrolled(Math.max(ot, nt) > 2); else if (!el) clearSbScrolled();
     };
     const onDocScroll = (ev) => {
-      lastScrollAt = Date.now();
+      lastScrollAt = nowFn();
       if (isDestroyed() || !isEnabled()) { if (sbScrolled) clearSbScrolled(); return; }
       const t = ev?.target;
       if (typeof t?.scrollTop === 'number' && isInSidebarList(t)) {
@@ -167,7 +191,7 @@
         setSbScrolled(t.scrollTop > 2);
       }
     };
-    const onDocKeyDown = () => { lastKeyAt = Date.now(); };
+    const onDocKeyDown = () => { lastKeyAt = nowFn(); };
     const bindDocEv = (add) => {
       if (add === scrollBound || !doc) return;
       const fn = add ? doc.addEventListener : doc.removeEventListener;
@@ -218,7 +242,7 @@
       ambEma = { mean, top: ec.top.slice(), rim: ((dna.swatches && dna.swatches[0] && dna.swatches[0].rgb) || mean).slice() };
     }
 
-    function canRunAmbilight() {
+    function canRunAmbilightBase() {
       if (isDestroyed() || !isEnabled() || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) return false;
       const mediaEl = getMediaEl();
       if (getMediaTag() !== 'VIDEO' || !mediaEl || getRenderMode() === 'fallback-builtin' || mediaEl.paused === true) return false;
@@ -227,10 +251,21 @@
       return Boolean(slot && slot.vibe !== 'static' && !(slot.advanced && slot.advanced.ambilight === false));
     }
 
-    function applyAmbilightVars() {
-      if (isDestroyed() || !ambEma) return;
+    function canRunAmbilight() {
+      return canRunAmbilightBase() && !isStreamActive() && !isPerfBusy();
+    }
+
+    function applyAmbilightVars(rawSample) {
+      if (isDestroyed() || !ambEma) return false;
       const rootEl = resolveRootEl();
-      if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return;
+      if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return false;
+      const sample = rawSample || ambEma;
+      if (lastCommittedAmb && lastAmbVars.root === rootEl &&
+        isAmbColorClean(lastCommittedAmb.mean, sample.mean) &&
+        isAmbColorClean(lastCommittedAmb.top, sample.top) &&
+        isAmbColorClean(lastCommittedAmb.rim, sample.rim)) {
+        return false;
+      }
       const topOk = rgbToOklch(ambEma.top);
       const topTone = oklchToRgb(clampNum(topOk.L, 0.62, 0.86, 0.76), clampNum(topOk.C, 0.04, 0.15, 0.10), topOk.H);
       const rgbVal = rgbTuple(ambEma.mean), topVal = `rgba(${rgbTuple(topTone)},0.28)`, rimVal = rgbTuple(ambEma.rim);
@@ -245,11 +280,14 @@
         if (lastAmbVars.bg !== bg) { lastAmbVars.bg = bg; ambEl.style.backgroundImage = bg; }
         if (lastAmbVars.op !== '1') { lastAmbVars.op = '1'; ambEl.style.opacity = '1'; }
       }
+      lastCommittedAmb = { mean: sample.mean.slice(), top: sample.top.slice(), rim: sample.rim.slice() };
+      return true;
     }
 
     function sampleAmbilightFrame() {
       if (!canRunAmbilight()) return false;
-      if (Date.now() - lastScrollAt < SCROLL_COOLDOWN_MS || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return false;
+      const now = nowFn();
+      if ((lastScrollAt > 0 && now - lastScrollAt < SCROLL_COOLDOWN_MS) || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return false;
       const mediaEl = getMediaEl();
       try {
         if (!ambCanvas && typeof doc.createElement === 'function') {
@@ -282,9 +320,17 @@
         const meanS = [Math.round(allR / allW), Math.round(allG / allW), Math.round(allB / allW)];
         const topS = topW > 0 ? [Math.round(topR / topW), Math.round(topG / topW), Math.round(topB / topW)] : meanS;
         const rimS = rimW > 0 ? [Math.round(rimR / rimW), Math.round(rimG / rimW), Math.round(rimB / rimW)] : meanS;
+        const rawAmb = { mean: meanS, top: topS, rim: rimS };
+        const rootEl = resolveRootEl();
+        if (lastCommittedAmb && lastAmbVars.root === rootEl &&
+          isAmbColorClean(lastCommittedAmb.mean, rawAmb.mean) &&
+          isAmbColorClean(lastCommittedAmb.top, rawAmb.top) &&
+          isAmbColorClean(lastCommittedAmb.rim, rawAmb.rim)) {
+          return false;
+        }
         const blend = (p, n) => p ? [Math.round(p[0] * 0.65 + n[0] * 0.35), Math.round(p[1] * 0.65 + n[1] * 0.35), Math.round(p[2] * 0.65 + n[2] * 0.35)] : n.slice();
         ambEma = { mean: blend(ambEma && ambEma.mean, meanS), top: blend(ambEma && ambEma.top, topS), rim: blend(ambEma && ambEma.rim, rimS) };
-        applyAmbilightVars();
+        applyAmbilightVars(rawAmb);
         return true;
       } catch { return false; }
     }
@@ -298,6 +344,7 @@
     }
 
     function clearAmbilightDom() {
+      lastCommittedAmb = null;
       lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
       const rootEl = resolveRootEl();
       if (rootEl) {
@@ -322,8 +369,9 @@
           isPeekOrSplitActive,
           isReducedMotion: () => isReducedMotionActive(doc, win),
           isEcoMode: () => isPerformanceEcoMode(doc, win),
-          isStreamActive,
+          isStreamActive, isPerfBusy,
           getLastInputAt: () => ({ scrollAt: lastScrollAt, keyAt: lastKeyAt }),
+          getOpticalComposition: isFn(ctx.getOpticalComposition) ? ctx.getOpticalComposition : undefined,
           ensureScrollListener: () => ensureScrollListener(),
           scheduleRvfcFrame: (v) => scheduleRvfcFrame(v),
           cancelRvfcLoop: () => cancelRvfcLoop(),
@@ -357,16 +405,16 @@
       const onFrame = (nowMs) => {
         ambRvfcHandle = 0; try { videoEl.__agRvfcHandle = 0; } catch {}
         if (isDestroyed() || getMediaEl() !== videoEl) { stopAmbilight(isPerformanceEcoMode(doc, win)); return; }
-        const ambOk = canRunAmbilight(), ts = Number.isFinite(nowMs) ? nowMs : Date.now();
+        const baseOk = canRunAmbilightBase(), ambOk = baseOk && !isStreamActive() && !isPerfBusy(), ts = Number.isFinite(nowMs) ? nowMs : nowFn();
         if (ambOk && ts - lastAmbSampleMs >= RVFC_MIN_INTERVAL_MS) { lastAmbSampleMs = ts; sampleAmbilightFrame(); }
-        if (!ambOk && ambilightActive) {
+        if (!baseOk && ambilightActive) {
           ambilightActive = false; ambilightMode = 'off';
           if (!isEnabled() || getMediaTag() !== 'VIDEO' || getActiveSlot()?.advanced?.ambilight === false || isPerformanceEcoMode(doc, win)) clearAmbilightDom();
           onCuratorSync();
         }
         const micaKeep = micaCtl.onRvfcTick(ts);
-        if ((canRunAmbilight() || micaKeep) && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
-        else { if (!canRunAmbilight()) ambilightMode = 'off'; micaCtl.onRvfcIdle(); }
+        if ((baseOk || micaKeep) && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
+        else { if (!baseOk) ambilightMode = 'off'; micaCtl.onRvfcIdle(); }
       };
       try { ambRvfcHandle = videoEl.requestVideoFrameCallback(onFrame); videoEl.__agRvfcHandle = ambRvfcHandle; return Boolean(ambRvfcHandle); }
       catch { cancelRvfcLoop(); return false; }
@@ -374,19 +422,19 @@
 
     function onAmbilightTick() {
       ambilightTimer = null;
-      if (!canRunAmbilight()) {
+      if (!canRunAmbilightBase()) {
         const was = ambilightActive; ambilightActive = false; ambilightMode = 'off';
         if (isPerformanceEcoMode(doc, win)) clearAmbilightDom();
         if (was) onCuratorSync();
         return;
       }
-      sampleAmbilightFrame();
-      if (canRunAmbilight()) ambilightTimer = setTimeout(onAmbilightTick, FALLBACK_AMB_INTERVAL_MS);
+      if (!isStreamActive() && !isPerfBusy()) sampleAmbilightFrame();
+      if (canRunAmbilightBase()) ambilightTimer = setTimeout(onAmbilightTick, FALLBACK_AMB_INTERVAL_MS);
       else { ambilightActive = false; ambilightMode = 'off'; }
     }
 
     function syncAmbilightLoop() {
-      if (!canRunAmbilight()) {
+      if (!canRunAmbilightBase()) {
         const shouldClear = !isEnabled() || getMediaTag() !== 'VIDEO' || getActiveSlot()?.advanced?.ambilight === false || isPerformanceEcoMode(doc, win);
         const was = ambilightActive; ambilightTimer = clrTimer(ambilightTimer); ambilightMode = 'off'; ambilightActive = false;
         if (shouldClear) clearAmbilightDom();

@@ -17,10 +17,11 @@
   const EXTRA_A = [LIVE_A, VBLUR_A, PERS_A, MONO_A, BAURA_A, BRIGHT_A];
   const { isReducedMotionActive: isRM, readPerfCaps, isPerformanceEcoMode: isEco } = lMod, { decodeBase64ToBytes: b64Bytes, releaseVideoElement: relVid } = curMod;
   const WP = '--ag-prism-wp-', BRAND_P = '--primary --ring --ag-cs-accent --primary-foreground --primary-soft --primary-border'.split(' ');
-  const ROOT_V = 'opacity blur filter blur-pad dim fit'.split(' ').map((k) => WP + k);
+  const ROOT_V = 'opacity media-opacity focus-media-opacity blur filter blur-pad dim fit focal-x focal-y obj-pos scrim-rgb scale split-x'.split(' ').map((k) => WP + k).concat(['--ag-wp-dim-alpha', '--ag-wp-zone-top-a', '--ag-wp-zone-left-a', '--ag-wp-zone-center-a', '--ag-wp-zone-bottom-a']);
   const AMB_V = 'amb-rgb amb-top amb-rim'.split(' ').map((k) => WP + k);
   const GLASS_V = 'rgb rim border blur sat read-a side-a top-a aux-a input-a'.split(' ').map((k) => `--ag-wp-glass-${k}`).concat('--ag-wp-dim-alpha', [0, 1, 2, 3].flatMap((i) => [`--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
   const FOCAL_V = ['--ag-wp-focal-x', '--ag-wp-focal-y', '--ag-wp-yield-shift-x'];
+  const SUNK_V = C.CSS_VARS.filter((k) => k.startsWith(WP) && !k.startsWith(`${WP}brand-`));
   const rm = (n) => { try { n?.remove?.(); } catch {} };
 
   function createRuntimeDomHelpers(ctx) {
@@ -69,9 +70,11 @@
       if (!h?.style?.removeProperty) return;
       for (let i = 0; i < props.length; i++) { hc?.delete(props[i]); h.style.removeProperty(props[i]); }
     };
-    const syncVarsTag = (pairs) => {
+    const syncVarsTag = (pairs, palSig) => {
       if (rt.destroyed || !doc.head) return;
+      if (palSig && rt.lastPaletteSig === palSig && doc.getElementById?.(VARS_ID)) return;
       const body = `:root{${pairs.map(([k, v]) => `--ag-wp-${k}:${v}`).join(';')};}`;
+      rt.lastPaletteSig = palSig || '';
       if (rt.varsCssText === body && doc.getElementById?.(VARS_ID)) return;
       rt.varsCssText = body;
       let st = doc.getElementById?.(VARS_ID) || null;
@@ -150,7 +153,10 @@
       const isVL = rt.mediaTag === 'VIDEO' || rt.mediaTag === 'LIVE_SCENE', fExpr = isVL ? (blurPx > 0 ? `blur(${Math.round(blurPx)}px)` : 'none') : (fp.length ? fp.join(' ') : 'none');
       setSD(rt.rootEl, [['filter', fExpr], ['blur', `${Math.round(blurPx)}px`], ['opacity', String(+exp.toFixed(3))]], WP);
       setSD(rt.mediaEl, [['filter', fExpr], ['blur', `${Math.round(blurPx)}px`], ['opacity', String(+exp.toFixed(3))]], WP);
-      setSD(h, [['--ag-wp-dim-alpha', sDim.toFixed(3)], [`${WP}melt-bg`, meltGrad]]);
+      setSD(rt.rootEl, [['--ag-wp-dim-alpha', sDim.toFixed(3)]]);
+      setSD(rt.dimEl, [['--ag-wp-dim-alpha', sDim.toFixed(3)]]);
+      const convSeatEl = doc.querySelector?.('[data-ag-cs-conv-seat="1"]');
+      if (convSeatEl) setSD(convSeatEl, [['melt-bg', meltGrad]], WP);
       const tintOn = st.adaptiveTint !== false, cp = dna?.chromaProfile;
       const dSeed = dna?.smartComposition?.dualPaletteRaw ? (cp ? { ...dna.smartComposition.dualPaletteRaw, ...cp } : dna.smartComposition.dualPaletteRaw) : { ...(cp || {}), effectiveChroma: dna?.effChroma ?? dna?.meanChroma ?? 0.06, meanChroma: dna?.meanChroma ?? 0.06, p95Chroma: dna?.p95Chroma ?? dna?.meanChroma ?? 0.06, vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb };
       const dp = (vMod?.resolveDualPaletteTokens || cMod.resolveDualPaletteTokens)(dSeed, false), resolvedP = dna?.persona || dp.persona || (vMod?.classifyWallpaperPersona || cMod.classifyWallpaperPersona)(dna, false, dp.isMonochrome);
@@ -183,17 +189,23 @@
     }
 
     function clearCssVarsAndAttrs() {
-      cancelCssBatchRaf(); resetDomCaches(); syncBrandPriorityVars(false, null); rt.varsCssText = '';
+      cancelCssBatchRaf(); resetDomCaches(); syncBrandPriorityVars(false, null); rt.varsCssText = ''; rt.lastPaletteSig = '';
       rm(doc.getElementById?.(VARS_ID));
-      for (const n of [rt.rootEl, rt.stageEl, rt.mediaEl, rt.rawMirrorEl, rt.dimEl]) if (n?.style?.removeProperty) for (const k of ROOT_V) n.style.removeProperty(k);
+      const clr = (n, list) => { if (n?.style?.removeProperty) for (const k of list) n.style.removeProperty(k); };
+      for (const n of [rt.rootEl, rt.stageEl, rt.mediaEl, rt.rawMirrorEl, rt.dimEl]) clr(n, ROOT_V);
       if (rt.rootEl) {
         rt.rootEl.removeAttribute?.(AMB_A);
-        if (rt.rootEl.style?.removeProperty) { for (const k of FOCAL_V) rt.rootEl.style.removeProperty(k); for (const k of AMB_V) rt.rootEl.style.removeProperty(k); }
+        clr(rt.rootEl, FOCAL_V); clr(rt.rootEl, AMB_V);
         const amb = rt.ambientEl || rt.rootEl.querySelector?.('.ag-prism-wp-ambient');
         if (amb?.style) { amb.style.backgroundImage = ''; amb.style.opacity = ''; }
       }
+      clr(doc.querySelector?.('[data-ag-cs-conv-seat="1"]'), SUNK_V);
+      clr(doc.getElementById?.(C.WALLPAPER_PLAQUE_ID || 'ag-prism-wp-plaque'), [`${WP}plaque-left`, `${WP}rim-rgb`]);
+      const shells = doc.querySelectorAll?.('.agy-shell,.agy-inset-shell');
+      if (shells?.length) for (let i = 0; i < shells.length; i++) clr(shells[i], SUNK_V);
+      clr(rt.splitCurtainEl, [`${WP}split-x`]);
       const h = doc.documentElement;
-      if (h?.style?.removeProperty) { for (const k of C.CSS_VARS) h.style.removeProperty(k); for (const k of GLASS_V) h.style.removeProperty(k); }
+      if (h?.style?.removeProperty) { clr(h, C.CSS_VARS); clr(h, GLASS_V); }
       doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
       if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); for (const a of EXTRA_A) h.removeAttribute(a); }
       rt.livingStage?.stopMica?.(true);
@@ -270,18 +282,24 @@
         for (const [k, v] of [['data-testid', 'prism-wp-split-knob'], ['data-prism-ignore', '1'], ['role', 'slider'], ['aria-valuemin', '10'], ['aria-valuemax', '90'], ['aria-valuenow', String(Math.round(rt.splitPct))]]) knob.setAttribute(k, v);
         cur.appendChild(blade); cur.appendChild(knob);
         let drag = false;
+        const syncSplitCss = (pctCss) => {
+          setSD(rt.rootEl, [['split-x', pctCss]], WP); setSD(rt.dimEl, [['split-x', pctCss]], WP);
+          setSD(rt.splitCurtainEl || cur, [['split-x', pctCss]], WP);
+          const shells = doc.querySelectorAll?.('.agy-shell,.agy-inset-shell');
+          if (shells?.length) for (let i = 0; i < shells.length; i++) setSD(shells[i], [['split-x', pctCss]], WP);
+        };
         const onMove = (ev) => {
           if (!drag || rt.destroyed || !rt.splitActive) return;
           const x = Number(ev?.clientX); if (!Number.isFinite(x)) return;
           rt.splitPct = cl((x / Math.max(320, Number(win.innerWidth) || 1280)) * 100, 10, 90, 50);
           knob.setAttribute('aria-valuenow', String(Math.round(rt.splitPct)));
-          setSD(h, [['split-x', `${rt.splitPct.toFixed(2)}%`]], WP);
+          syncSplitCss(`${rt.splitPct.toFixed(2)}%`);
         };
         const bind = (on) => { const fn = on ? win.addEventListener : win.removeEventListener; try { fn?.call(win, 'pointermove', onMove); fn?.call(win, 'pointerup', onUp); fn?.call(win, 'pointercancel', onUp); } catch {} };
         const onUp = () => { if (drag) { drag = false; bind(false); } };
         rt.stopSplitDrag = () => { drag = false; bind(false); };
         knob.addEventListener('pointerdown', (ev) => { ev.preventDefault?.(); ev.stopPropagation?.(); drag = true; bind(true); });
-        doc.body.appendChild(cur); rt.splitCurtainEl = cur;
+        doc.body.appendChild(cur); rt.splitCurtainEl = cur; syncSplitCss(`${rt.splitPct.toFixed(2)}%`);
       }
       if (rt.rootEl && rt.mediaTag === 'IMG' && rt.mediaEl?.src && !rt.rawMirrorEl) {
         const m = mkOwn(doc.createElement('img'));
