@@ -246,7 +246,25 @@ export function createProxyFetch(options = {}) {
     return fetchViaProxy(urlStr, init, proxyInfo, options);
   };
 
+  const resolveProxyMode = async () => {
+    syncEpoch();
+    const callerCfg = getConfig ? getConfig() : config;
+    const callerExtracted = extractConfiguredProxy(callerCfg);
+    if (callerExtracted.disabled) return 'direct';
+    if (callerCfg && (callerCfg.proxyMode === 'auto' || callerCfg.proxyMode === 'custom' || callerCfg.proxyMode === 'direct')) {
+      return callerCfg.proxyMode;
+    }
+    const diskCfg = await diskConfigLoader.get();
+    const diskExtracted = extractConfiguredProxy(diskCfg);
+    if (diskExtracted.disabled) return 'direct';
+    if (diskCfg && (diskCfg.proxyMode === 'auto' || diskCfg.proxyMode === 'custom' || diskCfg.proxyMode === 'direct')) {
+      return diskCfg.proxyMode;
+    }
+    return diskExtracted.proxy ? 'custom' : 'auto';
+  };
+
   proxyFetch.resolveProxyForUrl = resolveProxyForUrl;
+  proxyFetch.resolveProxyMode = resolveProxyMode;
   proxyFetch.clearCache = () => {
     observedEpoch = globalProxyCacheEpoch;
     osProxyLoader.clear();

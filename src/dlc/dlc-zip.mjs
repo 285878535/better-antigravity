@@ -243,10 +243,15 @@ export async function safeTrustedFetch(rawUrl, opts = {}, rc = 0) {
   const proxyInfo = !hasCustomFetch && typeof proxyFetch.resolveProxyForUrl === 'function'
     ? await proxyFetch.resolveProxyForUrl(rawUrl, sig)
     : null;
+  const proxyMode = opts.proxyMode
+    || (!hasCustomFetch && typeof proxyFetch.resolveProxyMode === 'function' ? await proxyFetch.resolveProxyMode(rawUrl, sig) : undefined);
   const sf = await verifyOutboundUrlSafety(rawUrl, {
     dnsLookup: opts.dnsLookup,
     skipDnsLookup: !!opts.skipDnsLookup,
     allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxyInfo),
+    ...(!proxyInfo && proxyMode ? { proxyMode } : {}),
+    networkInterfacesFn: opts.networkInterfacesFn,
+    platform: opts.platform,
   });
   if (!sf?.ok || sf.loopback) throw new Error('blocked_outbound_url');
   const res = await fetchFn(rawUrl, { method: 'GET', headers: opts.headers || { 'User-Agent': UA }, ...(sig ? { signal: sig } : {}), redirect: 'manual' });

@@ -527,7 +527,7 @@ export async function fetchViaProxy(urlStr, init = {}, proxyInfo, opts = {}) {
   if (opts.allowInsecureHttp === false && target.protocol === 'http:' && !isExplicitLoopbackHost(targetHost)) {
     throw new Error('Plain HTTP requires allowInsecureHttp');
   }
-  if (opts.allowPrivateIp === false && !isExplicitLoopbackHost(targetHost) && net.isIP(targetHost) && isPrivateOrReservedIp(targetHost)) {
+  if (!isExplicitLoopbackHost(targetHost) && net.isIP(targetHost) && (isClashFakeIp(targetHost) || (opts.allowPrivateIp === false && isPrivateOrReservedIp(targetHost)))) {
     throw new Error('Blocked target host for proxy request (SSRF protection)');
   }
 
@@ -601,8 +601,11 @@ export async function fetchPinnedDirect(targetUrl, init = {}, pinnedIp, opts = {
   }
   const cleanIp = String(pinnedIp || '').replace(/^\[|\]$/g, '').trim();
   if (!cleanIp || net.isIP(cleanIp) === 0) throw new Error('Invalid pinned IP address');
-  if (isBlockedSsrfHost(cleanIp)) throw new Error('Blocked target host (SSRF)');
-  if (opts.allowPrivateIp === false && !isExplicitLoopbackHost(targetHost) && isPrivateOrReservedIp(cleanIp)) {
+  if (isBlockedSsrfHost(cleanIp) || (net.isIP(targetHost) !== 0 && isClashFakeIp(targetHost))) {
+    throw new Error('Blocked target host (SSRF)');
+  }
+  const tunFakeIpOk = opts.allowTunFakeIp === true && net.isIP(targetHost) === 0 && isClashFakeIp(cleanIp);
+  if (opts.allowPrivateIp === false && !isExplicitLoopbackHost(targetHost) && isPrivateOrReservedIp(cleanIp) && !tunFakeIpOk) {
     throw new Error('Blocked target host (SSRF)');
   }
 

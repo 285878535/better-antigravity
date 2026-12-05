@@ -7,6 +7,7 @@ import path from 'node:path';
 import { assertNoSymlink, atomicWriteFileExclusiveSync, isExplicitLoopbackHost } from '../security/net-guard.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { createProxyFetch, fetchViaProxy, redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
+import { readNetworkProxyForFetchAsync } from './network-proxy-store.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 
 const BINDINGS = ['thought', 'suggester', 'promptEnhancer'];
@@ -87,7 +88,7 @@ export function profileFailure(result, opts = {}) {
   const baseHuman = formatDockHumanError(humanCode, { status: result.status }, opts.locale);
   const detail = typeof result.error === 'string' ? result.error.trim() : '';
   const attachDetail = Boolean(
-    detail && (code.startsWith('http_') || code === 'invalid_response' || result.reason === 'http_requires_opt_in')
+    detail && (code.startsWith('http_') || code === 'invalid_response' || result.reason === 'http_requires_opt_in' || /fake-ip-filter/i.test(detail))
   );
   const humanError = attachDetail
     ? { ...baseHuman, why: `${baseHuman.why} (${detail})`, message: `${baseHuman.what} ${baseHuman.why} (${detail}) ${baseHuman.action}` }
@@ -305,6 +306,24 @@ export async function resolveConfiguredProxy(url, opts = {}) {
   const pf = typeof opts.proxyFetch === 'function' ? opts.proxyFetch : createConfiguredProxyFetch(opts);
   if (typeof pf.resolveProxyForUrl === 'function') return pf.resolveProxyForUrl(url, opts.signal);
   return null;
+}
+
+export async function resolveConfiguredProxyMode(opts = {}) {
+  if (opts.proxyMode === 'auto' || opts.proxyMode === 'custom' || opts.proxyMode === 'direct') return opts.proxyMode;
+  const cfg = typeof opts.getConfig === 'function' ? opts.getConfig() : opts.proxyConfig;
+  if (cfg?.proxyMode === 'direct' || cfg?.thoughtProxyEnabled === false) return 'direct';
+  if (cfg?.proxyMode === 'auto' || cfg?.proxyMode === 'custom') return cfg.proxyMode;
+  if (typeof opts.proxyFetch?.resolveProxyMode === 'function') return opts.proxyFetch.resolveProxyMode();
+  const disk = await readNetworkProxyForFetchAsync({
+    proxyConfigFile: opts.proxyConfigFile,
+    thoughtConfigFile: opts.thoughtConfigFile,
+    configDir: opts.configDir,
+    legacyConfigDir: opts.legacyConfigDir,
+    readFileFn: opts.readFileFn,
+  }).catch(() => null);
+  if (disk?.proxyMode === 'direct' || disk?.thoughtProxyEnabled === false) return 'direct';
+  if (disk?.proxyMode === 'auto' || disk?.proxyMode === 'custom') return disk.proxyMode;
+  return disk?.customProxyUrl || disk?.thoughtProxyUrl ? 'custom' : 'auto';
 }
 
 export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts = {}) {

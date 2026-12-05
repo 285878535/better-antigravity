@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 export const BLOCKED_AI_PORTS = new Set([
@@ -60,6 +61,84 @@ export function isClashFakeIp(rawIp) {
   }
   const v4 = parseIpv4Octets(ip);
   return Boolean(v4 && v4[0] === 198 && (v4[1] === 18 || v4[1] === 19));
+}
+
+const DARWIN_TUN_IFACE_RE = /^(?:utun\d*|ipsec\d*|ppp\d*|tun\d*|tap\d*|wg\d*)$/i;
+const LINUX_TUN_IFACE_RE = /^(?:tun\d*|tap\d*|wg\d*|mihomo[a-z0-9_-]*|utun\d*|tailscale\d*|clash[a-z0-9_-]*|sing-?box[a-z0-9_-]*)$/i;
+const WIN_PHYSICAL_IFACE_RE = /\b(?:ethernet|wi-fi|wlan|bluetooth|loopback|teredo|isatap|vethernet|vmware|virtualbox|hyper-v)\b|以太网|无线|本地连接/i;
+const WIN_TUN_IFACE_RE = /\b(?:wintun|clash|mihomo|meta|surge|sing-box|singbox|shadowrocket|nekoray|v2ray|xray|tun|tap|tailscale|wireguard)\b/i;
+const NON_WIN_PHYSICAL_IFACE_RE = /^(?:lo\d*|eth\d+|en\d+|ens\d+|enp\d+\S*|eno\d+|em\d+|wlan\d+|wlp\d+\S*|awdl\d+|llw\d+|bridge\d+|anpi\d+|ap\d+|gif\d+|stf\d+|docker\d+|veth\S*|br-\S+|virbr\S*|vmnet\d+|vboxnet\d+)$/i;
+
+function isFakeIpV4Octets(v4) {
+  return Boolean(v4 && v4[0] === 198 && (v4[1] === 18 || v4[1] === 19));
+}
+
+function isLinkLocalOrUnspecifiedAddr(rawAddr) {
+  let ip = String(rawAddr || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
+  const v4 = parseIpv4Octets(ip);
+  if (v4) return v4[0] === 0 || v4[0] === 127 || (v4[0] === 169 && v4[1] === 254);
+  if (ip.includes(':')) {
+    const h = parseIpv6Hextets(ip);
+    if (!h) return true;
+    if (h.every((x) => x === 0)) return true;
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0 && h[7] === 1) return true;
+    if ((h[0] & 0xffc0) === 0xfe80) return true;
+    return false;
+  }
+  return true;
+}
+
+export function isPublicDomainHost(rawHost) {
+  const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || net.isIP(host) !== 0) return false;
+  if (isExplicitLoopbackHost(host) || isBlockedSsrfHost(host)) return false;
+  if (!host.includes('.')) return false;
+  if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.arpa') || host.endsWith('.localhost')) {
+    return false;
+  }
+  const labels = host.split('.');
+  return labels.length >= 2 && labels.every((label) => label.length > 0 && label.length <= 63);
+}
+
+/**
+ * 零权限只读检测是否存在活跃 TUN/VPN 虚拟网卡特征（仅读取 os.networkInterfaces，绝不启动外部子进程）。
+ */
+export function detectActiveTunInterface(opts = {}) {
+  const platform = opts.platform || process.platform;
+  const getIfaces = typeof opts.networkInterfacesFn === 'function' ? opts.networkInterfacesFn : os.networkInterfaces;
+  let ifaces;
+  try {
+    ifaces = getIfaces();
+  } catch {
+    return false;
+  }
+  if (!ifaces || typeof ifaces !== 'object') return false;
+
+  for (const [rawName, entries] of Object.entries(ifaces)) {
+    if (!Array.isArray(entries) || entries.length === 0) continue;
+    const ifName = String(rawName || '').trim();
+    if (!ifName) continue;
+    const activeAddrs = entries.filter((item) => item && item.internal !== true && typeof item.address === 'string' && item.address.trim());
+    if (activeAddrs.length === 0) continue;
+
+    if (activeAddrs.some((item) => isClashFakeIp(item.address))) {
+      return true;
+    }
+    if (!activeAddrs.some((item) => !isLinkLocalOrUnspecifiedAddr(item.address))) {
+      continue;
+    }
+    if (platform === 'win32') {
+      if (!WIN_PHYSICAL_IFACE_RE.test(ifName) && WIN_TUN_IFACE_RE.test(ifName)) return true;
+    } else if (platform === 'darwin') {
+      if (!NON_WIN_PHYSICAL_IFACE_RE.test(ifName) && DARWIN_TUN_IFACE_RE.test(ifName)) return true;
+    } else if (!NON_WIN_PHYSICAL_IFACE_RE.test(ifName) && LINUX_TUN_IFACE_RE.test(ifName)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function parseIpv6Hextets(raw) {
@@ -238,8 +317,13 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
     return { ok: true, host, loopback: true };
   }
 
-  // 非回环 IP 字面量：拒绝私有/保留地址段（除非显式配置 allowPrivateIp）
+  // 非回环 IP 字面量：永远拦截 198.18.0.0/15 字面 IP；其余私有/保留地址段拒绝（除非显式配置 allowPrivateIp）
   if (net.isIP(host) !== 0) {
+    const h6 = host.includes(':') ? parseIpv6Hextets(host) : null;
+    const embFake = h6 ? isFakeIpV4Octets(extractEmbeddedIpv4FromIpv6(h6)) : false;
+    if (isClashFakeIp(host) || embFake) {
+      throw new Error('Blocked private or reserved IP address (SSRF protection)');
+    }
     if (isPrivateOrReservedIp(host) && !opts.allowPrivateIp) {
       throw new Error('Blocked private or reserved IP address (SSRF protection)');
     }
@@ -276,18 +360,50 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
   }
 
   const allowFakeIp = Boolean(opts.allowProxyFakeIp ?? opts.allowUnresolvedForProxy);
-  const usableAddresses = [];
+  const canProbeTunFakeIp =
+    !allowFakeIp &&
+    (opts.allowTunFakeIp === true || (opts.proxyMode === 'auto' && opts.allowTunFakeIp !== false)) &&
+    isPublicDomainHost(host);
+  let tunChecked = false;
+  let tunActive = false;
+  const isTunActive = () => {
+    if (!tunChecked) {
+      tunChecked = true;
+      tunActive = canProbeTunFakeIp && detectActiveTunInterface({
+        networkInterfacesFn: opts.networkInterfacesFn,
+        platform: opts.platform,
+      });
+    }
+    return tunActive;
+  };
+
+  const publicAddresses = [];
+  const fakeIpAddresses = [];
   for (const ip of addresses) {
     if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) {
-      if (allowFakeIp && isClashFakeIp(ip)) continue;
+      if (isClashFakeIp(ip)) {
+        if (allowFakeIp) continue;
+        if (isTunActive()) {
+          fakeIpAddresses.push(ip);
+          continue;
+        }
+        throw new Error(
+          `Blocked DNS-resolved private/loopback/metadata IP for ${host} (SSRF / DNS Rebinding protection). ` +
+          `Detected Fake-IP (198.18.0.0/15) without an active proxy or detected TUN adapter: ` +
+          `for pure TUN / Fake-IP mode, switch Proxy Mode to Custom with your proxy port or add "${host}" to fake-ip-filter.`
+        );
+      }
       throw new Error(`Blocked DNS-resolved private/loopback/metadata IP for ${host} (SSRF / DNS Rebinding protection)`);
     }
-    usableAddresses.push(ip);
+    publicAddresses.push(ip);
   }
-  if (usableAddresses.length === 0) {
-    return { ok: true, host, unresolvedForProxy: true, fakeIpForProxy: true };
+  if (publicAddresses.length > 0) {
+    return { ok: true, host, resolvedAddresses: publicAddresses };
   }
-  return { ok: true, host, resolvedAddresses: usableAddresses };
+  if (fakeIpAddresses.length > 0) {
+    return { ok: true, host, resolvedAddresses: fakeIpAddresses, tunFakeIp: true };
+  }
+  return { ok: true, host, unresolvedForProxy: true, fakeIpForProxy: true };
 }
 
 const DARWIN_SYSTEM_ROOT_SYMLINKS = new Map([

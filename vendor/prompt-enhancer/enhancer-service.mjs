@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLlmProfilesService, validateOutboundProfileUrl } from '../../src/daemon/llm-profiles-service.mjs';
-import { cleanProfileInput, parseModels, requestModelsViaProxy, resolveConfiguredProxy } from '../../src/daemon/llm-profiles-ops.mjs';
+import { cleanProfileInput, parseModels, requestModelsViaProxy, resolveConfiguredProxy, resolveConfiguredProxyMode } from '../../src/daemon/llm-profiles-ops.mjs';
 import { assertNoSymlink, atomicWriteFileExclusiveSync, BLOCKED_AI_PORTS, isBlockedSsrfHost, isClashFakeIp, isExplicitLoopbackHost, isPrivateOrReservedIp, verifyOutboundUrlSafety } from '../../src/security/net-guard.mjs';
 import { createProxyFetch } from '../../sidecars/daemon/proxy-fetch.mjs';
 import {
@@ -69,6 +69,10 @@ export class PromptEnhancerService {
     this._fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : null;
     this._requestImpl = typeof o.requestImpl === 'function' ? o.requestImpl : null;
     this._dnsLookup = typeof o.dnsLookup === 'function' ? o.dnsLookup : null;
+    this._networkInterfacesFn = typeof o.networkInterfacesFn === 'function' ? o.networkInterfacesFn : null;
+    this._env = o.env || null;
+    this._platform = o.platform || null;
+    this._execFileAsyncFn = typeof o.execFileAsyncFn === 'function' ? o.execFileAsyncFn : null;
     this._proxyResolver = o.proxyResolver || null;
     this._proxyFetch = typeof o.proxyFetch === 'function' ? o.proxyFetch : null;
     this._getEnabled = typeof o.getEnabled === 'function' ? o.getEnabled : null;
@@ -174,16 +178,39 @@ export class PromptEnhancerService {
 
     const t0 = performance.now(); let proxy = null;
     try {
-      const pOpts = { configDir: this.configDir, legacyConfigDir: this.legacyConfigDir, proxyResolver: this._proxyResolver || undefined, proxyFetch: this._proxyFetch || undefined, dnsLookup, signal: ctl.signal, env: opts.env, platform: opts.platform, tlsOptions: opts.tlsOptions, maxResponseBytes: maxBytes };
+      const pOpts = {
+        configDir: this.configDir,
+        legacyConfigDir: this.legacyConfigDir,
+        proxyResolver: this._proxyResolver || undefined,
+        proxyFetch: this._proxyFetch || undefined,
+        dnsLookup,
+        signal: ctl.signal,
+        env: opts.env ?? this._env ?? undefined,
+        platform: opts.platform ?? this._platform ?? undefined,
+        execFileAsyncFn: opts.execFileAsyncFn ?? this._execFileAsyncFn ?? undefined,
+        tlsOptions: opts.tlsOptions,
+        maxResponseBytes: maxBytes,
+      };
       const useProxy = profile?.useProxy !== false;
       proxy = !customFetch && !customReq && useProxy ? await resolveConfiguredProxy(cleanUrl, pOpts) : null;
+      const effectiveProxyMode = !useProxy ? 'direct' : await resolveConfiguredProxyMode(pOpts);
       const opaque = !customFetch && !customReq && useProxy && this._proxyFetch && typeof this._proxyFetch.resolveProxyForUrl !== 'function';
       if ((proxy || opaque) && (isExplicitLoopbackHost(host) || (net.isIP(host) && isPrivateOrReservedIp(host)))) {
         this._log('outbound-blocked', 'Blocked proxy target (SSRF protection)', secrets, proxy);
         return blk('ssrf_blocked', 'Blocked proxy target (SSRF protection)');
       }
       let safety;
-      try { safety = await validateOutboundProfileUrl(cleanUrl, { dnsLookup, skipDnsLookup: Boolean(opts.skipDnsLookup), allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxy), allowInsecureHttp: allowHttp }); }
+      try {
+        safety = await validateOutboundProfileUrl(cleanUrl, {
+          dnsLookup,
+          skipDnsLookup: Boolean(opts.skipDnsLookup),
+          allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxy),
+          proxyMode: effectiveProxyMode,
+          networkInterfacesFn: opts.networkInterfacesFn || this._networkInterfacesFn || undefined,
+          platform: opts.platform ?? this._platform ?? undefined,
+          allowInsecureHttp: allowHttp,
+        });
+      }
       catch (e) { const out = blkErr(e, proxy, true); this._log('outbound-blocked', out.error, secrets, proxy); return out; }
 
       const addrs = (Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses : []).map((a) => String(a || '').trim().replace(/^\[|\]$/g, '')).filter(Boolean);
