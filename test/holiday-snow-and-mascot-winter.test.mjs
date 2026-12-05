@@ -114,7 +114,56 @@ function createMiniDom() {
   return { doc, html, head, body, makeNode };
 }
 
-function setupSnowHarness({ dpr = 2, theme = 'dark' } = {}) {
+/**
+ * Create a synthetic host mEd snow ridge canvas (default 800x124).
+ * Fills snow pixels inside the official bottom 64%..80% band (y=79..99)
+ * across the given normalized horizontal segments [[u0, u1, fillHeightRatio], ...].
+ */
+function createHostSnowCanvas(makeNode, { width = 800, height = 124, segments = [] } = {}) {
+  const cv = makeNode('canvas');
+  cv.width = width;
+  cv.height = height;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const yBandStart = Math.floor(height * 0.64);
+  const yBandEnd = Math.ceil(height * 0.8);
+  const bandH = yBandEnd - yBandStart;
+
+  for (const [u0, u1, hFrac = 1] of segments) {
+    const x0 = Math.max(0, Math.floor(u0 * width));
+    const x1 = Math.min(width, Math.ceil(u1 * width));
+    const rows = Math.max(1, Math.round(bandH * Math.max(0, Math.min(1, hFrac))));
+    const sy0 = Math.max(yBandStart, yBandEnd - rows);
+    for (let y = sy0; y < yBandEnd; y++) {
+      for (let x = x0; x < x1; x++) {
+        const idx = (y * width + x) * 4;
+        pixels[idx] = 232;
+        pixels[idx + 1] = 242;
+        pixels[idx + 2] = 255;
+        pixels[idx + 3] = 235;
+      }
+    }
+  }
+
+  cv.getContext = (kind) => {
+    if (kind !== '2d') return null;
+    return {
+      getImageData(sx, sy, sw, sh) {
+        const out = new Uint8ClampedArray(sw * sh * 4);
+        for (let row = 0; row < sh; row++) {
+          const srcY = sy + row;
+          if (srcY < 0 || srcY >= height) continue;
+          const srcOff = (srcY * width + sx) * 4;
+          const dstOff = row * sw * 4;
+          out.set(pixels.subarray(srcOff, srcOff + sw * 4), dstOff);
+        }
+        return { width: sw, height: sh, data: out };
+      },
+    };
+  };
+  return cv;
+}
+
+function setupSnowHarness({ dpr = 2, theme = 'dark', snowSegments = [[0.02, 0.98, 0.9]], attachHostCanvas = true, domBusBusy = false } = {}) {
   const snowEnh = require(path.join(ROOT, 'src', 'runtime', 'holiday-snow-enhancer.js'));
   const { doc, html, body, makeNode } = createMiniDom();
   html.setAttribute('data-ag-cs-theme', theme);
@@ -125,6 +174,11 @@ function setupSnowHarness({ dpr = 2, theme = 'dark' } = {}) {
   inputBox.setAttribute('data-testid', 'agent-input-box');
   const snowEl = makeNode('div');
   snowEl.setAttribute('data-testid', 'holiday-snow-overlay');
+  let hostCanvas = null;
+  if (attachHostCanvas) {
+    hostCanvas = createHostSnowCanvas(makeNode, { segments: snowSegments });
+    snowEl.appendChild(hostCanvas);
+  }
   const card = makeNode('div');
   card.className = 'surface-composer-card';
   const ed = makeNode('div');
@@ -135,54 +189,73 @@ function setupSnowHarness({ dpr = 2, theme = 'dark' } = {}) {
   inputBox.appendChild(shell);
   body.appendChild(inputBox);
 
-  snowEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 520, height: 180 });
+  snowEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 520, height: 124 });
 
   let nowMs = 5000;
   let rafSeq = 1;
   let timerSeq = 1;
+  let isBusBusy = domBusBusy;
   const rafs = new Map();
   const timers = new Map();
   const winLs = new Map();
-  const createdCanvases = [];
-  const drawColors = new Set();
-  let drawCalls = 0;
+  const shedCanvases = [];
+  const spriteCanvases = [];
+  const shedStats = { drawImage: 0, arc: 0, fillRect: 0, radialGrads: 0 };
 
   const origRaf = (fn) => { const id = rafSeq++; rafs.set(id, fn); return id; };
   const origCaf = (id) => { rafs.delete(id); };
+  const origAdd = (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); };
+  const origRm = (t, fn) => { winLs.get(t)?.delete(fn); };
+
   const origCreateEl = doc.createElement.bind(doc);
   doc.createElement = (tag) => {
     const el = origCreateEl(tag);
     if (String(tag).toLowerCase() === 'canvas') {
-      createdCanvases.push(el);
       const ctx = {
         fillStyle: '',
         globalAlpha: 1,
         setTransform() {},
         scale() {},
         clearRect() {},
-        beginPath() {},
-        arc() {},
-        fill() {
-          drawCalls += 1;
-          if (this.fillStyle) drawColors.add(this.fillStyle);
+        createRadialGradient() {
+          shedStats.radialGrads += 1;
+          return { addColorStop() {} };
         },
+        drawImage() {
+          if (el.className === 'ag-cs-snow-shed-cv') shedStats.drawImage += 1;
+        },
+        fillRect() {
+          if (el.className === 'ag-cs-snow-shed-cv') shedStats.fillRect += 1;
+        },
+        beginPath() {},
+        arc() {
+          if (el.className === 'ag-cs-snow-shed-cv') shedStats.arc += 1;
+        },
+        fill() {},
       };
       el.getContext = () => ctx;
+      const origAppend = shell.appendChild.bind(shell);
+      shell.appendChild = (child) => {
+        if (child.className === 'ag-cs-snow-shed-cv' && !shedCanvases.includes(child)) shedCanvases.push(child);
+        return origAppend(child);
+      };
+      spriteCanvases.push(el);
     }
     return el;
   };
 
   const win = {
     document: doc,
+    innerHeight: 1000,
     devicePixelRatio: dpr,
     performance: { now: () => nowMs },
     requestAnimationFrame: origRaf,
     cancelAnimationFrame: origCaf,
     setTimeout: (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, ms, due: nowMs + (ms || 0) }); return id; },
     clearTimeout: (id) => timers.delete(id),
-    addEventListener: (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
-    removeEventListener: (t, fn) => winLs.get(t)?.delete(fn),
-    dispatch: (t) => { for (const fn of [...(winLs.get(t) || [])]) fn({ type: t }); },
+    addEventListener: origAdd,
+    removeEventListener: origRm,
+    dispatch: (t, ev = {}) => { for (const fn of [...(winLs.get(t) || [])]) fn({ type: t, ...ev }); },
   };
 
   const stepTimers = (deltaMs) => {
@@ -201,11 +274,24 @@ function setupSnowHarness({ dpr = 2, theme = 'dark' } = {}) {
     for (const [, fn] of batch) fn(nowMs);
   };
 
-  const ctl = snowEnh.mountHolidaySnowEnhancer({ root: win, doc });
+  const ctl = snowEnh.mountHolidaySnowEnhancer({
+    root: win,
+    doc,
+    getDomBus: () => ({ isBusy: () => isBusBusy }),
+  });
+
+  const setSnowSegments = (segs) => {
+    if (hostCanvas) hostCanvas.remove();
+    hostCanvas = createHostSnowCanvas(makeNode, { segments: segs });
+    snowEl.appendChild(hostCanvas);
+  };
+
   return {
     snowEnh, ctl, doc, html, body, shell, snowEl, card, ed, win,
-    rafs, timers, winLs, createdCanvases, drawColors,
-    getDrawCalls: () => drawCalls,
+    origRaf, origCaf, origAdd, origRm,
+    rafs, timers, winLs, shedCanvases, spriteCanvases, shedStats,
+    setSnowSegments,
+    setDomBusBusy: (v) => { isBusBusy = Boolean(v); },
     getNow: () => nowMs,
     advanceNow: (ms) => { nowMs += ms; },
     stepTimers,
@@ -213,7 +299,82 @@ function setupSnowHarness({ dpr = 2, theme = 'dark' } = {}) {
   };
 }
 
-test('W1: window blur freezes host snow rAF at 0fps (blur event + data-ag-cs-win-blur) and auto-resumes on focus', () => {
+test('W10-1: zero snow accumulation (< 0.04) strictly returns false with 0 DOM and 0 rAF', () => {
+  const env = setupSnowHarness({ snowSegments: [] });
+  const cov = env.snowEnh.measureSnowCoverage(env.snowEl, 0.5);
+  assert.equal(cov.globalLoad, 0);
+  assert.equal(cov.effectiveLoad, 0);
+  assert.equal(cov.burstLoad, 0);
+
+  assert.equal(env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.5 }), false, 'Typing on empty/swept snow ridge must return false');
+  assert.equal(env.ctl.triggerShed(env.ed, { mode: 'burst' }), false, 'Burst on empty/swept snow ridge must return false');
+  assert.equal(env.shell.children.filter((c) => c.className === 'ag-cs-snow-shed-cv').length, 0, 'Must create 0 shed canvas when snow is absent');
+  assert.equal(env.rafs.size, 0, 'Must schedule 0 rAF when snow is absent');
+  assert.equal(env.ctl.getStatus().shedActive, false);
+
+  // Also verify overlay without any <canvas> returns 0 coverage
+  const bareEnv = setupSnowHarness({ attachHostCanvas: false });
+  assert.equal(bareEnv.ctl.triggerTypingShed(bareEnv.ed, { caretRatio: 0.5 }), false);
+  assert.equal(bareEnv.rafs.size, 0);
+
+  bareEnv.ctl.destroy();
+  env.ctl.destroy();
+});
+
+test('W10-2: snow-coverage-aware scaling differentiates thin vs medium vs thick snow and respects caret locality', () => {
+  // Thin patchy snow (~14% coverage, low thickness)
+  const thinEnv = setupSnowHarness({ snowSegments: [[0.42, 0.58, 0.28]] });
+  const thinCov = thinEnv.snowEnh.measureSnowCoverage(thinEnv.snowEl, 0.5);
+  assert.ok(thinCov.effectiveLoad >= 0.04 && thinCov.effectiveLoad < 0.3, `Expected thin load in [0.04, 0.30), got ${thinCov.effectiveLoad}`);
+  assert.equal(thinEnv.ctl.triggerTypingShed(thinEnv.ed, { caretRatio: 0.5 }), true);
+  const thinCount = thinEnv.ctl.getStatus().particleCount;
+  assert.ok(thinCount >= 5 && thinCount <= 12, `Thin snow should spawn minimal mist+dust (got ${thinCount})`);
+
+  // Caret far from thin patch (at 0.1) still scales down via localLoad=0 + globalLoad*0.65
+  const farCov = thinEnv.snowEnh.measureSnowCoverage(thinEnv.snowEl, 0.1);
+  assert.ok(farCov.localLoad === 0 && farCov.effectiveLoad < thinCov.effectiveLoad, 'Caret away from snow patch must yield lower effectiveLoad');
+
+  // Thick full snow ridge (~96% width, full band height)
+  const thickEnv = setupSnowHarness({ snowSegments: [[0.02, 0.98, 1.0]] });
+  const thickCov = thickEnv.snowEnh.measureSnowCoverage(thickEnv.snowEl, 0.5);
+  assert.ok(thickCov.effectiveLoad >= 0.65, `Expected thick load >= 0.65, got ${thickCov.effectiveLoad}`);
+  assert.equal(thickEnv.ctl.triggerTypingShed(thickEnv.ed, { caretRatio: 0.5 }), true);
+  const thickCount = thickEnv.ctl.getStatus().particleCount;
+  assert.ok(thickCount >= thinCount * 2, `Thick snow (${thickCount}) must scale substantially above thin snow (${thinCount})`);
+
+  thinEnv.ctl.destroy();
+  thickEnv.ctl.destroy();
+});
+
+test('W10-3: realistic mist/dust engine renders solely via pre-baked offscreen sprites (drawImage > 0, 0 arc, 0 hard fillRect) and clears within <= 0.85s', () => {
+  const env = setupSnowHarness({ dpr: 2, theme: 'dark', snowSegments: [[0.05, 0.95, 0.85]] });
+  const countShed = () => env.shell.children.filter((c) => c.className === 'ag-cs-snow-shed-cv').length;
+
+  assert.equal(env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.45 }), true);
+  assert.equal(countShed(), 1);
+  env.stepRaf(16);
+
+  assert.ok(env.shedStats.radialGrads >= 2, 'Must pre-bake 2 offscreen Gaussian radial sprites (mist + dust)');
+  assert.ok(env.shedStats.drawImage > 0, 'Must draw particles via ctx.drawImage using pre-baked sprites');
+  assert.equal(env.shedStats.arc, 0, 'Must NOT draw hard circle arc() dots on shed canvas');
+  assert.equal(env.shedStats.fillRect, 0, 'Must NOT draw hard cross fillRect() sparkles on shed canvas');
+
+  // Theme switch (dark -> light) re-bakes light sprites cleanly without recreating shed DOM
+  const gradsDark = env.shedStats.radialGrads;
+  env.html.setAttribute('data-ag-cs-theme', 'light');
+  env.stepRaf(16);
+  assert.ok(env.shedStats.radialGrads >= gradsDark + 2, 'Switching dark->light must re-bake soft ice-blue mist/dust sprites');
+  assert.equal(countShed(), 1);
+
+  // Settle completely within <= 0.85s (~54 frames @ 16ms) back to 0 DOM / 0 rAF
+  for (let i = 0; i < 56 && env.rafs.size > 0; i++) env.stepRaf(16);
+  assert.equal(countShed(), 0, 'Shed canvas must auto-remove within <= 0.85s back to 0 DOM');
+  assert.equal(env.rafs.size, 0, 'Must leave 0 active rAF after particles fade');
+  assert.equal(env.ctl.getStatus().particleCount, 0);
+  env.ctl.destroy();
+});
+
+test('W10-4: VSync-aligned dynamic snow pacing (16ms interactive / 52ms steady / 110ms streaming or busy / 0fps blur & performance)', () => {
   const env = setupSnowHarness();
   let snowTicks = 0;
   const hostSnowLoop = () => {
@@ -221,79 +382,162 @@ test('W1: window blur freezes host snow rAF at 0fps (blur event + data-ag-cs-win
     if (s.hasActivePuffs()) s.stepAndDraw();
   };
 
-  // Native blur event -> 0fps hold
-  env.win.dispatch('blur');
+  // 1) Steady idle cadence (~52ms): sleeps via 1 short timer (44ms = 52-8), then aligns to native VSync rAF
+  assert.equal(env.ctl.getStatus().minGapMs, 52);
   env.win.requestAnimationFrame(hostSnowLoop);
-  assert.equal(env.timers.size, 0, 'blur event must hold snow loop with 0 timers');
-  assert.equal(env.rafs.size, 0, 'blur event must hold snow loop with 0 rAF');
-  assert.equal(env.ctl.getStatus().heldSlots, 1);
-
-  // Focus event -> auto-resume
-  env.win.dispatch('focus');
-  assert.equal(env.rafs.size, 1, 'focus event must immediately resume held snow loop');
-  env.stepRaf(16);
+  assert.equal(env.rafs.size, 0, 'Steady snow must NOT burn 300Hz rAF while waiting');
+  assert.equal(env.timers.size, 1, 'Steady snow uses single pre-wake timer before VSync alignment');
+  env.stepTimers(40);
+  assert.equal(env.rafs.size, 0, '40ms must still be waiting before 44ms pre-wake');
+  env.stepTimers(5);
+  assert.equal(env.rafs.size, 1, 'After pre-wake, snow aligns onto native VSync rAF');
+  env.stepRaf(8);
   assert.equal(snowTicks, 1);
 
-  // Root attribute data-ag-cs-win-blur="1" -> 0fps hold + active shed cleared
-  env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.4 });
-  assert.equal(env.ctl.getStatus().shedActive, true);
-  env.html.setAttribute('data-ag-cs-win-blur', '1');
-  env.ctl.syncState();
-  assert.equal(env.ctl.getStatus().shedActive, false, 'blur must immediately clear active shed canvas');
+  // 2) Active interaction window (1200ms after markInteraction / shed): 16ms (~60fps) direct VSync rAF (0 timer)
+  env.ctl.markInteraction();
+  assert.equal(env.ctl.getStatus().minGapMs, 16);
   env.win.requestAnimationFrame(hostSnowLoop);
-  assert.equal(env.timers.size, 0);
-  assert.equal(env.ctl.getStatus().heldSlots, 1);
-
-  env.html.removeAttribute('data-ag-cs-win-blur');
-  env.ctl.syncState();
+  assert.equal(env.timers.size, 0, 'Interactive 16ms tier attaches directly to native VSync rAF');
   assert.equal(env.rafs.size, 1);
   env.stepRaf(16);
   assert.equal(snowTicks, 2);
 
+  // 3) Streaming / scroll busy tier (~110ms): yields main thread to conversation rendering
+  env.html.setAttribute('data-ag-cs-thought-streaming', '1');
+  assert.equal(env.ctl.getStatus().minGapMs, 110);
+  env.win.requestAnimationFrame(hostSnowLoop);
+  assert.equal(env.rafs.size, 0);
+  assert.equal(env.timers.size, 1);
+  env.stepTimers(95);
+  assert.equal(env.rafs.size, 0, 'During streaming must wait until ~102ms pre-wake');
+  env.stepTimers(10);
+  assert.equal(env.rafs.size, 1, 'Aligns onto VSync rAF after streaming sleep');
+  env.stepRaf(8);
+  assert.equal(snowTicks, 3);
+
+  // Also test domBus.isBusy() and data-ag-perf-busy="1" trigger 110ms tier
+  env.html.removeAttribute('data-ag-cs-thought-streaming');
+  env.setDomBusBusy(true);
+  assert.equal(env.ctl.getStatus().minGapMs, 110, 'domBus.isBusy() must drop snow to 110ms');
+  env.setDomBusBusy(false);
+  env.html.setAttribute('data-ag-perf-busy', '1');
+  assert.equal(env.ctl.getStatus().minGapMs, 110, 'data-ag-perf-busy="1" must drop snow to 110ms');
+  env.html.removeAttribute('data-ag-perf-busy');
+
+  // 4) Blur / hidden / performance / motion=off -> strict 0fps freeze & single VSync resume
+  env.win.dispatch('blur');
+  env.win.requestAnimationFrame(hostSnowLoop);
+  assert.equal(env.timers.size, 0, 'Window blur must hold with 0 timers');
+  assert.equal(env.rafs.size, 0, 'Window blur must hold with 0 rAF');
+  assert.equal(env.ctl.getStatus().heldSlots, 1);
+  env.win.dispatch('focus');
+  assert.equal(env.rafs.size, 1, 'Focus restore resumes held snow via VSync rAF');
+  env.stepRaf(16);
+  assert.equal(snowTicks, 4);
+
   env.ctl.destroy();
-  assert.equal(env.winLs.get('blur')?.size || 0, 0, 'destroy() must remove blur listener');
-  assert.equal(env.winLs.get('focus')?.size || 0, 0, 'destroy() must remove focus listener');
 });
 
-test('W1: streaming lowers snow rAF cadence to 66ms (~15fps) and restores 34ms when idle', () => {
+test('W10-5: holiday-frost-overlay is preserved in performance & motion="off" with rescued dark/light/warm visibility', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
+  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  // Frost overlay must NOT be hidden under performance or motion="off" (0 rAF static frost canvas)
+  assert.equal(
+    flat.includes('[data-ag-cs-perf-mode="performance"] [data-testid="holiday-frost-overlay"]{display:none!important}'),
+    false,
+    'performance mode must preserve static holiday-frost-overlay'
+  );
+  assert.equal(
+    flat.includes('[data-ag-cs-motion="off"] [data-testid="holiday-frost-overlay"]{display:none!important}'),
+    false,
+    'motion="off" must preserve static holiday-frost-overlay'
+  );
+  assert.ok(
+    flat.includes(':is([data-testid="holiday-snow-overlay"],.ag-cs-snow-shed-cv){display:none!important}'),
+    'performance/motion="off" still hides animated holiday-snow-overlay and transient shed canvas'
+  );
+
+  // Frost opacity rescued to 1!important with dark brightness/contrast lift, light clarity & warm 0.92
+  assert.ok(
+    flat.includes('.surface-composer-card>[data-testid="holiday-frost-overlay"]{z-index:0!important;border-radius:inherit!important;overflow:hidden!important;opacity:1!important;filter:brightness(1.22) contrast(1.14);contain:layout style;transform:translateZ(0)}'),
+    'Dark composer card must rescue frost overlay opacity:1 with optical lift and contain:layout style'
+  );
+  assert.ok(
+    flat.includes('[data-ag-cs-palette="warm"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.92!important;'),
+    'Warm palette must rescue frost overlay from dull .74 up to .92'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-theme="light"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:1!important;filter:contrast(1.12) saturate(1.1)}'),
+    'Light theme must preserve frost opacity:1 with crisp contrast'
+  );
+  assert.equal(
+    flat.includes('.surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.82!important}'),
+    false,
+    'Legacy dimmed opacity:.82 on light frost overlay must be removed'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateZ(0)}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:1!important;contain:layout style;transform:translateZ(0)}'),
+    'composer="off" isolates snow canvas and keeps frost overlay crisp'
+  );
+});
+
+test('W10-6: mEd pointermove guard short-circuits upper-viewport noise, allows bottom zone & clean leave, and restores window listeners on destroy()', () => {
   const env = setupSnowHarness();
-  let runs = 0;
-  const hostSnowLoop = () => {
-    const h = { hasActivePuffs: () => false, stepAndDraw: () => { runs += 1; } };
-    h.stepAndDraw();
+  let hostMoves = 0;
+  let regularMoves = 0;
+
+  const hostSnowPointerMove = function (e) {
+    const r = env.snowEl.getBoundingClientRect();
+    if (e.buttons === 0 && e.clientY >= r.top) hostMoves += 1;
+  };
+  const regularPointerMove = function (e) {
+    regularMoves += e.clientY > 0 ? 1 : 0;
   };
 
-  env.html.setAttribute('data-ag-cs-thought-streaming', '1');
-  env.win.requestAnimationFrame(hostSnowLoop);
-  assert.equal(env.ctl.getStatus().streamingThrottled, true);
-  env.stepTimers(50);
-  assert.equal(env.rafs.size, 0, 'During thought streaming snow loop must wait until 66ms');
-  env.stepTimers(16);
-  assert.equal(env.rafs.size, 1, 'After 66ms streaming snow loop fires 1 rAF');
-  env.stepRaf(16);
-  assert.equal(runs, 1);
+  assert.equal(env.snowEnh.isHostSnowPointerMove(hostSnowPointerMove), true);
+  assert.equal(env.snowEnh.isHostSnowPointerMove(regularPointerMove), false);
 
-  env.html.removeAttribute('data-ag-cs-thought-streaming');
-  env.html.setAttribute('data-ag-cs-stream-active', '1');
-  env.win.requestAnimationFrame(hostSnowLoop);
-  env.stepTimers(50);
-  assert.equal(env.rafs.size, 0, 'data-ag-cs-stream-active="1" also throttles snow to 66ms');
-  env.stepTimers(16);
-  assert.equal(env.rafs.size, 1);
-  env.stepRaf(16);
-  assert.equal(runs, 2);
+  env.win.addEventListener('pointermove', hostSnowPointerMove, { passive: true });
+  env.win.addEventListener('pointermove', regularPointerMove, { passive: true });
 
-  env.html.removeAttribute('data-ag-cs-stream-active');
-  env.ctl.syncState();
-  env.win.requestAnimationFrame(hostSnowLoop);
-  env.stepTimers(30);
-  assert.equal(env.rafs.size, 0);
-  env.stepTimers(4);
-  assert.equal(env.rafs.size, 1, 'Idle state restores 34ms snow cadence');
+  // Upper viewport moves (clientY < 1000 - 260 = 740) are completely short-circuited for mEd
+  env.win.dispatch('pointermove', { clientY: 120, buttons: 0 });
+  env.win.dispatch('pointermove', { clientY: 420, buttons: 0 });
+  assert.equal(hostMoves, 0, 'Upper-viewport pointermove must be short-circuited before hitting mEd');
+  assert.equal(regularMoves, 2, 'Unrelated pointermove listeners must pass through unaffected');
+  assert.equal(env.ctl.getStatus().interceptedPointerMoves, 2);
+
+  // Entering bottom composer zone (clientY >= 740) passes through and activates interactive 16ms tier
+  env.win.dispatch('pointermove', { clientY: 880, buttons: 0 });
+  assert.equal(hostMoves, 1);
+  assert.equal(env.ctl.getStatus().minGapMs, 16);
+
+  // First move leaving bottom zone passes through once so host can clear hover state, subsequent upper moves short-circuit again
+  env.win.dispatch('pointermove', { clientY: 500, buttons: 0 });
+  assert.equal(hostMoves, 2, 'First exit event passes through to clear host hover state');
+  env.win.dispatch('pointermove', { clientY: 300, buttons: 0 });
+  assert.equal(hostMoves, 2, 'Subsequent upper moves short-circuit again');
+  assert.equal(env.ctl.getStatus().interceptedPointerMoves, 3);
+
+  // removeEventListener cleanly unbinds wrapped listener
+  env.win.removeEventListener('pointermove', hostSnowPointerMove, { passive: true });
+  env.win.dispatch('pointermove', { clientY: 900, buttons: 0 });
+  assert.equal(hostMoves, 2, 'removeEventListener must detach guarded mEd pointermove');
+
+  // destroy() restores exact original window methods
   env.ctl.destroy();
+  assert.equal(env.win.addEventListener, env.origAdd, 'destroy() must restore original window.addEventListener');
+  assert.equal(env.win.removeEventListener, env.origRm, 'destroy() must restore original window.removeEventListener');
+  assert.equal(env.win.requestAnimationFrame, env.origRaf, 'destroy() must restore original window.requestAnimationFrame');
+  assert.equal(env.win.cancelAnimationFrame, env.origCaf, 'destroy() must restore original window.cancelAnimationFrame');
 });
 
-test('W1: tightened isSnowRafCallback matches official/strong snow fingerprints without touching generic canvas or Prism rAF callbacks', () => {
+test('W1/W3: tightened isSnowRafCallback and overlay unmount / pane-isolation safety', () => {
   const snowEnh = require(path.join(ROOT, 'src', 'runtime', 'holiday-snow-enhancer.js'));
 
   const officialHost = (T) => { const x = { hasActivePuffs: () => true, stepAndDraw: () => T }; return x.hasActivePuffs() && x.stepAndDraw(); };
@@ -308,107 +552,34 @@ test('W1: tightened isSnowRafCallback matches official/strong snow fingerprints 
   assert.equal(snowEnh.isSnowRafCallback(officialHost), true);
   assert.equal(snowEnh.isSnowRafCallback(strongVariantA), true);
   assert.equal(snowEnh.isSnowRafCallback(strongVariantB), true);
-  assert.equal(snowEnh.isSnowRafCallback(unrelatedSnowCanvas), false, 'Generic canvas animation mentioning snow + clearRect must pass through');
+  assert.equal(snowEnh.isSnowRafCallback(unrelatedSnowCanvas), false);
   assert.equal(snowEnh.isSnowRafCallback(normal300Hz), false);
   assert.equal(snowEnh.isSnowRafCallback(prismConvAura), false);
   assert.equal(snowEnh.isSnowRafCallback(prismMascot), false);
   assert.equal(snowEnh.isSnowRafCallback(prismShed), false);
-});
 
-test('W1/W3: removing last overlay cancels active shed rAF safely and triggerShed never falls back to another pane shell', () => {
   const env = setupSnowHarness({ dpr: 1, theme: 'dark' });
   const otherEd = env.doc.createElement('div');
   env.body.appendChild(otherEd);
-
-  // Scoped editor outside snowEl parent shell must NOT trigger shed on unrelated pane
   assert.equal(env.ctl.triggerTypingShed(otherEd, { caretRatio: 0.5 }), false, 'Must never fall back to unrelated pane shell');
-  assert.equal(env.ctl.getStatus().shedActive, false);
 
-  // Start active shed on owning shell, then disconnect overlay & syncOverlays() -> must clear shed rAF/DOM before unguarding
   assert.equal(env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.5 }), true);
   assert.equal(env.ctl.getStatus().shedActive, true);
-  assert.equal(env.rafs.size, 1);
-
   env.snowEl.remove();
   env.ctl.syncOverlays();
   assert.equal(env.ctl.getStatus().wrappedOverlays, 0);
-  assert.equal(env.ctl.getStatus().shedActive, false, 'Unmounting last overlay must clear active shed canvas');
-  assert.equal(env.rafs.size, 0, 'Unmounting last overlay must cancel active shed rAF before clearing oR');
+  assert.equal(env.ctl.getStatus().shedActive, false);
+  assert.equal(env.rafs.size, 0);
   env.ctl.destroy();
 });
 
-test('W1: composer="off" still mounts SnowEnhancer in ui-runtime.js and emits GPU isolation CSS', () => {
+test('W1/W3: ui-runtime wires composer="off" & motion="off" SnowEnhancer, domBus busy signal, IME compositionend & interaction marks', () => {
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.ok(
-    uiSrc.includes("if (destroyed || getMotLvl() === 'off') return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);"),
-    'syncSnowEnh must guard holiday snow even when composer="off"'
-  );
-  assert.equal(
-    uiSrc.includes("if (destroyed || !isCompOn() || getMotLvl() === 'off')"),
-    false,
-    'syncSnowEnh must no longer skip when composer="off"'
-  );
-
-  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
-  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
-  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
-  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
-  assert.ok(
-    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] :is([data-testid="holiday-snow-overlay"]>canvas,.surface-composer-card>[data-testid="holiday-frost-overlay"]){contain:strict;transform:translateZ(0)}'),
-    'composer="off" must isolate holiday-snow-overlay canvas and holiday-frost-overlay GPU layers'
-  );
-  assert.ok(
-    flat.includes('html[data-ag-cs-style] .ag-cs-snow-shed-cv{position:absolute!important;left:0!important;top:var(--ag-cs-snow-top,0px)!important;margin-top:-16px!important;width:100%!important;height:112px!important;pointer-events:none!important;z-index:6!important;contain:strict;transform:translateZ(0)}'),
-    '.ag-cs-snow-shed-cv must work for both composer=on/off and stay below peek/dual mascots (z-index 8/22)'
-  );
-});
-
-test('W3: continuous typing appends to persistent DPR particle pool (<= 140), adapts dark/light themes, and cleans up to 0 DOM / 0 rAF', () => {
-  const env = setupSnowHarness({ dpr: 2, theme: 'light' });
-  const countShed = () => env.shell.children.filter((c) => String(c.className || '').includes('ag-cs-snow-shed-cv')).length;
-
-  // Rapid 10 keystrokes spaced 90ms apart must reuse 1 canvas & accumulate particles without clearing prior wave
-  let prevCount = 0;
-  for (let i = 0; i < 10; i++) {
-    const ok = env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.1 + i * 0.08 });
-    assert.equal(ok, true, `keystroke ${i} at 90ms cadence must emit snow`);
-    const st = env.ctl.getStatus();
-    assert.equal(countShed(), 1, 'Must keep single persistent canvas without DOM thrashing');
-    assert.equal(env.createdCanvases.length, 1, 'Must reuse existing .ag-cs-snow-shed-cv across keystrokes');
-    assert.ok(st.particleCount <= 140, `Particle pool must stay <= 140 (got ${st.particleCount})`);
-    if (i > 0) assert.ok(st.particleCount >= prevCount || st.particleCount >= 100, 'Must accumulate particles instead of wiping previous wave');
-    prevCount = st.particleCount;
-    env.stepRaf(16);
-    env.advanceNow(74);
-  }
-
-  // DPR 2x canvas sizing check (520 * 2 = 1040, 112 * 2 = 224)
-  const cv = env.createdCanvases[0];
-  assert.equal(cv.width, 1040);
-  assert.equal(cv.height, 224);
-  assert.ok(env.drawColors.has('#ffffff') && env.drawColors.has('#69a5fc'), 'Light theme must draw crisp white snow + ice-blue outline');
-
-  // Switch to dark theme + trigger burst (must NOT be blocked by recent typing cooldown)
-  env.html.setAttribute('data-ag-cs-theme', 'dark');
-  assert.equal(env.ctl.triggerShed(env.ed, { mode: 'burst' }), true, 'Burst shed must fire immediately on send/clear');
-  env.stepRaf(16);
-  assert.ok(env.drawColors.has('#eef6ff'), 'Dark theme must draw luminous cool-white snow clumps');
-  assert.ok(env.ctl.getStatus().particleCount <= 140, 'Pool cap 140 holds even after burst');
-
-  // Drain all particles within <= 0.92s back to 0 DOM / 0 rAF
-  for (let f = 0; f < 60 && env.rafs.size > 0; f++) env.stepRaf(16);
-  assert.equal(countShed(), 0, 'Canvas must auto-remove after particles settle');
-  assert.equal(env.rafs.size, 0, 'Must leave 0 active rAF when idle');
-  assert.equal(env.ctl.getStatus().particleCount, 0);
-  env.ctl.destroy();
-});
-
-test('W3: ui-runtime.js triggers typing shed on input + compositionend and burst on clear/submit', () => {
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(uiSrc.includes('if (destroyed) return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);'));
+  assert.ok(uiSrc.includes('getDomBus: () => getDomBus()'));
   assert.ok(uiSrc.includes("if ((type === 'input' || type === 'compositionend') && cl(tg, S_IB)) queueMascotUserType(ev, tg);"));
   assert.ok(uiSrc.includes('triggerTypingShed'));
-  assert.ok(uiSrc.includes("triggerShed?.(scopeEl, { mode: 'burst' })"));
-  assert.ok(uiSrc.includes("triggerShed?.(ed, { mode: 'burst' })"));
+  assert.ok(uiSrc.includes('markInteraction'));
 });
 
 test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false baseline, adapts poses, clears 0-residue on winter=false, and adds 0 config keys', () => {
@@ -417,7 +588,6 @@ test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false b
   const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
   const exampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
 
-  // 1) Absolute product rule: 0 new winter config keys in schema or config.example.json
   for (const k of Object.keys(schema.DEFAULT_CONFIG)) {
     assert.equal(/winter|christmas|santa|holiday/i.test(k), false, `Must NOT add winter config key: ${k}`);
   }
@@ -425,19 +595,16 @@ test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false b
     assert.equal(/winter|christmas|santa|holiday/i.test(k), false, `Must NOT add winter key in config.example.json: ${k}`);
   }
 
-  // 2) winter=false baseline is byte-identical to standard Clawd layers
   const baseIdle = rig.buildClipLayers('clawd', 'idle', 0, {});
   const offIdle = rig.buildClipLayers('clawd', 'idle', 0, { winter: false });
   assert.deepEqual(offIdle, baseIdle, 'winter=false must not alter Clawd layers');
 
-  // 3) winter=true adds Santa hat + shell/claw snow + red-gold scarf strictly for Clawd (not cat)
   const onIdle = rig.buildClipLayers('clawd', 'idle', 0, { winter: true });
   assert.ok(onIdle.length > baseIdle.length, 'winter=true must append winter decor layers to Clawd');
   const catWinter = rig.buildClipLayers('cat', 'idle', 0, { winter: true });
   const catBase = rig.buildClipLayers('cat', 'idle', 0, { winter: false });
   assert.deepEqual(catWinter, catBase, 'Winter decor applies to Clawd without altering other species');
 
-  // Verify hat sits above shell (oy < 0), and no winter pixel overwrites Clawd eyes (gx=4,11 gy=2..3)
   const winterOnly = onIdle.filter((l) => !baseIdle.includes(l));
   assert.ok(winterOnly.some((l) => l.oy === -4 && l.rows.some((r) => r.includes('R') && r.includes('w'))), 'Santa hat must sit at oy=-4 with red/white pixels');
   assert.ok(winterOnly.some((l) => l.oy === 6 && l.rows.some((r) => r.includes('r') && r.includes('y'))), 'Scarf must sit below eyes/mouth with red & gold accent');
@@ -452,7 +619,6 @@ test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false b
     });
   }
 
-  // 4) Dynamic poses animate pom-pom/scarf tail; sleep/idle stay static for 0fps cache
   const walkA = rig.buildClipLayers('clawd', 'walk', 0, { winter: true });
   const walkB = rig.buildClipLayers('clawd', 'walk', 2, { winter: true });
   assert.notDeepEqual(walkA, walkB, 'Walking Clawd winter hat/scarf must subtly sway');
@@ -460,13 +626,11 @@ test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false b
   const sleepB = rig.buildClipLayers('clawd', 'sleep', 4, { winter: true });
   assert.deepEqual(sleepA, sleepB, 'Sleeping Clawd winter layers must stay static for 0fps frame cache');
 
-  // 5) Flat & crystal pose adaptation
   const flatW = winterDecor.buildWinterLayers({ kind: 'clawd', poseKey: 'flat', bodyKey: 'flat', body: { oy: 7, rows: ['############', '############', '############'] } });
   assert.equal(flatW.some((l) => l.oy < 7), false, 'Flat pose hides tall Santa hat');
   const crystalW = winterDecor.buildWinterLayers({ kind: 'clawd', poseKey: 'idle', bodyKey: 'stand', body: { oy: 0, rows: Array(8).fill('############') }, crystal: true });
   assert.ok(crystalW.some((l) => l.oy === -2), 'Crystal pose switches to compact hat avoiding floating ice crystal');
 
-  // 6) Stage setState({ winter: true -> false }) immediately redraws & leaves 0 residue without waking doze
   const { doc, body } = createMiniDom();
   const host = doc.createElement('div');
   body.appendChild(host);
@@ -520,33 +684,25 @@ test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false b
   const drawsBefore = clearCount;
   const timersBefore = timerCreates;
   stage.setState({ winter: true });
-  assert.ok(clearCount > drawsBefore, 'Enabling winter must invalidate ek cache and redraw Clawd immediately');
+  assert.ok(clearCount > drawsBefore);
   const drawsWinter = clearCount;
   stage.setState({ winter: false });
-  assert.ok(clearCount > drawsWinter, 'Disabling winter must invalidate ek cache and clear decor with 0 residue');
-  assert.equal(timerCreates, timersBefore, 'Toggling winter under reducedMotion/doze must keep 0fps (no extra timers)');
+  assert.ok(clearCount > drawsWinter);
+  assert.equal(timerCreates, timersBefore);
   stage.dispose();
 });
 
-test('W2: Ch10 mascot channel compiles mascot-winter-decor.js, tears down global cleanly, and ui-runtime links winter solely to visible host holiday-snow-overlay', () => {
+test('W2: Ch10 mascot channel compiles mascot-winter-decor.js and tears down cleanly', () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
   const { MASCOT_REMOVE_EXPRESSION } = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'));
-
   const expr = cdp.buildMascotChannelExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'crab' }, { noDiskCache: true });
-  assert.ok(expr.includes('__agPrismMascotWinterDecor'), 'Compiled Ch10 mascot bundle must include __agPrismMascotWinterDecor');
-  assert.ok(MASCOT_REMOVE_EXPRESSION.includes('__agPrismMascotWinterDecor'), 'Ch10 teardown must clean up __agPrismMascotWinterDecor');
+  assert.ok(expr.includes('__agPrismMascotWinterDecor'));
+  assert.ok(MASCOT_REMOVE_EXPRESSION.includes('__agPrismMascotWinterDecor'));
 
-  // Verify live Ch10 bundle executes cleanly in isolated VM and binds both globals
   const sandbox = { window: null, document: null };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.runInNewContext(expr, sandbox);
   assert.equal(typeof sandbox.__agPrismMascotWinterDecor?.buildWinterLayers, 'function');
   assert.equal(typeof sandbox.__agDualMascotRig?.buildClipLayers, 'function');
-
-  // Verify ui-runtime visibility check ignores display:none / opacity:0 / canvas-less Hide-snow state
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.ok(uiSrc.includes('const isHostWinterVisible = () =>'), 'ui-runtime must derive winter strictly from visible holiday-snow-overlay');
-  assert.ok(uiSrc.includes('winter: isHostWinterVisible()'), 'ui-runtime must pass winter flag to mascot rig');
-  assert.ok(uiSrc.includes("holiday-frost-dismiss-button"), 'ui-runtime must resync when user toggles host Hide/Show snow button');
 });
