@@ -117,7 +117,7 @@ R + '[data-in-flow="0"] ' + K + 'shell{box-shadow:' + V + 'float-shadow),' + V +
 R + '[data-corners="sharp"]{--p2-radius:4px;--p2-cell-r:2px;}',
 R + '[data-corners="soft"]{--p2-radius:16px;--p2-cell-r:7px;}',
 R + '[data-kit="warm-dark"]{' + WARM_KIT + '}',
-R + '[data-theme="light"]{--p2-spot-alpha:0.062;--p2-spot-mid:0.020;--p2-veil-alpha:0.10;--p2-sheen:' + W + '0.56);--p2-cur-glow:0.20;--p2-el-ey:0.36;--p2-el-ex:0.16;--p2-el-hey:0.58;--p2-el-hex:0.30;' +
+R + '[data-theme="light"]{--p2-spot-alpha:0.095;--p2-spot-mid:0.036;--p2-veil-alpha:0.14;--p2-sheen:' + W + '0.56);--p2-cur-glow:0.20;--p2-el-ey:0.36;--p2-el-ex:0.16;--p2-el-hey:0.58;--p2-el-hex:0.30;' +
   elDef(1, '#0369A1', '#0284C7', '#0EA5E9', '#0369A1', 'rgba(2,132,199,0.74)', 'rgba(2,132,199,0.28)', '2,132,199') +
   elDef(6, '#1D4ED8', '#2563EB', '#3B82F6', '#1D4ED8', 'rgba(29,78,216,0.74)', 'rgba(37,99,235,0.30)', '37,99,235') +
   elDef(10, '#B54715', '#D95D24', '#EA6738', '#C2410C', 'rgba(194,65,12,0.74)', 'rgba(217,93,36,0.28)', '217,93,36') +

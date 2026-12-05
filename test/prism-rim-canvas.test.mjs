@@ -685,7 +685,7 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     drainRafs();
     assert.equal(topCv._ctx.ops.some((op) => op[0] === 'stroke'), false, '超出顶外 -340px 时不得绘制');
 
-    // 5) Wave N 浅色极薄珍珠母贝 (Nacreous Pearl) + mono 降权 + 窄光锋半径 (95..130px) + 0-35% 纯白珠光核 + 85% 归零 + <=0.42 透明度
+    // 5) 浅色日间光学水晶棱镜 (Daytime Crystal Prism) + mono 石墨银降权 + 恢复宽光锋半径 (>=200px) + 0-35% 严禁白底画纯白 + 清晰反射透明度 (~0.76*0.58)
     accent = 'mono';
     dark = false;
     topCv._ctx.ops.length = 0;
@@ -693,13 +693,14 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     ctl.onPointerMove({ clientX: 420, clientY: 310, target: composerCard });
     drainRafs();
     const strokeMono = topCv._ctx.ops.find((op) => op[0] === 'stroke');
-    assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.30 * 0.58) < 0.003 && strokeMono[2] <= 0.42, `浅色 mono 反射 aR 应符合珍珠母贝低透明封顶 ~0.174 (<=0.42)，实得 ${strokeMono?.[2]}`);
-    const lightRad = gradStops.find((g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)');
-    assert.ok(lightRad, '浅色珍珠母贝光锋核起点必须为高亮纯白 rgba(255,255,255,.98)');
-    assert.ok(lightRad.args[5] >= 95 && lightRad.args[5] <= 130, `浅色反射光锋半径必须收窄至 95..130px，实得 ${lightRad.args[5]}`);
-    assert.ok(lightRad.stops[1]?.[0] >= 0.33 && lightRad.stops[1]?.[0] <= 0.36 && String(lightRad.stops[1]?.[1]).includes('255,255,255'), '0-35% 必须维持纯白珠光核');
-    assert.ok(lightRad.stops.some(([o, c]) => Math.abs(o - 0.85) < 0.01 && String(c).includes(',0)')), '浅色珍珠母贝必须在 85% 处迅速衰减归零');
-    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('255,255,255'))), '昼光顶部环境光晕应恢复纯白柔光 (255,255,255)');
+    assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.76 * 0.58) < 0.005, `浅色 mono 反射 aR 应为 0.76*0.58 (~0.441)，实得 ${strokeMono?.[2]}`);
+    assert.ok(Math.abs(strokeMono[1] - 1.4) < 0.005, `浅色反射线宽应为 1.4*dpr，实得 ${strokeMono?.[1]}`);
+    const lightRad = gradStops.find((g) => g.kind === 'radial' && g.stops[0]?.[1] === '#334155');
+    assert.ok(lightRad, '浅色 mono 反射光锋起点必须为清晰金属石墨色 #334155，严禁白底画纯白');
+    assert.ok(lightRad.args[5] >= 200, `浅色反射光锋半径必须恢复至 >=200px，实得 ${lightRad.args[5]}`);
+    assert.equal(lightRad.stops.slice(0, 2).some(([, c]) => String(c).includes('255,255,255')), false, '浅色棱镜 0-35% 严禁使用纯白 255,255,255');
+    assert.ok(lightRad.stops.some(([, c]) => c === '#475569') && lightRad.stops.some(([, c]) => c === '#64748B'), '浅色 mono 必须包含 #475569/#64748B 石墨银色阶');
+    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('59,130,246'))), '昼光顶部环境光晕应使用通透冷晶蓝折射微光 (59,130,246)');
     assert.equal(
       gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
       false,
@@ -898,7 +899,7 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     );
     assert.ok(wpDarkRad, '深色壁纸态必须消费 0% rgba(255,255,255,.98) 高光核与完整 4 色宝石光谱');
 
-    // 关闭壁纸后切浅色主题：原生非壁纸浅色主题保留 Nacreous Pearl（0-35% 白珠光核 + 85% 归零 + <=0.42 透明度 + 95..130px 窄半径）
+    // 关闭壁纸后切浅色主题：原生非壁纸浅色主题采用日间光学水晶宝石棱镜（0-35% 禁纯白 + 钴蓝/鸢尾紫/珊瑚红/琥珀金 + 健康透明度与 220px 宽光锋）
     html.removeAttribute('data-ag-prism-wallpaper');
     dark = false;
     const mirrorBox = makeEl(
@@ -914,12 +915,13 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     ctl.onPointerMove({ clientX: 260, clientY: 160, target: mirrorBox });
     drainRafs();
     const nativeLightRad = gradStops.find(
-      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([o]) => Math.abs(o - 0.85) < 0.01)
+      (g) => g.kind === 'radial' && g.stops.some(([, c]) => c === '#2563EB') && g.stops.some(([, c]) => c === '#E11D48')
     );
-    assert.ok(nativeLightRad, '非壁纸浅色主题必须保留 0% rgba(255,255,255,.98) 珠光核与 85% 衰减归零');
-    assert.ok(
-      nativeLightRad.stops[1]?.[0] >= 0.32 && nativeLightRad.stops[1]?.[0] <= 0.36 && nativeLightRad.stops[1]?.[1] === 'rgba(255,255,255,.92)',
-      '非壁纸浅色主题 0-35% 必须维持高亮纯白珠光核'
+    assert.ok(nativeLightRad, '非壁纸浅色主题必须使用清晰日间四色宝石棱镜 (#2563EB -> #7C3AED -> #E11D48 -> #D97706)');
+    assert.equal(
+      nativeLightRad.stops.some(([, c]) => String(c).includes('255,255,255')),
+      false,
+      '非壁纸浅色主题 0-35% 严禁使用白底隐形纯白 255,255,255'
     );
     assert.equal(
       nativeLightRad.stops.some(([, c]) => c === '#22DD99' || c === '#AA44FF'),
@@ -927,12 +929,15 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
       '非壁纸浅色主题不得泄漏壁纸四色光谱'
     );
     const compLightStroke = compCvLight?._ctx?.ops.find((op) => op[0] === 'stroke');
-    assert.ok(compLightStroke && compLightStroke[2] <= 0.42, `非壁纸浅色输入框光锋最大有效透明度必须 <= 0.42，实得 ${compLightStroke?.[2]}`);
+    assert.ok(compLightStroke && compLightStroke[2] >= 0.78 && compLightStroke[2] <= 0.92, `非壁纸浅色输入框光锋不透明度必须清晰可见 (0.78..0.92)，实得 ${compLightStroke?.[2]}`);
     const compLightRadial = compCvLight?._ctx?.ops.find((op) => op[0] === 'radial');
-    assert.ok(compLightRadial && compLightRadial[6] >= 95 && compLightRadial[6] <= 130, `非壁纸浅色输入框光锋半径必须收窄至 95..130px，实得 ${compLightRadial?.[6]}`);
+    assert.ok(compLightRadial && compLightRadial[6] >= 200 && compLightRadial[6] <= 240, `非壁纸浅色输入框光锋半径必须恢复至 200..240px，实得 ${compLightRadial?.[6]}`);
     const mirrorCv = mirrorBox.querySelector('.ag-cs-prism-rim-cv');
     const mirrorStroke = mirrorCv?._ctx?.ops.find((op) => op[0] === 'stroke');
-    assert.ok(mirrorStroke && mirrorStroke[2] <= 0.42, `非壁纸浅色镜面 mirror 有效透明度必须 <= 0.42，实得 ${mirrorStroke?.[2]}`);
+    assert.ok(mirrorStroke && mirrorStroke[2] >= 0.76 && mirrorStroke[2] <= 0.88, `非壁纸浅色镜面 mirror 有效透明度必须清晰可见 (0.76..0.88)，实得 ${mirrorStroke?.[2]}`);
+    assert.ok(Math.abs(mirrorStroke[1] - 1.45) < 0.01, `非壁纸浅色镜面线宽应为 1.45*dpr，实得 ${mirrorStroke?.[1]}`);
+    const mirrorRad = gradStops.find((g) => g.kind === 'radial' && g.stops.some(([, c]) => c === '#2563EB') && g.stops.some(([, c]) => c === '#7C3AED') && !g.stops.some(([, c]) => c === '#E11D48'));
+    assert.ok(mirrorRad && !mirrorRad.stops.some(([, c]) => String(c).includes('255,255,255')), '非壁纸浅色镜面光锋必须使用冷色散日间棱镜，严禁纯白');
     assert.equal(
       gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
       false,
@@ -1187,7 +1192,7 @@ test('Wave S: 暗色壁纸主输入框 3 层水晶棱镜 (4.2*dpr 色散光晕 +
     assert.ok(Math.abs(reflStrokes[0][1] - 1.2 * dpr) < 0.002, `暗色壁纸反射线宽必须为 1.2*dpr (got ${reflStrokes[0][1]})`);
     assert.ok(Math.abs(reflStrokes[0][2] - 0.52) < 0.002, `暗色壁纸反射不透明度必须降为 0.52 (got ${reflStrokes[0][2]})`);
 
-    // 3) Non-wallpaper light mode: preserves Nacreous Pearl (no nmc layer, <= 0.42 alpha, 95..130px radius)
+    // 3) Non-wallpaper light mode: crisp Daytime Crystal Prism (no dark nmc layer, 0.86 alpha, 1.55*dpr width, 220px radius, 0 pure white)
     html.removeAttribute('data-ag-prism-wallpaper');
     dark = false;
     compCv._ctx.ops.length = 0;
@@ -1197,11 +1202,13 @@ test('Wave S: 暗色壁纸主输入框 3 层水晶棱镜 (4.2*dpr 色散光晕 +
     drain();
     const lightStrokes = compCv._ctx.ops.filter((o) => o[0] === 'stroke');
     assert.equal(lightStrokes.length, 1, '非壁纸浅色模式不得叠加暗色壁纸晶核高光层');
-    assert.ok(lightStrokes[0][2] > 0 && lightStrokes[0][2] <= 0.42, `非壁纸浅色模式不透明度必须 <= 0.42 (got ${lightStrokes[0][2]})`);
+    assert.ok(Math.abs(lightStrokes[0][1] - 1.55 * dpr) < 0.005, `非壁纸浅色输入框线宽应为 1.55*dpr (got ${lightStrokes[0][1]})`);
+    assert.ok(lightStrokes[0][2] >= 0.78 && lightStrokes[0][2] <= 0.92, `非壁纸浅色模式不透明度必须清晰可见 0.78..0.92 (got ${lightStrokes[0][2]})`);
     const lightGrad = gradLog.find((g) => g.el === compCv);
-    assert.ok(lightGrad && lightGrad.args[5] / dpr >= 95 && lightGrad.args[5] / dpr <= 130, `非壁纸浅色半径必须保持 95..130px (got ${lightGrad?.args?.[5] / dpr})`);
-    assert.equal(lightGrad.stops[0][1], 'rgba(255,255,255,.98)');
-    assert.deepEqual(lightGrad.stops[1], [0.35, 'rgba(255,255,255,.92)']);
+    assert.ok(lightGrad && lightGrad.args[5] / dpr >= 200 && lightGrad.args[5] / dpr <= 240, `非壁纸浅色半径必须恢复至 200..240px (got ${lightGrad?.args?.[5] / dpr})`);
+    assert.equal(lightGrad.stops[0][1], '#0EA5E9');
+    assert.deepEqual(lightGrad.stops[1], [0.24, '#2563EB']);
+    assert.equal(lightGrad.stops.some(([, c]) => String(c).includes('255,255,255')), false, '非壁纸浅色模式严禁在色带中画纯白');
   } finally {
     ctl.teardown();
     globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
