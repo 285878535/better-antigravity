@@ -255,15 +255,14 @@
       return canRunAmbilightBase() && !isStreamActive() && !isPerfBusy();
     }
 
-    function applyAmbilightVars(rawSample) {
+    function applyAmbilightVars() {
       if (isDestroyed() || !ambEma) return false;
       const rootEl = resolveRootEl();
       if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return false;
-      const sample = rawSample || ambEma;
       if (lastCommittedAmb && lastAmbVars.root === rootEl &&
-        isAmbColorClean(lastCommittedAmb.mean, sample.mean) &&
-        isAmbColorClean(lastCommittedAmb.top, sample.top) &&
-        isAmbColorClean(lastCommittedAmb.rim, sample.rim)) {
+        isAmbColorClean(lastCommittedAmb.mean, ambEma.mean) &&
+        isAmbColorClean(lastCommittedAmb.top, ambEma.top) &&
+        isAmbColorClean(lastCommittedAmb.rim, ambEma.rim)) {
         return false;
       }
       const topOk = rgbToOklch(ambEma.top);
@@ -280,7 +279,7 @@
         if (lastAmbVars.bg !== bg) { lastAmbVars.bg = bg; ambEl.style.backgroundImage = bg; }
         if (lastAmbVars.op !== '1') { lastAmbVars.op = '1'; ambEl.style.opacity = '1'; }
       }
-      lastCommittedAmb = { mean: sample.mean.slice(), top: sample.top.slice(), rim: sample.rim.slice() };
+      lastCommittedAmb = { mean: ambEma.mean.slice(), top: ambEma.top.slice(), rim: ambEma.rim.slice() };
       return true;
     }
 
@@ -320,18 +319,9 @@
         const meanS = [Math.round(allR / allW), Math.round(allG / allW), Math.round(allB / allW)];
         const topS = topW > 0 ? [Math.round(topR / topW), Math.round(topG / topW), Math.round(topB / topW)] : meanS;
         const rimS = rimW > 0 ? [Math.round(rimR / rimW), Math.round(rimG / rimW), Math.round(rimB / rimW)] : meanS;
-        const rawAmb = { mean: meanS, top: topS, rim: rimS };
-        const rootEl = resolveRootEl();
-        if (lastCommittedAmb && lastAmbVars.root === rootEl &&
-          isAmbColorClean(lastCommittedAmb.mean, rawAmb.mean) &&
-          isAmbColorClean(lastCommittedAmb.top, rawAmb.top) &&
-          isAmbColorClean(lastCommittedAmb.rim, rawAmb.rim)) {
-          return false;
-        }
         const blend = (p, n) => p ? [Math.round(p[0] * 0.65 + n[0] * 0.35), Math.round(p[1] * 0.65 + n[1] * 0.35), Math.round(p[2] * 0.65 + n[2] * 0.35)] : n.slice();
         ambEma = { mean: blend(ambEma && ambEma.mean, meanS), top: blend(ambEma && ambEma.top, topS), rim: blend(ambEma && ambEma.rim, rimS) };
-        applyAmbilightVars(rawAmb);
-        return true;
+        return applyAmbilightVars();
       } catch { return false; }
     }
 
@@ -382,7 +372,7 @@
         })
       : {
           canEnableMica: noopFalse, syncMicaLoop: noop, stopMica: noop,
-          applyExternalMicaPixels: noopFalse, sampleMicaFrame: noopFalse,
+          applyExternalMicaPixels: noopFalse, sampleMicaFrame: noopFalse, resetMicaForScene: () => 0,
           clearMicaDom: noop, releaseMicaCanvases: noop, isLoopPaused: () => true,
           onRvfcBind: noop, onRvfcTick: noopFalse, onRvfcIdle: noop,
           getStatusSlice: () => ({ micaActive: false, micaRunning: false, micaMode: 'off' }),
@@ -523,6 +513,7 @@
     return {
       seedAmbilightFromDna, canRunAmbilight, syncAmbilightLoop, stopAmbilight,
       canEnableMica, syncMicaLoop, stopMica, applyExternalMicaPixels, applyExternalMicaSamples: applyExternalMicaPixels,
+      resetMicaForScene: micaCtl.resetMicaForScene || noop,
       clearMicaCache: micaCtl.clearMicaCache || noop,
       clearGalleryCurtain: noop, handleGalleryCurtainMove: noop, clearFocusSink: noop, engageFocusSink: noop, scheduleFocusSinkRelease: noop,
       syncAgentBreathing, syncTheaterAct, syncSidebarScrollWatch: syncSbScrollWatch, notifyUserActivity: noop, triggerCompletionRipple, unmountPulseLine, teardownAll,

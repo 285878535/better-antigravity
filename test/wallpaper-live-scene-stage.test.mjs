@@ -12,6 +12,7 @@ const {
   parseLiveSceneFrameHeader,
   createLiveSceneController,
   BACKOFF_MS,
+  LIVE_SCENE_WORKER_SRC,
 } = require(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'));
 const { createLivingStageController } = require(path.join(ROOT, 'vendor', 'wallpaper', 'living-stage.js'));
 const { WALLPAPER_L1_RUNTIME_FILES } = require(path.join(ROOT, 'src', 'channels', 'builders-wallpaper.cjs'));
@@ -314,9 +315,11 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
   assert.equal(ctl.sendMouse(0.6, 0.6), false);
   assert.equal(ctl.setPaused(false), true);
   assert.deepEqual(wsList[0].sent.slice(3).map((s) => JSON.parse(s)), []);
+  const vid1 = ctl.getViewerId();
+  assert.ok(typeof vid1 === 'string' && vid1.length > 0);
   assert.deepEqual(controlCalls, [
-    { action: 'we-scene-pause', payload: { paused: true, workshopId: '777' } },
-    { action: 'we-scene-pause', payload: { paused: false, workshopId: '777' } },
+    { action: 'we-scene-pause', payload: { viewerId: vid1, paused: true, workshopId: '777' } },
+    { action: 'we-scene-pause', payload: { viewerId: vid1, paused: false, workshopId: '777' } },
   ]);
 
   // 6) 断线指数退避重连：300 -> 600 -> 1200 -> 2400 -> 5000ms，且重置 waitingForKey=true
@@ -950,4 +953,103 @@ test('Stage 2 frontend guards: paused early-exit, key>=3 decoder reset, DPR<=1 +
   } finally {
     wpClient.destroy();
   }
+});
+
+test('Codex P1-3 + P1-2 + P2-8 回归: 多实例 viewerId 独立与 destroy 释放、断连恢复重连及 Worker switchSeq Mica 隔离', async () => {
+  const clock = createFakeClock(2000);
+  const { doc } = createCanvasMockDom();
+  const callsA = [], callsB = [];
+  const wsList = [];
+  class MockWs {
+    constructor(url) { this.url = url; this.readyState = 1; wsList.push(this); }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  class MockDec {
+    constructor() { this.state = 'configured'; }
+    configure() {}
+    decode() {}
+    reset() {}
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(o) { Object.assign(this, o); } }
+
+  let recoverPort = 59980;
+  const ctlA = createLiveSceneController({
+    window: { document: doc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow }, WebSocket: MockWs, VideoDecoder: MockDec, EncodedVideoChunk: MockChunk },
+    document: doc, stageEl: doc.createElement('div'),
+    liveScene: { port: 59910, token: 'tokA', fps: 30, switchSeq: 1, workshopId: '777' },
+    useWorker: false,
+    onControlPlayback: (action, payload) => {
+      callsA.push({ action, payload });
+      if (action === 'we-scene-pause' && payload.paused === false) {
+        return Promise.resolve({
+          ok: true, recovered: true, paused: false,
+          liveScene: { port: ++recoverPort, token: 'tokRecovered', fps: 30, switchSeq: 2, workshopId: '777' },
+        });
+      }
+      return Promise.resolve({ ok: true });
+    },
+    WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+  });
+  const ctlB = createLiveSceneController({
+    window: { document: doc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow }, WebSocket: MockWs, VideoDecoder: MockDec, EncodedVideoChunk: MockChunk },
+    document: doc, stageEl: doc.createElement('div'),
+    liveScene: { port: 59910, token: 'tokA', fps: 30, switchSeq: 1, workshopId: '777' },
+    useWorker: false,
+    onControlPlayback: (action, payload) => { callsB.push({ action, payload }); return Promise.resolve({ ok: true }); },
+    WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+  });
+
+  assert.notEqual(ctlA.getViewerId(), ctlB.getViewerId(), 'Distinct live-scene instances must generate unique viewerIds');
+  ctlA.setPaused(true);
+  ctlA.setPaused(false);
+  await new Promise((r) => setImmediate(r));
+  // Recovered bridge descriptor triggers automatic reconnect to new port/token/switchSeq
+  assert.ok(wsList.some((s) => s.url.includes(`:${recoverPort}/stream?token=tokRecovered`)), 'Must reconnect WS onto recovered port & token');
+  assert.equal(ctlA.getDebugState().switchSeq, 2);
+
+  ctlB.destroy();
+  assert.equal(callsB.slice(-1)[0].action, 'we-scene-pause');
+  assert.equal(callsB.slice(-1)[0].payload.release, true);
+  assert.equal(callsB.slice(-1)[0].payload.viewerId, ctlB.getViewerId());
+  ctlA.destroy();
+
+  // P2-8 Worker mode: stale switchSeq Mica frames dropped; matching switchSeq passes with firstInScene=true
+  assert.ok(LIVE_SCENE_WORKER_SRC.includes('switchSeq:fSeq'), 'Worker mica postMessage must carry fSeq');
+  const micaSeen = [];
+  const workerMsgs = [];
+  let workerRef = null;
+  class FakeWorker {
+    constructor() { workerRef = this; this.onmessage = null; this.onerror = null; }
+    postMessage(m) { workerMsgs.push(m); }
+    terminate() {}
+  }
+  const fakeOffCv = {
+    style: {},
+    setAttribute() {}, removeAttribute() {}, remove() {}, getContext() { return null; },
+    transferControlToOffscreen() { return { width: 1280, height: 720 }; },
+  };
+  const wDoc = createCanvasMockDom().doc;
+  const origCE = wDoc.createElement.bind(wDoc);
+  wDoc.createElement = (tag) => (String(tag).toLowerCase() === 'canvas' ? fakeOffCv : origCE(tag));
+  const wCtl = createLiveSceneController({
+    window: {
+      document: wDoc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow },
+      Worker: FakeWorker, Blob: class {}, URL: { createObjectURL: () => 'blob:w1', revokeObjectURL() {} }, OffscreenCanvas: class {},
+    },
+    document: wDoc, stageEl: wDoc.createElement('div'),
+    liveScene: { port: 59920, token: 'tokW', fps: 30, switchSeq: 1, workshopId: '888' },
+    WorkerImpl: FakeWorker, BlobImpl: class {}, UrlApi: { createObjectURL: () => 'blob:w1', revokeObjectURL() {} }, OffscreenCanvasImpl: class {},
+    onMicaPixels: (_rgba, w, h, meta) => micaSeen.push({ w, h, meta }),
+  });
+  wCtl.beginHotSwitch('http://127.0.0.1/s2.jpg', 2, '888');
+  const px = new Uint8ClampedArray(30 * 17 * 4);
+  workerRef.onmessage({ data: { type: 'mica', switchSeq: 1, rgba: px.buffer, width: 30, height: 17 } });
+  assert.equal(micaSeen.length, 0, 'Stale switchSeq=1 Mica frame must be discarded after beginHotSwitch(2)');
+  workerRef.onmessage({ data: { type: 'mica', switchSeq: 2, rgba: px.buffer, width: 30, height: 17 } });
+  assert.equal(micaSeen.length, 1);
+  assert.equal(micaSeen[0].meta.firstInScene, true);
+  assert.equal(micaSeen[0].meta.switchSeq, 2);
+  wCtl.destroy();
 });

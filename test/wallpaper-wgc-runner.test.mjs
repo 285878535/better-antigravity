@@ -2313,3 +2313,345 @@ test('Stage 2 RPC 闭环: we-scene-pause/we-scene-throttle 穿透、controlToken
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Codex P1-1/P2-5/P1-2/P1-3/P2-4/P2-12 回归: 竞态续发、失败不写确认态、fps=0 解耦、45s 遮挡恢复、多 viewer 仲裁与尺寸契约', async () => {
+  // 1) P2-12: 极窄 80x60 统一比例缩放 + 显式 1920x1080 不被自动路由误复用
+  const { computeAspectMatchedSceneSize, resolveSceneBridgeSize, canReuseBridgeSize } = await import('../src/daemon/wgc-scene-sizing.mjs');
+  assert.deepEqual(computeAspectMatchedSceneSize(80, 60), { width: 160, height: 120 }, '80x60 must scale uniformly 2x to 160x120 instead of distorting to 160x90');
+  const overBudgetBridge = { exited: false, width: 1920, height: 1080 };
+  assert.equal(canReuseBridgeSize(overBudgetBridge, 1280, 720, { viewportWidth: 1920, viewportHeight: 1080 }), false, 'Auto routing must NOT reuse 1920x1080 bridge');
+  assert.equal(canReuseBridgeSize({ exited: false, width: 1600, height: 900 }, 1280, 720, { viewportWidth: 1600, viewportHeight: 900 }), false, 'Auto routing must NOT reuse over-budget 1600x900 bridge');
+  assert.deepEqual(resolveSceneBridgeSize({ viewportWidth: 1920, viewportHeight: 1080 }, overBudgetBridge), { width: 1280, height: 720 });
+  assert.equal(canReuseBridgeSize(overBudgetBridge, 1890, 1060, { width: 1890, height: 1060 }), true, 'Explicit high-res request may still reuse explicit 1080p within tolerance');
+
+  // 2) P1-1 + P2-5: 在途 pause->resume / 12->30fps 续发、发送失败不写 confirmed、hostHidden 期间手动 pause 与 fps=0 解耦
+  const sentWsPayloads = [];
+  let wsSendGates = [];
+  let failNextWsSend = false;
+  const ctrlChildren = [];
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 300,
+    supportsControlToken: true,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      const ch = createFakeWgcChild({ autoReadyPort: 59880 + ctrlChildren.length, readyDelayMs: 5 });
+      // Force control channel through async wsConnectImpl so in-flight races are deterministic
+      ch.stdin.destroyed = true;
+      ctrlChildren.push(ch);
+      return ch;
+    },
+    wsConnectImpl: (_url, _h, connectOpts) => {
+      assert.equal(connectOpts.control, true);
+      if (failNextWsSend) {
+        return Promise.reject(new Error('ws_send_failed'));
+      }
+      return new Promise((resolve) => {
+        wsSendGates.push({
+          finish(ok = true) {
+            resolve({
+              readyState: ok ? 1 : 3,
+              send(raw) {
+                if (!ok) throw new Error('closed');
+                sentWsPayloads.push(JSON.parse(raw));
+              },
+              close() {},
+            });
+          },
+        });
+      });
+    },
+  });
+
+  const baseParams = {
+    workshopId: '980001', projectJsonPath: 'D:\\W\\980001\\project.json',
+    weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+  };
+
+  try {
+    const startRes = await runner.startLiveBridge(baseParams);
+    assert.equal(startRes.ok, true);
+
+    // 2a) sendBridgeControl 返回 false -> 不更新 confirmed，后续重试仍可下发
+    failNextWsSend = true;
+    const failPause = await runner.setPaused(true);
+    assert.equal(failPause.ok, false);
+    assert.equal(runner.getState().paused, false, 'Failed pause send must NOT mutate confirmed paused');
+    failNextWsSend = false;
+    const retryPauseP = runner.setPaused(true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1);
+    wsSendGates.shift().finish(true);
+    const retryPause = await retryPauseP;
+    assert.equal(retryPause.ok, true);
+    assert.notEqual(retryPause.deduped, true, 'Retry after failed send must NOT be falsely deduped');
+    assert.equal(sentWsPayloads.slice(-1)[0].type, 'pause');
+
+    // Reset to unpaused cleanly
+    const resP = runner.setPaused(false);
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    await resP;
+
+    // 2b) 在途 pause 发送途中收到 resume -> 不标 deduped，上一发完成后自动续发 resume
+    sentWsPayloads.length = 0;
+    const pInFlight = runner.setPaused(true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1, 'Pause must be in flight before resume arrives');
+    const rDuringFlight = runner.setPaused(false);
+    wsSendGates.shift().finish(true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(wsSendGates.length, 1, 'Coalesced loop must immediately dispatch resume after in-flight pause confirms');
+    wsSendGates.shift().finish(true);
+    const [pauseRes, resumeRes] = await Promise.all([pInFlight, rDuringFlight]);
+    assert.equal(resumeRes.ok, true);
+    assert.notEqual(resumeRes.deduped, true);
+    assert.equal(resumeRes.paused, false);
+    assert.deepEqual(sentWsPayloads.map((m) => m.type), ['pause', 'resume']);
+    assert.equal(runner.getState().paused, false);
+    assert.ok(pauseRes.ok);
+
+    // 2c) 在途 12fps 发送途中收到 30fps -> 自动续发 30fps
+    sentWsPayloads.length = 0;
+    const t12P = runner.setThrottle(12);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1);
+    const t30P = runner.setThrottle(30);
+    wsSendGates.shift().finish(true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(wsSendGates.length, 1);
+    wsSendGates.shift().finish(true);
+    const [, t30Res] = await Promise.all([t12P, t30P]);
+    assert.equal(t30Res.ok, true);
+    assert.notEqual(t30Res.deduped, true);
+    assert.deepEqual(sentWsPayloads.map((m) => `${m.type}:${m.fps}`), ['throttle:12', 'throttle:30']);
+
+    // 2d) setThrottle({ fps: 0 }) 发送 throttle(0) 并通过正 fps > 0 恢复推流
+    sentWsPayloads.length = 0;
+    const zP = runner.setThrottle({ fps: 0 });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    const zRes = await zP;
+    assert.equal(zRes.ok, true);
+    assert.equal(zRes.paused, true);
+    assert.equal(zRes.zeroFpsThrottled, true);
+    assert.deepEqual(sentWsPayloads.slice(-1)[0], { type: 'throttle', fps: 0, switchSeq: startRes.switchSeq });
+
+    const r30P = runner.setThrottle({ fps: 30, throttled: false });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    const r30Res = await r30P;
+    assert.equal(r30Res.ok, true);
+    assert.equal(r30Res.paused, false);
+    assert.equal(r30Res.fps, 30);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+
+    // 2e) hostHidden 期间收到显式手动 pause -> 不被去重吞掉，下发无 hostAuto 的 pause 且阻止宿主恢复自动续播
+    sentWsPayloads.length = 0;
+    const hvHideP = runner.syncHostVisibility({ minimized: true });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    await hvHideP;
+    assert.equal(sentWsPayloads.slice(-1)[0].hostAuto, true);
+
+    const manDuringHideP = runner.setPaused(true);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1, 'Manual pause during hostHidden must NOT be swallowed by dedup');
+    wsSendGates.shift().finish(true);
+    const manDuringHide = await manDuringHideP;
+    assert.equal(manDuringHide.ok, true);
+    assert.equal(sentWsPayloads.slice(-1)[0].type, 'pause');
+    assert.equal(sentWsPayloads.slice(-1)[0].hostAuto, undefined);
+
+    const hvShowRes = await runner.syncHostVisibility({ minimized: false });
+    assert.equal(hvShowRes.paused, true, 'Host restore must NOT unpause when explicit manual pause was sent during hostHidden');
+    const manResP = runner.setPaused(false);
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    await manResP;
+
+    // 3) P1-3: 多窗口 viewer 仲裁（只有全 pause 才暂、取最大未暂 fps、release 释放重新仲裁）
+    sentWsPayloads.length = 0;
+    const vAP = runner.setPaused(false, { viewerId: 'win-A' });
+    const vBP = runner.setPaused(false, { viewerId: 'win-B' });
+    await Promise.all([vAP, vBP]);
+    const tBP = runner.setThrottle({ viewerId: 'win-B', fps: 12, throttled: true });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(wsSendGates.length, 0, 'Background win-B 12fps must NOT throttle bridge while win-A needs 30fps');
+    const tBR = await tBP;
+    assert.equal(tBR.fps, 30);
+
+    const pBP = runner.setPaused(true, { viewerId: 'win-B' });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(wsSendGates.length, 0, 'Single viewer pause must NOT pause bridge while win-A is active');
+    await pBP;
+
+    // Now win-A releases (`release: true`), only paused win-B (12fps) remains -> bridge pauses & aligns 12fps
+    const relAP = runner.setPaused(true, { viewerId: 'win-A', release: true });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1, 'Releasing last active unpaused viewer must pause shared bridge');
+    wsSendGates.shift().finish(true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(wsSendGates.length, 1, 'Remaining paused win-B 12fps target converges after pause');
+    wsSendGates.shift().finish(true);
+    await relAP;
+
+    // Now win-B resumes (already aligned at 12fps) -> sends resume cleanly
+    const resBP = runner.setPaused(false, { viewerId: 'win-B' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1);
+    wsSendGates.shift().finish(true);
+    await resBP;
+
+    // Clear win-B release & register win-C unpaused at 30fps -> bumps bridge back to 30fps
+    const addCP = runner.setThrottle({ viewerId: 'win-C', fps: 30, throttled: false });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(wsSendGates.length, 1);
+    wsSendGates.shift().finish(true);
+    await addCP;
+    const relBP = runner.setPaused(true, { viewerId: 'win-B', release: true });
+    await relBP;
+    const tC30P = runner.setThrottle({ viewerId: 'win-C', fps: 12, throttled: true });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    await tC30P;
+    const restoreCP = runner.setThrottle({ viewerId: 'win-C', fps: 30, throttled: false });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    await restoreCP;
+
+    // 4) P1-2: 宿主遮挡 standby 超时回收后，syncHostVisibility({ minimized: false }) 与 we-scene-pause(false) 可自动重拉起桥
+    const sbHostP = runner.syncHostVisibility({ minimized: true, standbyOnMinimize: true, standbyMs: 30, reason: 'host_minimized' });
+    await new Promise((r) => setImmediate(r));
+    wsSendGates.shift().finish(true);
+    const sbHost = await sbHostP;
+    assert.equal(sbHost.state, WGC_RUNNER_STATES.WARM_STANDBY);
+    const drainTimer = setInterval(() => { while (wsSendGates.length > 0) wsSendGates.shift().finish(true); }, 5);
+    try {
+      await new Promise((r) => setTimeout(r, 85));
+    } finally {
+      clearInterval(drainTimer);
+    }
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.IDLE);
+    assert.equal(runner.getActiveBridge(), null);
+    assert.equal(runner.hasPendingHostRecovery(), true);
+
+    const recP = runner.setPaused(false, { viewerId: 'win-C', workshopId: '980001', switchSeq: startRes.switchSeq });
+    await new Promise((r) => setImmediate(r));
+    while (wsSendGates.length > 0) wsSendGates.shift().finish(true);
+    const recRes = await recP;
+    assert.equal(recRes.ok, true, 'Resuming after >45s host occlusion standby must restart live bridge');
+    assert.equal(recRes.recovered, true);
+    assert.ok(runner.getActiveBridge());
+    assert.ok(ctrlChildren.length >= 2);
+  } finally {
+    const disposeDrain = setInterval(() => { while (wsSendGates.length > 0) wsSendGates.shift().finish(true); }, 5);
+    try {
+      await runner.dispose();
+    } finally {
+      clearInterval(disposeDrain);
+    }
+  }
+});
+
+test('Codex P2-4 + P1-2 RPC 回归: we-scene-pause/throttle 严格校验参数/错代 switchSeq 与 45s 遮挡 RPC 自动重连', async () => {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'prism-rpc-codex-')));
+  const steamRoot = path.join(tmp, 'steam');
+  const dlcDir = path.join(tmp, 'dlc');
+  const w55 = path.join(steamRoot, '552200');
+  fs.mkdirSync(w55, { recursive: true });
+  fs.writeFileSync(path.join(w55, 'project.json'), JSON.stringify({ title: 'Scene 22', type: 'scene', file: 'scene.json', preview: 'preview.jpg' }));
+  makeSampleJpg(path.join(w55, 'preview.jpg'));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
+
+  const stdinCommands = [];
+  let spawnCount = 0;
+  const runner = createWgcRunner({
+    baseDir: tmp, dlcDir, existsSync: () => true, stopGraceMs: 10, openWaitMs: 0, readyTimeoutMs: 300, supportsControlToken: true,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      spawnCount += 1;
+      const child = createFakeWgcChild({ autoReadyPort: 59570 + spawnCount, readyDelayMs: 5 });
+      child.stdin.write = (chunk) => {
+        child.stdinWrites.push(String(chunk));
+        for (const line of String(chunk).split('\n').map((s) => s.trim()).filter(Boolean)) {
+          try { stdinCommands.push(JSON.parse(line)); } catch {}
+        }
+        return true;
+      };
+      return child;
+    },
+  });
+  const svc = createWallpaperService({
+    baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64', configPath: path.join(tmp, 'wallpaper.json'), wgcRunner: runner,
+    weBridge: {
+      computePropertiesHash: () => '000000000000',
+      detectEnvironment: async () => ({ ok: true, supported: true, wgcAvailable: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264' }),
+      closeSceneWindow: async () => ({ ok: true }),
+    },
+  });
+  const callDock = (action, payload) => executePrismDockAction(action, payload, { baseDir: tmp, rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } } });
+
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+    const sel = await svc.handleRpc('select-steam', { workshopId: '552200', slot: 'dark', autoEnable: true });
+    assert.equal(sel.ok, true);
+    const seq = sel.liveScene.switchSeq;
+
+    // 1) P2-4 严格参数校验：非 boolean paused / 非安全非负整数 fps / 非法及未来/缺省 switchSeq 全拦截
+    stdinCommands.length = 0;
+    for (const badPause of [
+      {}, { paused: 'true', workshopId: '552200', switchSeq: seq }, { paused: 1, workshopId: '552200', switchSeq: seq },
+      { paused: true, workshopId: '552200', switchSeq: 0 }, { paused: true, workshopId: '552200', switchSeq: -1 },
+      { paused: true, workshopId: '552200', switchSeq: 1.5 }, { paused: true, workshopId: '552200', switchSeq: '1' },
+      { paused: true, workshopId: '552200', switchSeq: seq + 99 }, { paused: true, workshopId: '552200' },
+    ]) {
+      const r = await callDock('we-scene-pause', badPause);
+      assert.equal(r.ok, false, `Invalid pause must reject: ${JSON.stringify(badPause)}`);
+    }
+    for (const badThrottle of [
+      {}, { fps: '12', workshopId: '552200', switchSeq: seq }, { fps: -1, workshopId: '552200', switchSeq: seq },
+      { fps: 12.5, workshopId: '552200', switchSeq: seq }, { fps: NaN, workshopId: '552200', switchSeq: seq },
+      { fps: 12, workshopId: '552200', switchSeq: seq + 5 }, { fps: 12, workshopId: '552200' },
+    ]) {
+      const r = await callDock('we-scene-throttle', badThrottle);
+      assert.equal(r.ok, false, `Invalid throttle must reject: ${JSON.stringify(badThrottle)}`);
+    }
+    assert.equal(stdinCommands.length, 0, 'Rejected invalid RPCs must never emit bridge commands');
+
+    // Valid switchSeq passes through to Native payload
+    const vp = await callDock('we-scene-pause', { paused: true, viewerId: 'v-main', workshopId: '552200', switchSeq: seq });
+    assert.equal(vp.ok, true);
+    assert.equal(stdinCommands.slice(-1)[0].switchSeq, seq);
+    await callDock('we-scene-pause', { paused: false, viewerId: 'v-main', workshopId: '552200', switchSeq: seq });
+
+    // 2) P1-2: RPC we-scene-pause(false) 在 45s 宿主遮挡回收后重拉新桥并更新 liveScene
+    await runner.syncHostVisibility({ minimized: true, standbyOnMinimize: true, standbyMs: 30, reason: 'host_occluded' });
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(runner.getActiveBridge(), null);
+    let broadcastedCfg = null;
+    const rpcRec = await svc.handleRpc('we-scene-pause', { paused: false, viewerId: 'v-main', workshopId: '552200', switchSeq: seq }, {
+      onConfigChanged: (cfg) => { broadcastedCfg = cfg; },
+    });
+    assert.equal(rpcRec.ok, true);
+    assert.equal(rpcRec.recovered, true);
+    assert.ok(rpcRec.liveScene && rpcRec.liveScene.port === 59572 && rpcRec.liveScene.switchSeq > seq);
+    assert.equal(svc.getConfigSync().liveScene?.port, 59572);
+    assert.equal(svc.getStateSync().config?.liveScene?.port, 59572);
+    assert.ok(broadcastedCfg?.liveScene?.port === 59572);
+  } finally {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

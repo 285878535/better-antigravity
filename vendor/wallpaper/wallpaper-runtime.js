@@ -303,7 +303,7 @@
       const mountStageNode=(n,first)=>(first&&rt.stageEl.firstChild&&isFn(rt.stageEl.insertBefore)?rt.stageEl.insertBefore(n,rt.stageEl.firstChild):rt.stageEl.appendChild(n));
       const mkMedia=(tag,attrs)=>{const el=markNoTrOwned(doc.createElement(tag));el.className='ag-prism-wp-media';el.setAttribute('aria-hidden','true');for(const[k,v]of attrs)el.setAttribute(k,v);return el;};
       const hotLive=needRebuild&&wantTag==='LIVE_SCENE'&&rt.mediaTag==='LIVE_SCENE'&&rt.liveSceneCtl&&!rt.liveSceneCtl.isDestroyed?.()&&rt.liveSceneCtl.matchesConnection?.(ls);
-      if(hotLive){rt.switchEpoch+=1;rt.activeLiveEpoch=rt.switchEpoch;rt.activeLiveSwitchSeq=Number(ls?.switchSeq)||0;rt.dnaData=rt.paletteData=null;rt.activeSrc=targetKey;rt.liveDnaRetryLeft=0;rt.liveSceneCtl.beginHotSwitch(spec.previewUrl||'',ls?.switchSeq,ls?.workshopId);}
+      if(hotLive){rt.switchEpoch+=1;rt.activeLiveEpoch=rt.switchEpoch;rt.activeLiveSwitchSeq=Number(ls?.switchSeq)||0;rt.dnaData=rt.paletteData=null;rt.activeSrc=targetKey;rt.liveDnaRetryLeft=0;rt.livingStage?.resetMicaForScene?.(rt.switchEpoch);rt.liveSceneCtl.beginHotSwitch(spec.previewUrl||'',ls?.switchSeq,ls?.workshopId);}
       else if(needRebuild){
         if(rt.activeSrc&&rt.activeSrc!==targetKey)rt.dnaData=rt.paletteData=null;
         dom.unmountMediaNode({preserveWebgl:nextUsesStageWebgl});
@@ -315,7 +315,7 @@
           rt.mediaEl=cv;rt.mediaTag='CANVAS';rt.activeSrc=targetKey;rt.renderMode='builtin';rt.lastError='';
           if(!(spec.builtinId==='daylight-blinds'&&rt.stageBridge?.attachDaylightBlindsMaster?.(()=>{if(isCur(cv))dom.attachFxAndProcedural(cv);})))dom.attachFxAndProcedural(cv);
         }else if(wantTag==='LIVE_SCENE'){
-          dom.mountLiveScene?.(spec,ls,ep,{alive,syncD,syncSceneViewport,onControlPlayback:(action,payload)=>{if(!rt.destroyed&&bridge?.isOnline?.()&&isFn(bridge.call))void bridge.call(action,payload)?.catch?.(()=>{});}});
+          dom.mountLiveScene?.(spec,ls,ep,{alive,syncD,syncSceneViewport,onControlPlayback:(action,payload)=>{if(!rt.destroyed&&bridge?.isOnline?.()&&isFn(bridge.call))return bridge.call(action,payload)?.catch?.(()=>null);return null;}});
           rt.activeSrc=targetKey;rt.renderMode='live-wgc';rt.lastError='';
           dom.releaseFxCanvas();
         }else if(wantTag==='VIDEO'){

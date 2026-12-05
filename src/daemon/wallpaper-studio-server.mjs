@@ -359,6 +359,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
       WALLPAPER_MUTATING_ACTIONS.has(act)
       || act === 'we-scene-apply-baked'
       || (act === 'we-scene-render' && result.applied === true)
+      || (act === 'we-scene-pause' && result.recovered === true)
     )
   );
   if (shouldBroadcast) {

@@ -133,11 +133,16 @@
     return '';
   })();
 
+  let nextViewerCounter = 0;
+
   function createLiveSceneController(opts = {}) {
     const win = opts.window || (typeof window !== 'undefined' ? window : G);
     const doc = opts.document || win?.document || (typeof document !== 'undefined' ? document : null);
     const stageEl = opts.stageEl || null;
     const liveScene = opts.liveScene && typeof opts.liveScene === 'object' ? opts.liveScene : null;
+    const viewerId = (typeof opts.viewerId === 'string' && opts.viewerId.trim())
+      ? opts.viewerId.trim()
+      : `wpv_${Date.now().toString(36)}_${++nextViewerCounter}_${Math.random().toString(36).slice(2, 6)}`;
     const previewUrl = typeof opts.previewUrl === 'string' ? opts.previewUrl.trim() : '';
     const fnOpt = (k) => (isFn(opts[k]) ? opts[k] : null);
     const ctorOpt = (ok, k) => opts[ok] || win?.[k] || G[k] || null;
@@ -149,11 +154,11 @@
     const hasMainMocks = Boolean(opts.WebSocketImpl || opts.VideoDecoderImpl || opts.EncodedVideoChunkImpl);
 
     if (!doc || !stageEl || !liveScene) return null;
-    const port = Number(liveScene.port);
-    const token = typeof liveScene.token === 'string' ? liveScene.token.trim() : '';
+    let port = Number(liveScene.port);
+    let token = typeof liveScene.token === 'string' ? liveScene.token.trim() : '';
     if (!Number.isInteger(port) || port <= 0 || port > 65535 || !token) return null;
-    const baseFps = Math.max(1, Math.min(60, Math.round(Number(liveScene.fps) || DEFAULT_BASE_FPS)));
-    const throttleFps = Math.min(DEFAULT_THROTTLE_FPS, baseFps);
+    let baseFps = Math.max(1, Math.min(60, Math.round(Number(liveScene.fps) || DEFAULT_BASE_FPS)));
+    let throttleFps = Math.min(DEFAULT_THROTTLE_FPS, baseFps);
     const onControlPlayback = isFn(opts.onControlPlayback) ? opts.onControlPlayback : null;
 
     const setT = (fn, ms) => (isFn(win?.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms));
@@ -265,10 +270,17 @@
     const emitControlPlayback = (action, payload) => {
       if (destroyed || !onControlPlayback) return false;
       try {
-        const body = { ...payload };
+        const body = { viewerId, ...payload };
         if (workshopId) body.workshopId = workshopId;
         if (activeSwitchSeq > 0) body.switchSeq = activeSwitchSeq;
-        onControlPlayback(action, body);
+        const ret = onControlPlayback(action, body);
+        if (ret && typeof ret.then === 'function') {
+          ret.then((res) => {
+            if (!destroyed && res && res.ok && res.recovered && res.liveScene) {
+              reconnectWithDescriptor(res.liveScene);
+            }
+          }).catch(() => {});
+        }
         return true;
       } catch {
         return false;
@@ -487,7 +499,19 @@
             decodedCount += 1; completeFrameReveal(Number(m.width) || 0, Number(m.height) || 0, mSeq, dMeta);
             if (onFrameDrawn) { try { onFrameDrawn(canvas); } catch {} }
           } else if (m.type === 'mica') {
-            if (onMicaPixels && m.rgba && (!firstMicaSent || !isDomFrozen())) { firstMicaSent = true; try { const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba); onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17); } catch {} }
+            const mSeq = m.switchSeq !== undefined && m.switchSeq !== null ? Number(m.switchSeq) : NaN;
+            if (Number.isFinite(mSeq) && mSeq !== activeSwitchSeq) return;
+            const isFirstForSeq = !firstMicaSent;
+            if (onMicaPixels && m.rgba && (isFirstForSeq || !isDomFrozen())) {
+              firstMicaSent = true;
+              try {
+                const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba);
+                onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17, {
+                  switchSeq: Number.isFinite(mSeq) ? mSeq : activeSwitchSeq,
+                  firstInScene: isFirstForSeq,
+                });
+              } catch {}
+            }
           } else if (m.type === 'ws_open') { syncControlOnReady(); }
           else if (m.type === 'scene_state') { handleSceneStateMsg(m); }
           else if (m.type === 'scene_switched') { handleSceneSwitchFailed(m); }
@@ -592,6 +616,29 @@
     }
     const matchesConnection = (ls) => Boolean(ls && Number(ls.port) === port && String(ls.token || '').trim() === token);
 
+    function reconnectWithDescriptor(nextLs) {
+      if (destroyed || !nextLs || typeof nextLs !== 'object') return false;
+      const nextPort = Number(nextLs.port);
+      const nextTok = typeof nextLs.token === 'string' ? nextLs.token.trim() : '';
+      if (!Number.isInteger(nextPort) || nextPort <= 0 || nextPort > 65535 || !nextTok) return false;
+      port = nextPort; token = nextTok;
+      if (nextLs.workshopId !== undefined && nextLs.workshopId !== null && String(nextLs.workshopId).trim()) workshopId = String(nextLs.workshopId).trim();
+      const seqN = Number(nextLs.switchSeq);
+      if (Number.isFinite(seqN) && seqN > 0) activeSwitchSeq = seqN;
+      if (Number(nextLs.fps) > 0) {
+        baseFps = Math.max(1, Math.min(60, Math.round(Number(nextLs.fps))));
+        throttleFps = Math.min(DEFAULT_THROTTLE_FPS, baseFps);
+      }
+      waitingForKey = true; reconnectAttempt = 0; firstMicaSent = false;
+      clrT(reconnectTimer); reconnectTimer = null;
+      if (workerMode && worker) {
+        try { worker.postMessage({ type: 'reconnect_stream', port, token, switchSeq: activeSwitchSeq, baseFps }); } catch {}
+        return true;
+      }
+      if (WebSocketCtor) connect();
+      return true;
+    }
+
     function beginHotSwitch(nextPreviewUrl, nextSwitchSeq, nextWorkshopId) {
       if (destroyed) return false;
       if (nextWorkshopId !== undefined && nextWorkshopId !== null && String(nextWorkshopId).trim()) workshopId = String(nextWorkshopId).trim();
@@ -642,6 +689,7 @@
     };
     function destroy() {
       if (destroyed) return;
+      emitControlPlayback('we-scene-pause', { paused: true, release: true });
       destroyed = true;
       clearMouseTrailing(); toggleInteract(false); clrT(interactionTimer); interactionTimer = null; interactionActive = false;
       clearHotSwitchGuard(); clrT(reconnectTimer); reconnectTimer = null; removeCoverNow(); terminateWorker();
@@ -655,12 +703,12 @@
 
     return {
       get canvas() { return canvas; },
-      getCoverEl: () => coverEl, isPaused: () => paused, isThrottled: () => throttled,
+      getCoverEl: () => coverEl, getViewerId: () => viewerId, isPaused: () => paused, isThrottled: () => throttled,
       isWorkerMode: () => workerMode, isDestroyed: () => destroyed, hasFirstFrame: () => firstFrameShown,
-      matchesConnection, beginHotSwitch, sendMouse, forwardPointer, invalidateGeometry,
+      matchesConnection, reconnectWithDescriptor, beginHotSwitch, sendMouse, forwardPointer, invalidateGeometry,
       setPaused, setThrottle, notifyInteraction, syncThrottle, destroy,
       getDebugState: () => ({
-        destroyed, paused, throttled, workerMode, waitingForKey, firstFrameShown,
+        destroyed, viewerId, paused, throttled, workerMode, waitingForKey, firstFrameShown,
         hotSwitchPending, sceneStatus, decodedCount, reconnectAttempt,
         codec: activeCodec, port, workshopId, switchSeq: activeSwitchSeq,
       }),

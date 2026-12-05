@@ -73,7 +73,7 @@
     const syncVarsTag = (pairs, palSig) => {
       if (rt.destroyed || !doc.head) return;
       if (palSig && rt.lastPaletteSig === palSig && doc.getElementById?.(VARS_ID)) return;
-      const body = `:root{${pairs.map(([k, v]) => `--ag-wp-${k}:${v}`).join(';')};}`;
+      const body = `:root{${pairs.map(([k, v]) => (String(k).startsWith('--') ? `${k}:${v}` : `--ag-wp-${k}:${v}`)).join(';')};}`;
       rt.lastPaletteSig = palSig || '';
       if (rt.varsCssText === body && doc.getElementById?.(VARS_ID)) return;
       rt.varsCssText = body;
@@ -405,9 +405,11 @@
     function mountLiveScene(spec, liveScene, epoch, { alive, syncD, syncSceneViewport, onControlPlayback } = {}) {
       if (rt.destroyed) return null;
       if (isFn(syncSceneViewport)) syncSceneViewport();
+      if (!rt.viewerId) rt.viewerId = `wprt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
       rt.activeLiveEpoch = epoch;
       rt.activeLiveSwitchSeq = Number(liveScene?.switchSeq) || 0;
       rt.liveDnaRetryLeft = 0;
+      rt.livingStage?.resetMicaForScene?.(epoch);
       const lsMod = (win && win.__agPrismWpLiveSceneStage) || G.__agPrismWpLiveSceneStage
         || (typeof window !== 'undefined' && window.__agPrismWpLiveSceneStage)
         || (req ? (() => { try { return req('./live-scene-stage.js'); } catch { return null; } })() : null);
@@ -420,15 +422,30 @@
         syncD?.();
       };
       const ctl = lsMod?.createLiveSceneController?.({
-        window: win, document: doc, stageEl: rt.stageEl, previewUrl: spec?.previewUrl || '', liveScene, onControlPlayback,
+        window: win, document: doc, stageEl: rt.stageEl, previewUrl: spec?.previewUrl || '', liveScene, viewerId: rt.viewerId,
+        onControlPlayback: (action, payload) => {
+          const res = onControlPlayback?.(action, payload);
+          if (res && typeof res.then === 'function') {
+            return res.then((r) => {
+              if (alive?.() && r?.ok && r.recovered && r.liveScene) {
+                if (Number(r.liveScene.switchSeq) > 0) rt.activeLiveSwitchSeq = Number(r.liveScene.switchSeq);
+                if (rt.state?.liveScene) rt.state.liveScene = r.liveScene;
+                rt.livingStage?.resetMicaForScene?.(rt.switchEpoch + 1);
+              }
+              return r;
+            }).catch(() => null);
+          }
+          return res;
+        },
         onFirstFrame: (cv, fSeq, dm) => {
           if (isLC() && (!cv || cv === rt.mediaEl) && (fSeq === undefined || fSeq >= rt.activeLiveSwitchSeq)) {
             applyLiveDna(cv, { rgba: dm?.rgba, width: dm?.width, height: dm?.height, forceResample: true });
           }
         },
-        onMicaPixels: (rgba, w, h) => {
+        onMicaPixels: (rgba, w, h, meta) => {
           if (!alive?.() || rt.liveSceneCtl !== ctl) return;
-          rt.livingStage?.applyExternalMicaPixels?.(rgba, w, h);
+          if (meta?.switchSeq !== undefined && rt.activeLiveSwitchSeq > 0 && Number(meta.switchSeq) !== rt.activeLiveSwitchSeq) return;
+          rt.livingStage?.applyExternalMicaPixels?.(rgba, w, h, meta);
           if (isLC() && (rt.liveDnaRetryLeft > 0 || !rt.dnaData || rt.dnaData.pixelCount < 4) && rgba?.length >= 16) {
             rt.liveDnaRetryLeft = 0;
             rt.curator.sampleSourceDna(rt.mediaEl, { rgba, width: w, height: h, forceResample: true });

@@ -28,6 +28,9 @@ import {
   canReuseBridgeSize, clampInt, computeAspectMatchedSceneSize, isPidAlive, isPlainObject,
   normalizeRetryDelays, resolveEffectiveProps, resolveSceneBridgeSize, safeExists, trimStr,
 } from './wgc-scene-sizing.mjs';
+import {
+  cloneRecoveryStartParams, createBridgeControlState, createWgcControlCoordinator, resetBridgeControlAfterHotSwitch,
+} from './wgc-control-state.mjs';
 
 export { connectLoopbackWebSocket, resolveWgcBridgeExePath };
 export { computeAspectMatchedSceneSize, resolveSceneBridgeSize };
@@ -56,6 +59,7 @@ export function createWgcRunner(opts = {}) {
   const defaultPropRetryDelaysMs = normalizeRetryDelays(opts.propRetryDelaysMs);
   const defaultTitle = sanitizeWindowTitle(opts.windowTitle || DEFAULT_WE_WINDOW_TITLE);
   const onBridgeExit = typeof opts.onBridgeExit === 'function' ? opts.onBridgeExit : null;
+  const onBridgeRecovered = typeof opts.onBridgeRecovered === 'function' ? opts.onBridgeRecovered : null;
 
   const resolveExePath = () => resolveWgcBridgeExePath({
     rootDir: opts.rootDir, baseDir: opts.baseDir, sidecarDataDir: opts.sidecarDataDir, dlcDir: opts.dlcDir, wgcBridgeExe: opts.wgcBridgeExe, homeDir: opts.homeDir,
@@ -72,13 +76,22 @@ export function createWgcRunner(opts = {}) {
   let runnerState = WGC_RUNNER_STATES.IDLE, isPaused = false, throttledFps = null, hostAutoPaused = false;
   let controlSeq = 0, latestPauseSeq = 0, latestHostVisSeq = 0, latestThrottleSeq = 0;
   let standbyTimer = null, standbyReason = null, standbyDeadlineAt = 0, disposed = false, watchdogBound = false;
-  let activeStartOp = null, activeBake = null;
+  let activeStartOp = null, activeBake = null, occlusionRecoveryMeta = null, lifecycleQueueDepth = 0;
   const propRetryTimers = new Set();
 
   const runSerialized = (task) => {
     const next = opQueue.then(task, task);
     opQueue = next.then(() => undefined, () => undefined);
     return next;
+  };
+  const withLifecycle = (task) => {
+    lifecycleQueueDepth += 1;
+    return runSerialized(async () => {
+      try { return await task(); } finally { lifecycleQueueDepth = Math.max(0, lifecycleQueueDepth - 1); }
+    });
+  };
+  const drainBridgeControl = async (br) => {
+    if (br?.ctrl?.reconcilePromise) await br.ctrl.reconcilePromise.catch(() => {});
   };
   const clearStandbyTimer = () => {
     if (standbyTimer) { try { clearTimeout(standbyTimer); } catch {} standbyTimer = null; }
@@ -156,9 +169,11 @@ export function createWgcRunner(opts = {}) {
     defaultTimeoutMs: opts.bakeTimeoutMs,
   });
 
-  async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '' } = {}) {
+  async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '', preserveOcclusionRecovery = false } = {}) {
     sessionEpoch += 1;
+    if (!preserveOcclusionRecovery) occlusionRecoveryMeta = null;
     const prev = activeBridge; activeBridge = null; resetToIdleState();
+    await drainBridgeControl(prev);
     const targetBridge = prev || (unreapedBridge && !unreapedBridge.exited ? unreapedBridge : null);
     let terminated = true;
     if (targetBridge && !targetBridge.exited) {
@@ -208,12 +223,7 @@ export function createWgcRunner(opts = {}) {
     };
   }
 
-  function startLiveBridge(params = {}) {
-    const startSeq = ++controlSeq;
-    latestPauseSeq = Math.max(latestPauseSeq, startSeq);
-    latestHostVisSeq = Math.max(latestHostVisSeq, startSeq);
-    latestThrottleSeq = Math.max(latestThrottleSeq, startSeq);
-    return runSerialized(async () => {
+  async function _startLiveBridgeUnlocked(params = {}) {
       const failS = (code, error, extra) => ({ ok: false, code, error, ...extra });
       if (disposed) return failS('runner_disposed', 'WGC runner is disposed');
       const hasExplicitTitle = typeof params.windowTitle === 'string' && Boolean(params.windowTitle.trim());
@@ -243,8 +253,9 @@ export function createWgcRunner(opts = {}) {
       if (activeBridge && !activeBridge.exited && activeBridge.width === w
         && activeBridge.height === h && (activeBridge.fps === safeFps || activeBridge.requestedFps === safeFps) && activeBridge.windowTitle === safeTitle) {
         const bridge = activeBridge, sameWorkshop = bridge.workshopId === id;
+        await drainBridgeControl(bridge);
         const wasPausedOrStandby = runnerState === WGC_RUNNER_STATES.WARM_STANDBY || runnerState === WGC_RUNNER_STATES.PAUSED_THROTTLED || isPaused;
-        clearStandbyTimer(); clearPropRetryTimers(); standbyReason = null;
+        clearStandbyTimer(); clearPropRetryTimers(); standbyReason = null; occlusionRecoveryMeta = null;
         if (!sameWorkshop && activeBake) activeBake.cancel('scene_switched');
 
         const nextWeExe = trimStr(params.weExe, bridge.weExe);
@@ -253,6 +264,7 @@ export function createWgcRunner(opts = {}) {
         if (projectDir) bridge.projectDir = projectDir;
 
         if (sameWorkshop && !wasPausedOrStandby) {
+          bridge.startParams = cloneRecoveryStartParams(params, { workshopId: id, previewUrl: bridge.previewUrl, projectDir: bridge.projectDir });
           if (effectiveProps) {
             schedulePropsReplay({ bridge, weExe: nextWeExe, workshopId: id, windowTitle: safeTitle, props: effectiveProps, retryDelaysMs: params.propRetryDelaysMs });
           }
@@ -298,11 +310,14 @@ export function createWgcRunner(opts = {}) {
           return failS(ack.code || 'wgc_rebind_failed', ack.error || 'Native WGC rebind failed');
         }
         bridge.workshopId = id; bridge.weExe = nextWeExe;
+        bridge.startParams = cloneRecoveryStartParams(params, { workshopId: id, previewUrl: bridge.previewUrl, projectDir: bridge.projectDir });
         recordSceneWindow(safeTitle, { workshopId: id, weExe: nextWeExe, pid: process.pid, wePid: bridge.wePid }, sceneLedgerOptions);
         if (wasPausedOrStandby) await sendBridgeControl(bridge, { type: 'resume', switchSeq });
-        if (throttledFps !== null) await sendBridgeControl(bridge, { type: 'throttle', fps: bridge.fps });
+        if (throttledFps !== null || bridge.ctrl?.confirmed?.zeroFpsThrottled || (bridge.ctrl?.confirmed?.fps && bridge.ctrl.confirmed.fps !== bridge.fps)) {
+          await sendBridgeControl(bridge, { type: 'throttle', fps: bridge.fps, switchSeq });
+        }
         bridge.currentThrottleFps = bridge.fps;
-
+        bridge.ctrl = resetBridgeControlAfterHotSwitch(bridge.ctrl, bridge);
         isPaused = false; hostAutoPaused = false; throttledFps = null; runnerState = WGC_RUNNER_STATES.ACTIVE_STREAMING;
         schedulePropsReplay({ bridge, weExe: nextWeExe, workshopId: id, windowTitle: safeTitle, props: effectiveProps || {}, retryDelaysMs: params.propRetryDelaysMs });
         return formatBridgeResult(bridge, true);
@@ -422,7 +437,10 @@ export function createWgcRunner(opts = {}) {
           encoderBackend: trimStr(handshake.readyMsg?.encoderBackend, null),
           borderDisabled: typeof handshake.readyMsg?.borderDisabled === 'boolean' ? handshake.readyMsg.borderDisabled : null,
           supportsSwitchAck: readyCaps.includes('switch_ack'), switchWaiters: new Map(), cleanupStdout: null,
+          ctrl: null,
+          startParams: cloneRecoveryStartParams(params, { workshopId: id, previewUrl, projectDir }),
         };
+        bridge.ctrl = createBridgeControlState(bridge);
         attachTransportEventListener(bridge, {
           logStderr: logBridgeStderr,
           onSwitchAck: (target, message) => {
@@ -441,7 +459,7 @@ export function createWgcRunner(opts = {}) {
             try { onBridgeExit?.({ workshopId: target.workshopId, port: target.port, epoch: target.epoch, reason: message.reason || 'target_closed' }); } catch {}
           },
         });
-        activeBridge = bridge; isPaused = false; hostAutoPaused = false; throttledFps = null; standbyReason = null;
+        activeBridge = bridge; isPaused = false; hostAutoPaused = false; throttledFps = null; standbyReason = null; occlusionRecoveryMeta = null;
         runnerState = WGC_RUNNER_STATES.ACTIVE_STREAMING;
         bindWatchdog();
 
@@ -462,183 +480,52 @@ export function createWgcRunner(opts = {}) {
       } finally {
         if (activeStartOp === startOp) activeStartOp = null;
       }
-    });
   }
 
-  const notRunningRes = () => ({ ok: false, reason: 'wgc_not_running', state: runnerState });
-  const checkControlTarget = (optsArg = {}) => {
-    if (disposed || !activeBridge || activeBridge.exited) return notRunningRes();
-    const reqWid = trimStr(optsArg.workshopId);
-    if (reqWid && activeBridge.workshopId && reqWid !== String(activeBridge.workshopId)) {
-      return {
-        ok: false, stale: true, code: 'stale_scene_control', reason: 'workshop_id_mismatch',
-        activeWorkshopId: activeBridge.workshopId, state: runnerState,
-      };
-    }
-    const rawSeq = optsArg.switchSeq;
-    const reqSeq = rawSeq !== undefined && rawSeq !== null && rawSeq !== '' ? Number(rawSeq) : NaN;
-    if (Number.isFinite(reqSeq) && reqSeq > 0 && Number(activeBridge.switchSeq) > 0 && reqSeq < Number(activeBridge.switchSeq)) {
-      return {
-        ok: false, stale: true, code: 'stale_scene_control', reason: 'switch_seq_stale',
-        activeSwitchSeq: activeBridge.switchSeq, state: runnerState,
-      };
-    }
-    return null;
-  };
-  const syncNonStandbyState = () => {
-    if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY || !isPaused) {
-      runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
-    }
-  };
-
-  async function _enterWarmStandbyUnlocked({ standbyMs = DEFAULT_STANDBY_MS, reason = 'switch-away', hostAuto = false } = {}, mySeq = latestPauseSeq) {
-    if (disposed || !activeBridge || activeBridge.exited) return { ok: true, standby: false, state: runnerState };
-    const seqCeiling = hostAuto ? Math.max(latestPauseSeq, latestHostVisSeq) : latestPauseSeq;
-    if (mySeq < seqCeiling) return { ok: false, stale: true, code: 'stale_scene_control', reason: 'superseded_by_newer_control', state: runnerState };
-    const bridge = activeBridge;
-    const expectedEpoch = sessionEpoch, expectedBridgeEpoch = bridge.epoch, expectedSeq = bridge.switchSeq;
-    clearStandbyTimer(); clearPropRetryTimers();
-    standbyReason = String(reason || 'switch-away'); isPaused = true; runnerState = WGC_RUNNER_STATES.WARM_STANDBY;
-    await sendBridgeControl(bridge, { type: 'standby', pause: true, reason: standbyReason, ...(hostAuto ? { hostAuto: true } : {}) });
-    const postCeiling = hostAuto ? Math.max(latestPauseSeq, latestHostVisSeq) : latestPauseSeq;
-    if (disposed || sessionEpoch !== expectedEpoch || activeBridge !== bridge || bridge.exited || bridge.switchSeq !== expectedSeq || mySeq < postCeiling) {
-      return { ok: false, stale: true, code: 'stale_scene_control', reason: 'bridge_changed_during_control', state: runnerState };
-    }
-
-    const safeStandbyMs = clampInt(standbyMs, 0, 3600000, DEFAULT_STANDBY_MS);
-    if (safeStandbyMs === 0) {
-      const stopRes = await _stopUnlocked({ closeWeWindow: true });
-      if (!stopRes.ok) return { ...stopRes, standby: false, recycled: false };
-      return { ok: true, standby: false, recycled: true, state: runnerState };
-    }
-    standbyDeadlineAt = Date.now() + safeStandbyMs;
-    standbyTimer = setTimeout(() => {
-      standbyTimer = null; standbyDeadlineAt = 0;
-      void runSerialized(async () => {
-        if (disposed || activeBridge !== bridge || bridge.exited || runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) return;
-        if (sessionEpoch !== expectedEpoch || bridge.epoch !== expectedBridgeEpoch || bridge.switchSeq !== expectedSeq) return;
-        await _stopUnlocked({ closeWeWindow: true });
-      });
-    }, safeStandbyMs);
-    standbyTimer.unref?.();
-    return { ok: true, standby: true, standbyMs: safeStandbyMs, reason: standbyReason, state: runnerState };
+  function startLiveBridge(params = {}) {
+    const startSeq = ++controlSeq;
+    latestPauseSeq = Math.max(latestPauseSeq, startSeq);
+    latestHostVisSeq = Math.max(latestHostVisSeq, startSeq);
+    latestThrottleSeq = Math.max(latestThrottleSeq, startSeq);
+    return withLifecycle(() => _startLiveBridgeUnlocked(params));
   }
 
-  function enterWarmStandby(optsArg = {}) {
-    const mySeq = ++controlSeq;
-    latestPauseSeq = mySeq;
-    if (activeBake) activeBake.cancel('standby');
-    return runSerialized(() => _enterWarmStandbyUnlocked(optsArg, mySeq));
-  }
-
-  async function _setPausedUnlocked(paused, optsArg = {}, mySeq = latestPauseSeq) {
-    const targetErr = checkControlTarget(optsArg);
-    if (targetErr) return targetErr;
-    const isHostAuto = optsArg.hostAuto === true;
-    const seqCeiling = isHostAuto ? Math.max(latestPauseSeq, latestHostVisSeq) : latestPauseSeq;
-    if (mySeq < seqCeiling) {
-      return { ok: false, stale: true, code: 'stale_scene_control', reason: 'superseded_by_newer_control', state: runnerState };
-    }
-    const wantPaused = Boolean(paused);
-    if (wantPaused && optsArg.standby === true) {
-      return _enterWarmStandbyUnlocked({ standbyMs: optsArg.standbyMs ?? DEFAULT_STANDBY_MS, reason: optsArg.reason || 'rpc-standby', hostAuto: isHostAuto }, mySeq);
-    }
-    const bridge = activeBridge, expectedEpoch = sessionEpoch, expectedBridgeSeq = bridge.switchSeq;
-    if (wantPaused && isPaused && runnerState !== WGC_RUNNER_STATES.IDLE) {
-      if (!isHostAuto) hostAutoPaused = false;
-      syncNonStandbyState();
-      return { ok: true, paused: true, deduped: true, state: runnerState };
-    }
-    if (!wantPaused && !isPaused && runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) {
-      hostAutoPaused = false;
-      syncNonStandbyState();
-      return { ok: true, paused: false, deduped: true, state: runnerState };
-    }
-    const sent = await sendBridgeControl(bridge, {
-      type: wantPaused ? 'pause' : 'resume',
-      ...(isHostAuto ? { hostAuto: true, reason: wantPaused ? 'host_minimized' : 'host_restored' } : {}),
-    });
-    const postCeiling = isHostAuto ? Math.max(latestPauseSeq, latestHostVisSeq) : latestPauseSeq;
-    if (disposed || sessionEpoch !== expectedEpoch || activeBridge !== bridge || bridge.exited || bridge.switchSeq !== expectedBridgeSeq || mySeq < postCeiling) {
-      return { ok: false, stale: true, code: 'stale_scene_control', reason: 'bridge_changed_during_control', state: runnerState };
-    }
-    isPaused = wantPaused;
-    if (!isPaused) {
-      hostAutoPaused = false;
-      if (runnerState === WGC_RUNNER_STATES.WARM_STANDBY) { clearStandbyTimer(); standbyReason = null; throttledFps = null; }
-    } else if (!isHostAuto) hostAutoPaused = false;
-    else hostAutoPaused = true;
-    syncNonStandbyState();
-    return { ok: true, paused: isPaused, sent, state: runnerState };
-  }
-  const setPaused = (paused, optsArg = {}) => {
-    const mySeq = ++controlSeq;
-    latestPauseSeq = mySeq;
-    return runSerialized(() => _setPausedUnlocked(paused, { ...(isPlainObject(optsArg) ? optsArg : {}), hostAuto: false }, mySeq));
-  };
-
-  function syncHostVisibility({ minimized = false, hidden = false, standbyOnMinimize = false, standbyMs = DEFAULT_STANDBY_MS, reason = 'host-minimized' } = {}) {
-    const mySeq = ++controlSeq;
-    latestHostVisSeq = mySeq;
-    return runSerialized(async () => {
-      if (disposed || !activeBridge || activeBridge.exited) return { ok: true, paused: false, standby: false, state: runnerState };
-      if (mySeq < Math.max(latestHostVisSeq, latestPauseSeq)) {
-        return { ok: true, stale: true, paused: isPaused, standby: runnerState === WGC_RUNNER_STATES.WARM_STANDBY, state: runnerState };
-      }
-      if (minimized || hidden) {
-        if (standbyOnMinimize === true) { hostAutoPaused = true; return _enterWarmStandbyUnlocked({ standbyMs, reason, hostAuto: true }, mySeq); }
-        if (!isPaused && runnerState === WGC_RUNNER_STATES.ACTIVE_STREAMING) { hostAutoPaused = true; return _setPausedUnlocked(true, { hostAuto: true }, mySeq); }
-        return { ok: true, paused: isPaused, standby: runnerState === WGC_RUNNER_STATES.WARM_STANDBY, state: runnerState };
-      }
-      if (hostAutoPaused && (isPaused || runnerState === WGC_RUNNER_STATES.WARM_STANDBY)) return _setPausedUnlocked(false, { hostAuto: true }, mySeq);
-      hostAutoPaused = false;
-      return { ok: true, paused: isPaused, standby: false, state: runnerState };
-    });
-  }
-
-  function setThrottle(arg, extraOpts = {}) {
-    const isObj = isPlainObject(arg);
-    const optsArg = isObj ? arg : (isPlainObject(extraOpts) ? extraOpts : {});
-    const rawFps = isObj ? arg.fps : arg;
-    const explicitThrottled = optsArg.throttled;
-    const mySeq = ++controlSeq;
-    const isZeroPause = isObj && Number(rawFps) === 0 && explicitThrottled !== false;
-    if (isZeroPause) latestPauseSeq = mySeq;
-    else latestThrottleSeq = mySeq;
-    return runSerialized(async () => {
-      const targetErr = checkControlTarget(optsArg);
-      if (targetErr) return targetErr;
-      if (isZeroPause) {
-        const pRes = await _setPausedUnlocked(true, { ...optsArg, hostAuto: false, reason: optsArg.reason || 'throttle_zero_fps' }, mySeq);
-        return pRes.ok ? { ...pRes, fps: 0, throttled: true } : pRes;
-      }
-      if (mySeq < latestThrottleSeq) {
-        return { ok: false, stale: true, code: 'stale_scene_control', reason: 'superseded_by_newer_control', state: runnerState };
-      }
-      const bridge = activeBridge, expectedEpoch = sessionEpoch, expectedBridgeSeq = bridge.switchSeq;
-      const baseFps = bridge.fps || 30;
-      const isEmptyRestore = rawFps === null || rawFps === undefined || rawFps === false || Number(rawFps) <= 0;
-      const targetFps = isEmptyRestore ? baseFps : clampInt(rawFps, 1, 60, baseFps);
-      const shouldRestore = explicitThrottled === false || isEmptyRestore || targetFps >= baseFps;
-      const nextThrottledFps = (!shouldRestore && targetFps < baseFps) ? targetFps : null;
-      const prevEffectiveFps = throttledFps !== null ? throttledFps : (bridge.currentThrottleFps || baseFps);
-      if (throttledFps === nextThrottledFps && prevEffectiveFps === targetFps) {
-        syncNonStandbyState();
-        return { ok: true, fps: targetFps, throttled: nextThrottledFps !== null, deduped: true, state: runnerState };
-      }
-      await sendBridgeControl(bridge, { type: 'throttle', fps: targetFps });
-      if (disposed || sessionEpoch !== expectedEpoch || activeBridge !== bridge || bridge.exited || bridge.switchSeq !== expectedBridgeSeq || mySeq < latestThrottleSeq) {
-        return { ok: false, stale: true, code: 'stale_scene_control', reason: 'bridge_changed_during_control', state: runnerState };
-      }
-      bridge.currentThrottleFps = targetFps;
-      throttledFps = nextThrottledFps;
-      syncNonStandbyState();
-      return { ok: true, fps: targetFps, throttled: throttledFps !== null, state: runnerState };
-    });
-  }
+  const { enterWarmStandby, setPaused, syncHostVisibility, setThrottle } = createWgcControlCoordinator({
+    STATES: WGC_RUNNER_STATES,
+    defaultStandbyMs: DEFAULT_STANDBY_MS,
+    getStateCtx: () => ({ disposed, sessionEpoch, activeBridge, runnerState, standbyReason, lifecycleQueueDepth }),
+    setControlFields: (patch) => {
+      if (patch.isPaused !== undefined) isPaused = patch.isPaused;
+      if (patch.hostAutoPaused !== undefined) hostAutoPaused = patch.hostAutoPaused;
+      if (patch.throttledFps !== undefined) throttledFps = patch.throttledFps;
+      if (patch.standbyReason !== undefined) standbyReason = patch.standbyReason;
+      if (patch.runnerState !== undefined) runnerState = patch.runnerState;
+    },
+    bumpControlSeq: (kind) => {
+      const seq = ++controlSeq;
+      if (kind === 'pause') latestPauseSeq = seq;
+      else if (kind === 'hostVis') latestHostVisSeq = seq;
+      else latestThrottleSeq = seq;
+      return seq;
+    },
+    setStandbyDeadline: (val) => { standbyDeadlineAt = val; },
+    setStandbyTimer: (t) => { standbyTimer = t; },
+    clearStandbyTimer,
+    clearPropRetryTimers,
+    withLifecycle,
+    drainBridgeControl,
+    sendBridgeControl,
+    stopUnlocked: _stopUnlocked,
+    startLiveBridgeUnlocked: _startLiveBridgeUnlocked,
+    setOcclusionRecoveryMeta: (meta) => { occlusionRecoveryMeta = meta; },
+    getOcclusionRecoveryMeta: () => occlusionRecoveryMeta,
+    cancelBakeOnStandby: () => { if (activeBake) activeBake.cancel('standby'); },
+    onBridgeRecovered,
+  });
 
   function stopLiveBridge({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '' } = {}) {
     clearStandbyTimer(); clearPropRetryTimers();
+    occlusionRecoveryMeta = null;
     sessionEpoch += 1;
     const stopSeq = ++controlSeq;
     latestPauseSeq = Math.max(latestPauseSeq, stopSeq);
@@ -649,7 +536,7 @@ export function createWgcRunner(opts = {}) {
     if (!activeBridge && !(unreapedBridge && !unreapedBridge.exited) && !activeStartOp && forceCloseWeWindow !== true) {
       resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, unreaped: false, closedWeWindow: false, state: runnerState });
     }
-    return runSerialized(() => _stopUnlocked({ closeWeWindow, forceCloseWeWindow, weExe }));
+    return withLifecycle(() => _stopUnlocked({ closeWeWindow, forceCloseWeWindow, weExe }));
   }
 
   function getActiveBridge() {
@@ -669,6 +556,7 @@ export function createWgcRunner(opts = {}) {
       standbyUntil: standbyDeadlineAt, hasStandbyTimer: Boolean(standbyTimer), starting: Boolean(activeStartOp),
       baking: Boolean(activeBake), unreaped: Boolean(unreapedBridge && !unreapedBridge.exited),
       pendingPropTimers: propRetryTimers.size, activeBridge: getActiveBridge(),
+      hasPendingHostRecovery: Boolean(occlusionRecoveryMeta),
     };
   }
 
@@ -678,18 +566,20 @@ export function createWgcRunner(opts = {}) {
   };
 
   function dispose() {
-    disposed = true; sessionEpoch += 1;
+    disposed = true; sessionEpoch += 1; occlusionRecoveryMeta = null;
     clearStandbyTimer(); clearPropRetryTimers(); unbindWatchdog();
     if (activeStartOp) activeStartOp.cancel('disposed');
     if (activeBake) activeBake.cancel('disposed');
     if (!activeBridge && !(unreapedBridge && !unreapedBridge.exited) && !activeStartOp) {
       resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, closedWeWindow: false, state: runnerState });
     }
-    return runSerialized(() => _stopUnlocked({ closeWeWindow: true }));
+    return withLifecycle(() => _stopUnlocked({ closeWeWindow: true }));
   }
 
   return {
     resolveExePath, startLiveBridge, enterWarmStandby, setPaused, setThrottle, syncHostVisibility,
+    hasPendingHostRecovery: () => Boolean(occlusionRecoveryMeta),
+    getPendingHostRecoveryInfo: () => (occlusionRecoveryMeta ? { workshopId: occlusionRecoveryMeta.workshopId, switchSeq: occlusionRecoveryMeta.switchSeq, reason: occlusionRecoveryMeta.reason } : null),
     requestBakeViaWgc, cancelBake, stopLiveBridge, getActiveBridge, getState, isWgcBridgeReady, dispose,
   };
 }

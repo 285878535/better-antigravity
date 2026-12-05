@@ -568,15 +568,17 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
     rpcCalls.length = 0;
     fireDoc('scroll');
     assert.deepEqual(wsList[0].sent, [], '/stream WS must NOT receive throttle control messages');
+    const rtVid = rpcCalls[0]?.payload?.viewerId;
+    assert.ok(typeof rtVid === 'string' && rtVid.length > 0, 'we-scene-throttle must include non-empty viewerId');
     assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
-      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
     ]);
     clock.advance(199);
     assert.equal(rpcCalls.length, 1);
     clock.advance(1);
     assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
-      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
-      { action: 'we-scene-throttle', payload: { fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
     ]);
 
     // Streaming yield: stays at 12fps until streaming ends
@@ -585,15 +587,15 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
     streaming = true;
     fireDoc('keydown');
     assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
-      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
     ]);
     clock.advance(250);
     assert.equal(rpcCalls.length, 1, 'Must remain throttled at 12fps while streaming');
     streaming = false;
     client.syncVideoPlayback();
     assert.deepEqual(rpcCalls.map((r) => ({ action: r.action, payload: r.payload })), [
-      { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
-      { action: 'we-scene-throttle', payload: { fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+      { action: 'we-scene-throttle', payload: { viewerId: rtVid, fps: 30, throttled: false, workshopId: '1002', switchSeq: 2 } },
     ]);
     assert.deepEqual(wsList[0].sent, [], '/stream WS must stay free of control commands');
 
@@ -1144,8 +1146,8 @@ test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle via Daemo
   wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
   assert.deepEqual(sentMain, [], '/stream WS must NOT receive pause/throttle');
   assert.deepEqual(ctrlMain, [
-    { action: 'we-scene-pause', payload: { paused: true, workshopId: '1002', switchSeq: 2 } },
-    { action: 'we-scene-throttle', payload: { fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
+    { action: 'we-scene-pause', payload: { viewerId: ctl.getViewerId(), paused: true, workshopId: '1002', switchSeq: 2 } },
+    { action: 'we-scene-throttle', payload: { viewerId: ctl.getViewerId(), fps: 12, throttled: true, workshopId: '1002', switchSeq: 2 } },
   ]);
 
   // Stale switchSeq=1 must be ignored; when unpaused & unthrottled, streaming sends nothing extra
@@ -1757,7 +1759,7 @@ test('Stage 1 (A.1/A.2): TLP & maximized side panel Mica zero-blur + Composer +.
   assert.ok(micaAuxRule, 'Mica aux background rule must expand to :is(AUX, TLP)');
 
   const micaCompRule = opticsSurfaces.SURFACE_CSS_RULES.find((r) => r.includes('var(--ag-wp-mica-input,none)') && r.includes('[data-testid="subagent-tab-composer"]>div.rounded-xl'));
-  assert.ok(micaCompRule && micaCompRule.includes('min(.88,calc(var(--ag-wp-glass-input-a,.74)+.08))'), 'Mica composer rule must include subagent-tab-composer and raise opacity to +.08');
+  assert.ok(micaCompRule && micaCompRule.includes('min(.88,calc(var(--ag-wp-glass-input-a,.74) + .08))'), 'Mica composer rule must include subagent-tab-composer and raise opacity to + .08');
 
   const hdrRule = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-header="true"]::before') && r.includes('blur(18px)'));
   assert.ok(hdrRule, 'HDR::before must preserve live blur(18px)');
@@ -1815,9 +1817,13 @@ test('Stage 1 (B.1-B.3): 1800ms throttle, RGB+OKLCH dual deadband zero-write, an
   assert.equal(setAttrCount, attr0, 'Deadband hit must perform 0 setAttribute');
   assert.deepEqual(ctl.getLastCommittedRgbs(), snapshot0, 'Deadband hit must leave lastCommittedRgbs completely untouched');
 
-  // Step >= 10 RGB distance -> commits immediately
+  // EMA advances first; gradual +12 drift keeps accumulating until smoothed EMA crosses deadband >= 10
   fill(112, 120, 140);
-  assert.equal(ctl.applyMicaRgba(rgba, 30, 17), true, 'RGB dist >= 10 must exceed deadband and commit');
+  let stepped = false;
+  for (let tick = 0; tick < 8; tick += 1) {
+    if (ctl.applyMicaRgba(rgba, 30, 17)) { stepped = true; break; }
+  }
+  assert.equal(stepped, true, 'Repeated smoothed EMA progression must cross deadband without stalling');
   assert.ok(setPropCount > writes0);
 
   // Freeze suppression via __agDomBus.isBusy / data-ag-perf-busy="1": 0 reapplyCachedMicaNodes on detached/remounted shell
@@ -1960,4 +1966,162 @@ test('Stage 1 (B.4): 3-tier --ag-wp-* scope sinking & paletteSig dirty cache avo
   slot = { ...slot, exposure: 0.75 };
   dom.applyCssVars({ forceSync: true });
   assert.equal(styleWriteCount, writesAfterInit + 1, 'Exposure change affecting overlay bg must update #ag-prism-wp-vars-css');
+});
+
+test('Codex P2-6/P2-7/P2-9/P2-10/P2-11 回归: toBlob 取消零泄漏+5区隔离、EMA 渐变收敛、最大化侧栏 Mica、calc 空格与 :root 分割线', () => {
+  // 1) P2-6 + P2-7: 静态图异步 toBlob 中途取消零泄漏 & WebP->PNG 5 区画布严格隔离
+  const micaMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'mica-sampler.js'));
+  const clock = createFakeClock(7000);
+  const { doc } = createCanvasDom();
+  doc.hidden = false; doc.hasFocus = () => true;
+  const shells = mountFiveMicaShells(doc);
+  let urlSeq = 0;
+  const createdUrls = [];
+  const revokedUrls = [];
+  const pendingToBlobs = [];
+  const zoneDrawMarkers = new Map();
+  let zoneTagSeq = 0;
+  let imgEl = { tagName: 'IMG', src: 'file:///scene-a.jpg', currentSrc: 'file:///scene-a.jpg', complete: true, naturalWidth: 1600, naturalHeight: 900 };
+  let mode = 'webp-null-png';
+  const origCE = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      const myId = ++zoneTagSeq;
+      const origCtxFn = el.getContext;
+      el.getContext = (k, o) => {
+        const c = origCtxFn(k, o);
+        if (!c) return c;
+        const origDraw = c.drawImage.bind(c);
+        c.drawImage = (src, sx, sy, sw, sh, ...rest) => {
+          if (src && src.tagName !== 'IMG') zoneDrawMarkers.set(myId, { id: myId, sx, sy, sw, sh, el });
+          return origDraw(src, sx, sy, sw, sh, ...rest);
+        };
+        return c;
+      };
+      el.toBlob = (cb, mime) => {
+        pendingToBlobs.push({
+          mime, el, marker: zoneDrawMarkers.get(myId) || null,
+          fire(blobArg) {
+            if (blobArg !== undefined) cb(blobArg);
+            else if (mode === 'webp-null-png' && mime === 'image/webp') cb(null);
+            else cb({ type: mime, zoneId: myId, sx: zoneDrawMarkers.get(myId)?.sx });
+          },
+        });
+      };
+    }
+    return el;
+  };
+  const fakeWin = {
+    innerWidth: 1600, innerHeight: 900, Date: { now: clock.getNow },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    URL: {
+      createObjectURL: (blob) => { const u = `blob:z-${++urlSeq}-${blob.zoneId}-${blob.sx}`; createdUrls.push(u); return u; },
+      revokeObjectURL: (u) => revokedUrls.push(u),
+    },
+    addEventListener() {}, removeEventListener() {},
+  };
+  const ctl = micaMod.createMicaSamplerController({
+    win: fakeWin, doc, isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    getActiveSlot: () => ({ vibe: 'static', advanced: {} }), getMediaEl: () => imgEl, getMediaTag: () => 'IMG',
+    getRenderMode: () => 'http', getIsLivePaused: () => false, isLiveSceneWorkerMica: () => false,
+    isPeekOrSplitActive: () => false, isReducedMotion: () => false, isEcoMode: () => false,
+    isStreamActive: () => false, getLastInputAt: () => ({ scrollAt: 0, keyAt: 0 }),
+  });
+
+  try {
+    // 1a) Asynchronous WebP->PNG fallback keeps 5 distinct per-zone canvases
+    ctl.syncMicaLoop();
+    assert.equal(pendingToBlobs.length, 5);
+    const distinctCanvases = new Set(pendingToBlobs.map((p) => p.el));
+    assert.equal(distinctCanvases.size, 5, 'Each of 5 Mica zones must own an independent canvas so PNG fallback never overwrites prior zones');
+    while (pendingToBlobs.length > 0) pendingToBlobs.shift().fire();
+    const topVal = shells.topEl.style.getPropertyValue('--ag-wp-mica-top');
+    const readVal = shells.readEl.style.getPropertyValue('--ag-wp-mica-read');
+    assert.notEqual(topVal, readVal, 'Zone 0 and Zone 4 must produce distinct blob URLs after PNG fallback');
+    for (const el of distinctCanvases) assert.equal(el.width, 0, 'Completed zone canvas must zero width');
+
+    // 1b) Mid-flight cancel revokes already-created tempUrls immediately and leaks 0 late callbacks
+    imgEl = { tagName: 'IMG', src: 'file:///scene-b.jpg', currentSrc: 'file:///scene-b.jpg', complete: true, naturalWidth: 1600, naturalHeight: 900 };
+    ctl.syncMicaLoop();
+    assert.equal(pendingToBlobs.length, 5);
+    pendingToBlobs.shift().fire({ type: 'image/webp', zoneId: 101, sx: 1 });
+    pendingToBlobs.shift().fire({ type: 'image/webp', zoneId: 102, sx: 2 });
+    const beforeCancelRevoked = revokedUrls.length;
+    ctl.stopMica(true);
+    assert.ok(revokedUrls.length >= beforeCancelRevoked + 2, 'Cancelling mid-bake must immediately revoke in-flight tempUrls');
+    while (pendingToBlobs.length > 0) pendingToBlobs.shift().fire({ type: 'image/webp', zoneId: 109, sx: 9 });
+    assert.equal(revokedUrls.length, createdUrls.length, 'Cancelled late callbacks must leak 0 blob URLs');
+  } finally {
+    ctl.stopMica(true);
+  }
+
+  // 2) P2-9: living-stage Ambilight + mica-sampler 推进 EMA 后再比死区，稳态渐变持续收敛不锁死
+  const { doc: ambDoc } = createCanvasDom();
+  ambDoc.hidden = false; ambDoc.hasFocus = () => true;
+  const rootEl = ambDoc.createElement('div');
+  rootEl.id = 'ag-prism-wallpaper-root';
+  ambDoc.body.appendChild(rootEl);
+  let sampleRgb = [20, 20, 20];
+  let rvfcCb = null;
+  let rvfcSeq = 0;
+  const vid2 = ambDoc.createElement('video');
+  vid2.readyState = 4; vid2.paused = false;
+  vid2.requestVideoFrameCallback = (cb) => { rvfcCb = cb; return ++rvfcSeq; };
+  vid2.cancelVideoFrameCallback = () => { rvfcCb = null; };
+  const origAmbCe = ambDoc.createElement.bind(ambDoc);
+  ambDoc.createElement = (tag) => {
+    const el = origAmbCe(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      const origGc = el.getContext;
+      el.getContext = (k, o) => {
+        const c = origGc(k, o);
+        if (c) c.getImageData = (_x, _y, w, h) => {
+          const d = new Uint8ClampedArray(w * h * 4);
+          for (let i = 0; i < d.length; i += 4) { d[i] = sampleRgb[0]; d[i + 1] = sampleRgb[1]; d[i + 2] = sampleRgb[2]; d[i + 3] = 255; }
+          return { width: w, height: h, data: d };
+        };
+        return c;
+      };
+    }
+    return el;
+  };
+  const livingCtl = livingStageMod.createLivingStageController({
+    win: { document: ambDoc, Date: { now: clock.getNow }, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer },
+    doc: ambDoc, markNoTrOwned: (e) => e,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    shouldPauseDynamic: () => false, getActiveSlot: () => ({ vibe: 'ambient', advanced: {} }),
+    getThemeProfile: () => ({ isLight: false, accentRgb: [91, 137, 214] }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    getMediaEl: () => vid2, getMediaTag: () => 'VIDEO', getRenderMode: () => 'http',
+    getRootEl: () => rootEl, getAmbientEl: () => null, isPeekOrSplitActive: () => false,
+    readAgentSignals: () => ({ phase: 'idle' }), onReapplyVars: () => {}, onCuratorSync: () => {},
+  });
+  try {
+    clock.advance(2000);
+    livingCtl.syncAmbilightLoop();
+    assert.equal(typeof rvfcCb, 'function', 'rVFC callback must be scheduled synchronously');
+    rvfcCb(clock.getNow());
+    assert.equal(rootEl.style.getPropertyValue('--ag-prism-wp-amb-rgb'), '20,20,20');
+    sampleRgb = [200, 200, 200];
+    // Simulate subsequent frames (>= 1800ms RVFC_MIN_INTERVAL_MS) under steady target 200 -> MUST keep converging, NEVER stall!
+    clock.advance(1900);
+    rvfcCb(clock.getNow());
+    const rgbStep1 = rootEl.style.getPropertyValue('--ag-prism-wp-amb-rgb').split(',').map(Number)[0];
+    clock.advance(1900);
+    rvfcCb(clock.getNow());
+    const rgbStep2 = rootEl.style.getPropertyValue('--ag-prism-wp-amb-rgb').split(',').map(Number)[0];
+    assert.ok(rgbStep1 > 40 && rgbStep2 > rgbStep1 + 15, `EMA must continue converging cleanly toward steady target (${rgbStep1} -> ${rgbStep2})`);
+  } finally {
+    livingCtl.teardownAll(true);
+  }
+
+  // 3) P2-10: 最大化侧栏 AUX Mica 选择器、规则覆盖与全部 CSS calc(+ ) 空格
+  assert.ok(micaMod.MICA_SHELL_SELS[2].includes('[data-side-panel-maximized] [data-side-panel-body]'));
+  const maxRule = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('var(--ag-wp-mica-aux,none)') && r.includes('[data-side-panel-maximized] [data-side-panel-body]'));
+  assert.ok(maxRule, 'Mica AUX rule must cover [data-side-panel-maximized] [data-side-panel-body]');
+  const calcMatches = opticsCss.WALLPAPER_CSS.match(/calc\([^)]+\)/g) || [];
+  for (const expr of calcMatches) {
+    assert.equal(/\S\+\S|\+\S|\S\+/.test(expr), false, `CSS calc binary + must preserve spaces on both sides: ${expr}`);
+  }
 });

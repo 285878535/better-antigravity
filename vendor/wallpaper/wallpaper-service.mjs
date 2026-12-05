@@ -86,6 +86,7 @@ export function createWallpaperService(opts = {}) {
     ...(typeof opts.stopGraceMs === 'number' ? { stopGraceMs: opts.stopGraceMs } : {}),
     ...(typeof log === 'function' ? { log } : {}),
     onBridgeExit: (b) => { if (liveSceneState && liveSceneState.workshopId === b?.workshopId) liveSceneState = null; },
+    onBridgeRecovered: (res) => { if (!disposed && res?.ok && res.workshopId) setLiveSlotState('dark', { ...res, reusedBridge: false }); },
   });
 
   const setLiveSlotState = (slotKey, info) => {

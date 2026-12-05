@@ -140,7 +140,7 @@
       const pPairs = tintOn && sp ? [0, 1, 2, 3].flatMap((i) => { const g = sp[`glow${i}`] || sp[`sp${i}`]; return [[`prism-${i}`, sp[`sp${i}`].hex], [`prism-${i}-rgb`, sp[`sp${i}`].tuple], [`glow-${i}`, g.hex], [`glow-${i}-rgb`, g.tuple]]; }) : [];
       const cPairs = [...pPairs, ['titlebar-overlay-bg', ovBg], ['titlebar-overlay-rgb', rgbTuple(ovRgb)], ['titlebar-overlay-fg', ovFg]];
       if (!tintOn) clearHProps([0, 1, 2, 3].flatMap((i) => [`--ag-wp-prism-${i}`, `--ag-wp-prism-${i}-rgb`, `--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
-      const palPairs = [...(tintOn ? DP_KEYS.map(([k, p]) => [k, dp[p]]) : []), ...cPairs];
+      const palPairs = [...(tintOn ? DP_KEYS.map(([k, p]) => [k, dp[p]]) : []), ...cPairs, ['--ag-prism-wp-divider', tok.divider], ['--ag-prism-wp-border-strong', tok.borderStrong]];
       syncVarsTag(palPairs, palPairs.map(([k, v]) => `${k}=${v}`).join('|'));
 
       const meta = cu.detectHostThemeMeta(), pVal = adv.parallax ?? slot.parallax ?? st.parallax;
