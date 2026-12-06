@@ -43,6 +43,7 @@ const RUNTIME_PARTS = [
   'src/runtime/holiday-snow-enhancer.js',
   'src/runtime/ripple-worker.js',
   'src/runtime/strict-input-focus.js',
+  'src/runtime/battery-power-guard.js',
   'i18n-core.js',
   'animated-icons.js',
   'motion-engine.js',

@@ -227,7 +227,7 @@ function createCh1Templates({
         sy('ProjectPartitions', e?.projectPartitions === 'on' || e?.projectPartitions === true, e);
         de && (e?.thoughtTranslate && e.thoughtTranslate !== 'off' ? de.setAttribute('data-ag-prism-thought-view', e.thoughtView === 'bilingual' ? 'bilingual' : 'immersive') : ra('data-ag-prism-thought-view'), de.setAttribute('data-ag-prism-sidebar-studio', e?.sidebarStudio === 'on' ? 'on' : 'off'));
         T(() => {
-          const pm = e?.performanceMode;
+          const pm = P('BatteryPowerGuard')?.isBatterySaving?.(D) ? 'performance' : e?.performanceMode;
           if (P('DomBus')?.applyPerformanceMode) P('DomBus').applyPerformanceMode(pm, D, W);
           else if (de && pm) de.setAttribute('data-ag-cs-perf-mode', pm === 'eco' ? 'performance' : pm === 'auto' ? 'balanced' : pm);
           P('ApplyIgnoreReducedMotion')?.(!!e?.ignoreReducedMotion);
