@@ -38,9 +38,18 @@ test('1) style.css light-mode surface craft upgrades crystal & alabaster readabi
     lightBlock.includes('[data-testid="model-selector-panel"] :is([role="menuitem"],[data-ces-orch-row="1"])[data-ces-model-selected="true"]'),
     'light block must style active model-selector row with crisp tinted highlight'
   );
+  const inlineCodeRule = lightBlock.match(
+    /:is\(\[data-testid="planner-response-text"\],\[data-testid="agent-response"\],\[data-testid="artifact-view"\]\) :not\(pre\)>code\{[^}]+\}/
+  );
+  assert.ok(inlineCodeRule, 'light block must elevate inline code pill contrast');
   assert.ok(
-    lightBlock.includes(':is([data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"]) :not(pre)>code'),
-    'light block must elevate inline code pill contrast'
+    inlineCodeRule[0].includes('box-shadow:inset 0 0 0 1px '),
+    'light inline code rule must use inset box-shadow instead of layout-shifting border/padding'
+  );
+  assert.equal(
+    /\b(?:border|padding)\s*:/.test(inlineCodeRule[0]),
+    false,
+    'light inline code rule must not declare border or padding'
   );
   assert.ok(
     lightBlock.includes('& [data-testid="side-question-panel"] .agy-card{'),

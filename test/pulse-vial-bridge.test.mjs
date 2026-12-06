@@ -2611,3 +2611,35 @@ test('pulse-vial-bridge updates pre-reset quota on expired resetAt and shares la
   rows = host.shadowRoot.querySelectorAll('.pv-qrow');
   assert.equal(rows[1].querySelector('.pv-qval').textContent.startsWith('94%'), true, 'Cached older conversation must inherit latest account quotaUpdatedAt groups');
 });
+
+test('telemetry-popover-layout KPI strip uses flex sizing so wider cache metrics do not clip', () => {
+  const layoutMod = require('../vendor/pulse-dashboard/telemetry-popover-layout.js');
+  const { win, doc, buildPulseStatusBar } = createPulseMockEnv();
+  const host = buildPulseStatusBar();
+  const sr = host.shadowRoot;
+  const cd = sr.getElementById('context-card');
+  const hd = sr.querySelector('.heading');
+  const bw = doc.createElement('div');
+  const qE = doc.createElement('div');
+  cd.appendChild(bw);
+  cd.appendChild(qE);
+
+  const state = layoutMod.attach({ sr, cd, hd, bw, qE, doc, win, storage: win.localStorage, st: { f: 0.2 } });
+  assert.ok(state, 'layoutMod.attach must succeed');
+  try {
+    const styleEl = sr.querySelector('style[data-ag-cs-pulse-layout-style="1"]');
+    assert.ok(styleEl, 'layout style element must be injected');
+    const css = styleEl.textContent;
+    const kpisRule = css.match(/(?:^|\})\.pvl-kpis\{([^}]+)\}/);
+    assert.ok(kpisRule, '.pvl-kpis rule must exist');
+    assert.equal(kpisRule[1].includes('display:flex'), true, '.pvl-kpis must use display:flex');
+    assert.equal(kpisRule[1].includes('grid-template-columns'), false, '.pvl-kpis must not use grid-template-columns');
+
+    const kpiRule = css.match(/(?:^|\})\.pvl-kpi\{([^}]+)\}/);
+    assert.ok(kpiRule, '.pvl-kpi rule must exist');
+    assert.equal(kpiRule[1].includes('flex:1 1 auto'), true, '.pvl-kpi must use flex:1 1 auto');
+    assert.equal(kpiRule[1].includes('min-width:0'), true, '.pvl-kpi must retain min-width:0');
+  } finally {
+    layoutMod.detach(sr);
+  }
+});

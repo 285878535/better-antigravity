@@ -5,6 +5,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isDarwinSystemRootSymlink } from '../../src/utils/fs-atomic.cjs';
+import {
+  parseDarwinVmStatAvailableMb,
+  parseLinuxMeminfoAvailableMb,
+  getAvailableOsMemoryMbAsync,
+} from './os-memory-probe.mjs';
+export {
+  parseDarwinVmStatAvailableMb,
+  parseLinuxMeminfoAvailableMb,
+  getAvailableOsMemoryMbAsync,
+};
 
 const GUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -445,13 +455,22 @@ export async function collectStorageHealthExtrasAsync({
 
   let osFreeMb = null;
   let osTotalMb = null;
-  if (Number.isFinite(Number(_testOverrides?.osFreeMb))) {
+  if (_testOverrides?.osMemProbe && typeof _testOverrides.osMemProbe === 'object') {
+    const probe = _testOverrides.osMemProbe;
+    osFreeMb = await getAvailableOsMemoryMbAsync(probe);
+    const rawTotal = typeof probe.totalmemFn === 'function' ? probe.totalmemFn() : os.totalmem();
+    osTotalMb =
+      _testOverrides?.osTotalMb != null && Number.isFinite(Number(_testOverrides.osTotalMb))
+        ? Number(Number(_testOverrides.osTotalMb).toFixed(1))
+        : Number((rawTotal / 1048576).toFixed(1));
+  } else if (_testOverrides?.osFreeMb != null && Number.isFinite(Number(_testOverrides.osFreeMb))) {
     osFreeMb = Number(Number(_testOverrides.osFreeMb).toFixed(1));
-    osTotalMb = Number.isFinite(Number(_testOverrides?.osTotalMb))
-      ? Number(Number(_testOverrides.osTotalMb).toFixed(1))
-      : Number((os.totalmem() / 1048576).toFixed(1));
+    osTotalMb =
+      _testOverrides?.osTotalMb != null && Number.isFinite(Number(_testOverrides.osTotalMb))
+        ? Number(Number(_testOverrides.osTotalMb).toFixed(1))
+        : Number((os.totalmem() / 1048576).toFixed(1));
   } else if (!_testOverrides?.convDir) {
-    osFreeMb = Number((os.freemem() / 1048576).toFixed(1));
+    osFreeMb = await getAvailableOsMemoryMbAsync();
     osTotalMb = Number((os.totalmem() / 1048576).toFixed(1));
   }
 
