@@ -9,6 +9,11 @@ import { createRequire } from 'node:module';
 
 import * as arch from '../sidecars/daemon/conversation-archive.mjs';
 import {
+  clearVerifiedRefusedHubCache,
+  probeWindowsStorageBusySync,
+  probeWindowsStorageBusyAsync,
+} from '../sidecars/daemon/archive-storage-probe.mjs';
+import {
   decodeWindowsConsoleOutput,
   evaluateWindowsHostExitGateAsync,
   evaluateWindowsHostExitGateSync,
@@ -805,6 +810,541 @@ test('3-tier memory pressure + StorageGuard 5GB blindspot fix + gomemlimit-apply
     assert.equal(snooze1.action, 'storage-snooze');
     assert.equal(snooze2.ok, true);
     assert.equal(snooze2.action, 'storage-guard-snooze');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Isolated agy.exe release via pure read-only metadata probe & hub_*.json refused cache', async () => {
+  clearVerifiedRefusedHubCache();
+  // 0) Static redline assertions on archive-storage-probe.mjs (0 file handles / renames / state.vscdb)
+  const probeSrc = fs.readFileSync(path.join(ROOT, 'sidecars/daemon/archive-storage-probe.mjs'), 'utf8');
+  assert.equal(/\b(?:openSync|renameSync|writeFileSync|unlinkSync|DatabaseSync)\b/.test(probeSrc), false);
+  assert.equal(/state\.vscdb/i.test(probeSrc), false);
+
+  const tmpRoot = mkTmp('prism-agy-storage-probe-');
+  let liveHubSrv = null;
+  let closedHubSrv = null;
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const daemonDir = path.join(baseDir, 'daemon');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(daemonDir, { recursive: true });
+
+    const missingLock = path.join(tmpRoot, 'missing-lockfile');
+    const agyOnlyCsv = [
+      '"agy.exe","4196","Console","1","102,400 K","Unknown","HOST\\User","0:00:05","N/A"',
+      '"agy.exe","21164","Console","1","98,200 K","Unknown","HOST\\User","0:00:04","N/A"',
+    ].join('\r\n');
+    const baseGateOpts = {
+      hostPid: 999999,
+      cdpPort: 59999,
+      lockfilePath: missingLock,
+      tasklistCsv: agyOnlyCsv,
+      killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+      probeCdpPortFn: async () => ({ status: 'refused' }),
+      probeLockfileFn: () => ({ released: true, existed: false, status: 'absent' }),
+    };
+
+    // 1) Injected probe returning busy:false clears isolated agy.exe
+    const injectedClear = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir,
+      probeStorageBusyFn: async () => ({ busy: false, reason: 'clear' }),
+    });
+    assert.equal(injectedClear.running, false);
+    assert.equal(injectedClear.blockers.length, 0);
+    assert.equal(injectedClear.ignoredAcp.length, 2);
+    assert.ok(injectedClear.ignoredAcp.every((item) => item.isolatedNoStorageLock === true));
+
+    // 2) Real clean temp directory (old .db + old convDir mtime >12s + stale hub_*.json with dead port) clears agy.exe
+    const oldDb = path.join(convDir, `${makeGuid(1)}.db`);
+    fs.writeFileSync(oldDb, 'old-db');
+    const oldTime = new Date(Date.now() - 600_000);
+    fs.utimesSync(oldDb, oldTime, oldTime);
+    fs.utimesSync(convDir, oldTime, oldTime);
+
+    closedHubSrv = net.createServer((s) => s.end());
+    await new Promise((resolve) => closedHubSrv.listen(0, '127.0.0.1', resolve));
+    const deadPort = closedHubSrv.address().port;
+    await new Promise((resolve) => closedHubSrv.close(resolve));
+    closedHubSrv = null;
+
+    const staleHubPath = path.join(daemonDir, 'hub_stale.json');
+    fs.writeFileSync(staleHubPath, JSON.stringify({ pid: 77777, httpsPort: deadPort, httpPort: deadPort }), 'utf8');
+    fs.utimesSync(staleHubPath, oldTime, oldTime);
+
+    const realCleanGate = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir,
+      killFn: (pid) => {
+        if (pid === 77777) return true; // simulate PID reuse by unrelated OS process
+        const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e;
+      },
+    });
+    assert.equal(realCleanGate.running, false, 'Stale hub_*.json with ECONNREFUSED port must NOT falsely block');
+    assert.equal(realCleanGate.blockers.length, 0);
+    assert.equal(realCleanGate.ignoredAcp.length, 2);
+
+    // 3) Missing or non-existent convDir must fail-closed
+    const missingConvGate = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir: '',
+    });
+    assert.equal(missingConvGate.running, true);
+    assert.equal(missingConvGate.blockers.length, 2);
+    const nonExistentProbe = await probeWindowsStorageBusyAsync(path.join(tmpRoot, 'does-not-exist', 'conversations'));
+    assert.equal(nonExistentProbe.busy, true);
+    assert.equal(nonExistentProbe.reason, 'invalid-or-missing-dir');
+
+    // 4) Recent (<12s) metadata files in baseDir must fail-closed with recent-metadata-write
+    const metaFiles = [
+      'conversation_summaries.db',
+      'conversation_summaries.db-wal',
+      'conversation_summaries.db-shm',
+      'agyhub_summaries_proto.pb',
+      'antigravity_state.pbtxt',
+    ];
+    for (const metaName of metaFiles) {
+      const metaPath = path.join(baseDir, metaName);
+      fs.writeFileSync(metaPath, `active-${metaName}`);
+      const metaGate = await evaluateWindowsHostExitGateAsync({ ...baseGateOpts, convDir });
+      assert.equal(metaGate.running, true, `${metaName} recent write must block`);
+      assert.equal(metaGate.blockers.length, 2);
+      assert.equal(metaGate.blockers[0].reason, 'recent-metadata-write');
+      fs.unlinkSync(metaPath);
+    }
+
+    // 4b) Recent (<12s) new .db, .db-wal, convDir mtime, and future clock-skew mtime must fail-closed with recent-conv-write / recent-metadata-write
+    const freshDbPath = path.join(convDir, `${makeGuid(2)}.db`);
+    fs.writeFileSync(freshDbPath, 'fresh-db');
+    fs.utimesSync(convDir, oldTime, oldTime); // isolate file-level mtime check from dir mtime
+    const freshConvProbe = probeWindowsStorageBusySync(convDir);
+    assert.equal(freshConvProbe.busy, true);
+    assert.equal(freshConvProbe.reason, 'recent-conv-write');
+    fs.unlinkSync(freshDbPath);
+    fs.utimesSync(convDir, oldTime, oldTime);
+
+    const freshConvWal = path.join(convDir, `${makeGuid(1)}.db-wal`);
+    fs.writeFileSync(freshConvWal, 'wal-data');
+    fs.utimesSync(convDir, oldTime, oldTime);
+    const convWalProbe = probeWindowsStorageBusySync(convDir);
+    assert.equal(convWalProbe.busy, true);
+    assert.equal(convWalProbe.reason, 'recent-conv-write');
+    fs.unlinkSync(freshConvWal);
+
+    // convDir itself recently touched (e.g. file deletion/rename inside convDir) must block even if .db files are old
+    fs.utimesSync(convDir, new Date(), new Date());
+    const convDirTouchProbe = probeWindowsStorageBusySync(convDir);
+    assert.equal(convDirTouchProbe.busy, true);
+    assert.equal(convDirTouchProbe.reason, 'recent-conv-write');
+    fs.utimesSync(convDir, oldTime, oldTime);
+
+    // Future clock skew on base metadata file must fail-closed
+    const futureMeta = path.join(baseDir, 'conversation_summaries.db');
+    fs.writeFileSync(futureMeta, 'future-skew');
+    const futureTime = new Date(Date.now() + 30_000);
+    fs.utimesSync(futureMeta, futureTime, futureTime);
+    const futureProbe = probeWindowsStorageBusySync(convDir);
+    assert.equal(futureProbe.busy, true);
+    assert.equal(futureProbe.reason, 'recent-metadata-write');
+    fs.unlinkSync(futureMeta);
+
+    // 4c) Symlink baseDir/convDir or metadata file must fail-closed (via pure mock fsImpl)
+    const symlinkProbe = probeWindowsStorageBusySync(convDir, {
+      fsImpl: {
+        lstatSync: () => ({ isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false, mtimeMs: oldTime.getTime() }),
+        readdirSync: () => [],
+        readFileSync: () => '',
+      },
+    });
+    assert.equal(symlinkProbe.busy, true);
+    assert.equal(symlinkProbe.reason, 'invalid-or-missing-dir');
+
+    const symlinkMetaProbe = probeWindowsStorageBusySync(convDir, {
+      fsImpl: {
+        lstatSync: (p) => {
+          if (path.basename(p) === 'conversation_summaries.db') {
+            return { isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false, mtimeMs: oldTime.getTime() };
+          }
+          if (p === path.resolve(convDir) || p === path.dirname(path.resolve(convDir))) {
+            return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, mtimeMs: oldTime.getTime() };
+          }
+          const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e;
+        },
+        readdirSync: () => [],
+        readFileSync: () => '',
+      },
+    });
+    assert.equal(symlinkMetaProbe.busy, true);
+    assert.equal(symlinkMetaProbe.reason, 'symlink-storage-file');
+
+    // 5) P2 hub_*.json read-only refused cache: Async records refused dead port -> Sync hits cache -> mtime change invalidates
+    clearVerifiedRefusedHubCache();
+    const recentHubTime = new Date(Date.now() - 3600_000); // 1h ago (inside 12h hubRecentSyncMs window)
+    fs.utimesSync(staleHubPath, recentHubTime, recentHubTime);
+    const livePidKill = (pid) => {
+      if (pid === 77777) return true;
+      const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e;
+    };
+    const asyncCachedPass = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir,
+      killFn: livePidKill,
+    });
+    assert.equal(asyncCachedPass.running, false);
+
+    const syncCacheHit = evaluateWindowsHostExitGateSync({
+      ...baseGateOpts,
+      cdpAlreadyRefused: true,
+      convDir,
+      killFn: livePidKill,
+    });
+    assert.equal(syncCacheHit.running, false, 'Sync gate must reuse verified refused hub_*.json cache within 60s');
+    assert.equal(syncCacheHit.ignoredAcp.length, 2);
+
+    // Changing hub_*.json mtime invalidates cache key -> Sync falls back to fail-closed
+    const newerHubTime = new Date(Date.now() - 1800_000);
+    fs.utimesSync(staleHubPath, newerHubTime, newerHubTime);
+    const syncAfterMtimeChange = evaluateWindowsHostExitGateSync({
+      ...baseGateOpts,
+      cdpAlreadyRefused: true,
+      convDir,
+      killFn: livePidKill,
+    });
+    assert.equal(syncAfterMtimeChange.running, true);
+    assert.equal(syncAfterMtimeChange.blockers[0].reason, 'hub-pid-recent-alive');
+
+    // Re-populate cache via Async, then explicit clearVerifiedRefusedHubCache() invalidates Sync hit
+    await evaluateWindowsHostExitGateAsync({ ...baseGateOpts, convDir, killFn: livePidKill });
+    clearVerifiedRefusedHubCache();
+    const syncAfterClear = evaluateWindowsHostExitGateSync({
+      ...baseGateOpts,
+      cdpAlreadyRefused: true,
+      convDir,
+      killFn: livePidKill,
+    });
+    assert.equal(syncAfterClear.running, true);
+    assert.equal(syncAfterClear.blockers[0].reason, 'hub-pid-recent-alive');
+    fs.utimesSync(staleHubPath, oldTime, oldTime);
+
+    // 6) Injected probe error (EBUSY) must fail-closed
+    const lockedGate = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir,
+      probeStorageBusyFn: async () => ({ busy: true, reason: 'file-lock-busy' }),
+    });
+    assert.equal(lockedGate.running, true);
+    assert.equal(lockedGate.blockers.length, 2);
+    assert.equal(lockedGate.blockers[0].reason, 'file-lock-busy');
+
+    // 7) Live hub_*.json listening on 127.0.0.1 must fail-closed
+    liveHubSrv = net.createServer((s) => s.end());
+    await new Promise((resolve) => liveHubSrv.listen(0, '127.0.0.1', resolve));
+    const livePort = liveHubSrv.address().port;
+    const liveHubPath = path.join(daemonDir, 'hub_live.json');
+    fs.writeFileSync(liveHubPath, JSON.stringify({ pid: 88888, httpsPort: livePort }), 'utf8');
+    const liveHubGate = await evaluateWindowsHostExitGateAsync({
+      ...baseGateOpts,
+      convDir,
+      killFn: (pid) => {
+        if (pid === 88888) return true;
+        const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e;
+      },
+    });
+    assert.equal(liveHubGate.running, true);
+    assert.equal(liveHubGate.blockers.length, 2);
+    assert.equal(liveHubGate.blockers[0].reason, 'hub-alive');
+  } finally {
+    clearVerifiedRefusedHubCache();
+    if (liveHubSrv) try { liveHubSrv.close(); } catch {}
+    if (closedHubSrv) try { closedHubSrv.close(); } catch {}
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Settle storage drift guard aborts with HOST_RESTARTED_DURING_SETTLE when metadata or .db mutates mid-settle', async () => {
+  const tmpRoot = mkTmp('prism-settle-drift-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+
+    const oldTime = new Date(Date.now() - 5 * 3600_000);
+    const mainId = makeGuid(10);
+    const subId = makeGuid(11);
+    const subDbPath = path.join(convDir, `${subId}.db`);
+    fs.writeFileSync(path.join(convDir, `${mainId}.db`), 'main-db');
+    fs.writeFileSync(subDbPath, 'sub-db-v1');
+    fs.utimesSync(path.join(convDir, `${mainId}.db`), oldTime, oldTime);
+    fs.utimesSync(subDbPath, oldTime, oldTime);
+    fs.utimesSync(convDir, oldTime, oldTime);
+    arch.saveCatalogIndex(archiveDir, {
+      [mainId]: { summary: 'Main', status: 'IDLE', lastModifiedTime: oldTime.toISOString() },
+      [subId]: { summary: 'Sub', status: 'IDLE', parentConversationId: mainId, lastModifiedTime: oldTime.toISOString() },
+    });
+
+    // Case A: conversation_summaries.db-wal appears/mutates during settle-1 sleep
+    let archiveCallsA = 0;
+    const walPath = path.join(baseDir, 'conversation_summaries.db-wal');
+    const resWalDrift = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 100,
+        recheckGapMs: 50,
+      },
+      {
+        platform: 'win32',
+        evaluateExitGate: async () => ({
+          running: false,
+          blockers: [],
+          ignoredAcp: [{ imageName: 'agy.exe', pid: 4196, isolatedNoStorageLock: true }],
+          ignoredSidecars: [],
+        }),
+        sleep: async (ms) => {
+          if (ms === 100 && !fs.existsSync(walPath)) {
+            fs.writeFileSync(walPath, 'new-wal-activity');
+          }
+        },
+        archiveFn: () => {
+          archiveCallsA += 1;
+          return { ok: true, movedCount: 1 };
+        },
+      }
+    );
+    assert.equal(resWalDrift.ok, false);
+    assert.equal(resWalDrift.code, 'HOST_RESTARTED_DURING_SETTLE');
+    assert.equal(resWalDrift.relaunched, false);
+    assert.equal(archiveCallsA, 0, 'archiveConversations must NOT run after settle-1 storage drift');
+    assert.equal(fs.existsSync(subDbPath), true, 'Original .db must remain untouched on disk');
+    const traceA = fs.readFileSync(path.join(archiveDir, 'archive-trace.log'), 'utf8');
+    assert.ok(traceA.includes('settle-1-storage-drift'));
+    fs.unlinkSync(walPath);
+
+    // Case B: convDir *.db mtime/size changes during recheckGapMs (settle-2)
+    let archiveCallsB = 0;
+    const resConvDbDrift = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 100,
+        recheckGapMs: 50,
+      },
+      {
+        platform: 'win32',
+        evaluateExitGate: async () => ({
+          running: false,
+          blockers: [],
+          ignoredAcp: [{ imageName: 'agy.exe', pid: 4196, isolatedNoStorageLock: true }],
+          ignoredSidecars: [],
+        }),
+        sleep: async (ms) => {
+          if (ms === 50) {
+            fs.writeFileSync(subDbPath, 'sub-db-mutated-size-changed');
+          }
+        },
+        archiveFn: () => {
+          archiveCallsB += 1;
+          return { ok: true, movedCount: 1 };
+        },
+      }
+    );
+    assert.equal(resConvDbDrift.ok, false);
+    assert.equal(resConvDbDrift.code, 'HOST_RESTARTED_DURING_SETTLE');
+    assert.equal(resConvDbDrift.relaunched, false);
+    assert.equal(archiveCallsB, 0, 'archiveConversations must NOT run after settle-2 storage drift');
+    assert.equal(fs.readFileSync(subDbPath, 'utf8'), 'sub-db-mutated-size-changed');
+    const traceB = fs.readFileSync(path.join(archiveDir, 'archive-trace.log'), 'utf8');
+    assert.ok(traceB.includes('settle-2-storage-drift'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('HOST_EXIT_TIMEOUT empty-desktop rescue relaunches host only when Antigravity desktop window is truly absent and lockfile released', async () => {
+  const tmpRoot = mkTmp('prism-timeout-rescue-');
+  try {
+    const convDir = path.join(tmpRoot, 'conversations');
+    const archiveDir = path.join(tmpRoot, 'conversations_archive');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+
+    // 1) Empty desktop (allWindowless=true, blocked by agy.exe) -> relaunches host & writes sanitized blockers
+    let rescueLaunchCalls = 0;
+    const rescueRes = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        hostPid: 999999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        gracefulQuit: true,
+        relaunch: true,
+        waitExitTimeoutMs: 500,
+        pollMs: 50,
+        settleMs: 0,
+        recheckGapMs: 0,
+      },
+      {
+        platform: 'win32',
+        sleep: async () => {},
+        requestGracefulQuit: async () => true,
+        evaluateExitGate: async () => ({
+          running: true,
+          blockers: [{ imageName: 'agy.exe', pid: 4196, reason: 'hub-alive', windowTitle: 'C:\\Users\\Secret\\Path' }],
+          ignoredAcp: [],
+          ignoredSidecars: [],
+          signals: { allWindowless: true, hostPidStatus: 'knownExited' },
+        }),
+        launchHost: async (exe, args) => {
+          rescueLaunchCalls += 1;
+          assert.equal(exe, 'C:\\Antigravity\\Antigravity.exe');
+          assert.deepEqual(args, ['--remote-debugging-port=0']);
+          return true;
+        },
+      }
+    );
+    assert.equal(rescueRes.ok, false);
+    assert.equal(rescueRes.code, 'HOST_EXIT_TIMEOUT');
+    assert.equal(rescueRes.relaunched, true);
+    assert.equal(rescueLaunchCalls, 1);
+
+    const diskResult = arch.readLastArchiveResult(archiveDir);
+    assert.equal(diskResult.relaunched, true);
+    assert.equal(diskResult.code, 'HOST_EXIT_TIMEOUT');
+    assert.equal(diskResult.blockers.length, 1);
+    assert.equal(diskResult.blockers[0].imageName, 'agy.exe');
+    assert.equal(diskResult.blockers[0].pid, 4196);
+    assert.equal(diskResult.blockers[0].reason, 'hub-alive');
+    assert.equal(diskResult.blockers[0].windowTitle, undefined, 'Sanitized blocker summary must omit raw windowTitle');
+    assert.equal(diskResult.blockers[0].hasWindowTitle, true);
+    const traceText = fs.readFileSync(path.join(archiveDir, 'archive-trace.log'), 'utf8');
+    assert.ok(traceText.includes('HOST_EXIT_TIMEOUT_RELAUNCH'));
+
+    // 2) Windowed Antigravity.exe still alive -> MUST NOT relaunch
+    let blockedLaunchCalls = 0;
+    const stillOpenRes = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        hostPid: 999999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        gracefulQuit: true,
+        relaunch: true,
+        waitExitTimeoutMs: 500,
+        pollMs: 50,
+        settleMs: 0,
+        recheckGapMs: 0,
+      },
+      {
+        platform: 'win32',
+        sleep: async () => {},
+        requestGracefulQuit: async () => true,
+        evaluateExitGate: async () => ({
+          running: true,
+          blockers: [{ imageName: 'Antigravity.exe', pid: 5512, windowTitle: 'Workspace - Antigravity' }],
+          ignoredAcp: [],
+          ignoredSidecars: [],
+          signals: { allWindowless: false, hostPidStatus: 'knownExited' },
+        }),
+        launchHost: async () => {
+          blockedLaunchCalls += 1;
+          return true;
+        },
+      }
+    );
+    assert.equal(stillOpenRes.ok, false);
+    assert.equal(stillOpenRes.code, 'HOST_EXIT_TIMEOUT');
+    assert.equal(stillOpenRes.relaunched, false);
+    assert.equal(blockedLaunchCalls, 0);
+
+    // 3) Empty desktop (allWindowless=true) BUT lockfile NOT released (early startup 0-2s before window title appears) -> MUST NOT relaunch
+    const activeLockfile = path.join(tmpRoot, 'lockfile');
+    fs.writeFileSync(activeLockfile, '');
+    let lockHeldLaunchCalls = 0;
+    const lockHeldCustomRes = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        hostPid: 999999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        lockfilePath: activeLockfile,
+        gracefulQuit: true,
+        relaunch: true,
+        waitExitTimeoutMs: 500,
+        pollMs: 50,
+        settleMs: 0,
+        recheckGapMs: 0,
+      },
+      {
+        platform: 'win32',
+        sleep: async () => {},
+        requestGracefulQuit: async () => true,
+        probeLockfileFn: () => ({ released: false, existed: true, status: 'present-not-exclusive' }),
+        evaluateExitGate: async () => ({
+          running: true,
+          blockers: [{ imageName: 'agy.exe', pid: 4196, reason: 'hub-alive' }],
+          ignoredAcp: [],
+          ignoredSidecars: [],
+          signals: { allWindowless: true, hostPidStatus: 'knownExited', lockfileReleased: false },
+        }),
+        launchHost: async () => {
+          lockHeldLaunchCalls += 1;
+          return true;
+        },
+      }
+    );
+    assert.equal(lockHeldCustomRes.ok, false);
+    assert.equal(lockHeldCustomRes.code, 'HOST_EXIT_TIMEOUT');
+    assert.equal(lockHeldCustomRes.relaunched, false);
+    assert.equal(lockHeldLaunchCalls, 0);
+
+    // 3b) Real non-custom gate with windowless Antigravity.exe + real lockfile on disk -> MUST NOT relaunch
+    const windowlessCsv = '"Antigravity.exe","5512","Console","1","120,000 K","Unknown","HOST\\User","0:00:01","N/A"';
+    const lockHeldRealRes = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        hostPid: 999999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        lockfilePath: activeLockfile,
+        gracefulQuit: true,
+        relaunch: true,
+        waitExitTimeoutMs: 500,
+        pollMs: 50,
+        settleMs: 0,
+        recheckGapMs: 0,
+      },
+      {
+        platform: 'win32',
+        sleep: async () => {},
+        requestGracefulQuit: async () => true,
+        tasklistCsv: windowlessCsv,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        launchHost: async () => {
+          lockHeldLaunchCalls += 1;
+          return true;
+        },
+      }
+    );
+    assert.equal(lockHeldRealRes.ok, false);
+    assert.equal(lockHeldRealRes.code, 'HOST_EXIT_TIMEOUT');
+    assert.equal(lockHeldRealRes.relaunched, false);
+    assert.equal(lockHeldLaunchCalls, 0);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

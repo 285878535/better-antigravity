@@ -20,12 +20,17 @@ import {
   WIN_HOST_PROCESS_RE,
   WIN_LS_ONLY_PROCESS_RE,
   WIN_AGY_ONLY_PROCESS_RE,
+  WIN_ANTIGRAVITY_EXE_RE,
   POSIX_LS_RE,
   POSIX_ANTIGRAVITY_APP_RE,
   POSIX_HOST_ARGV0_RE,
   POSIX_ELECTRON_APP_RE,
   POSIX_SELF_SCRIPT_RE,
   isIsolatedExternalAgyCommandLine,
+  parseCsvFields,
+  decodeWindowsConsoleOutput,
+  isWindowlessTasklistTitle,
+  isPidAliveSync,
   parseWindowsTasklistCsvDetailed,
   parseWindowsTasklistCsv,
   parsePosixProcessList,
@@ -34,12 +39,15 @@ import {
   createLoopRunningChecker,
   evaluateWindowsHostExitGateSync,
   evaluateWindowsHostExitGateAsync,
+  probeWindowsLockfileReleasedSync,
+  resolveWindowsAntigravityLockfilePath,
   parseWindowsTasklistMemoryCsv,
   parseWindowsAgyFamilyMemoryCsv,
   parsePosixPsRss,
   getLanguageServerMemoryStatsAsync,
   getAgyFamilyMemoryStatsAsync,
 } from './archive-process-gate.mjs';
+import { sampleStorageSettleSnapshot } from './archive-storage-probe.mjs';
 import {
   getDefaultBrainDir,
   scanBrainStorageSync,
@@ -1619,6 +1627,7 @@ export function writeLastArchiveResult(archiveDir = getDefaultArchiveDir(), resu
       batchName: result.batchName ? String(result.batchName) : '',
       relaunched: Boolean(result.relaunched),
       ...(result.manualQuitRequired ? { manualQuitRequired: true } : {}),
+      ...(Array.isArray(result.blockers) ? { blockers: summarizeBlockersForResult(result.blockers) } : {}),
     };
     atomicWriteJsonSync(filePath, payload);
     return payload;
@@ -2224,6 +2233,133 @@ function readDaemonPidFromPluginDir(pluginDir) {
   } catch { return 0; }
 }
 
+function summarizeBlockersForResult(blockers) {
+  if (!Array.isArray(blockers)) return [];
+  return blockers.slice(0, 16).map((b) => {
+    const item = {
+      imageName: String(b?.imageName || 'unknown'),
+      pid: Number.isFinite(Number(b?.pid)) ? Number(b.pid) : 0,
+    };
+    if (b?.reason) item.reason = String(b.reason);
+    if (Number.isFinite(Number(b?.cdpPort)) && Number(b.cdpPort) > 0) item.cdpPort = Number(b.cdpPort);
+    if (b?.windowTitle || b?.hasWindowTitle === true) item.hasWindowTitle = true;
+    return item;
+  });
+}
+
+function hasStorageSettleSnapshotDrift(baseline, current) {
+  if (!baseline || !current) return true;
+  if (baseline.convDirMtimeMs !== current.convDirMtimeMs || baseline.fingerprint !== current.fingerprint) return true;
+  const checkBucket = (aMap = {}, bMap = {}) => {
+    const keys = new Set([...Object.keys(aMap), ...Object.keys(bMap)]);
+    for (const k of keys) {
+      const a = aMap[k];
+      const b = bMap[k];
+      if (!a || !b || a.exists !== b.exists || a.size !== b.size || a.mtimeMs !== b.mtimeMs) return true;
+    }
+    return false;
+  };
+  return checkBucket(baseline.baseFiles, current.baseFiles) || checkBucket(baseline.convFiles, current.convFiles);
+}
+
+async function isWindowsDesktopHostAbsentAfterTimeout({
+  targetPlatform,
+  hostPid,
+  lastInspect,
+  hooks,
+  killFn,
+  lockfilePath = undefined,
+  probeLockfileFn = undefined,
+}) {
+  if (typeof hooks.isDesktopHostAbsentFn === 'function') {
+    try { return Boolean(await hooks.isDesktopHostAbsentFn(lastInspect)); } catch { return false; }
+  }
+  if (targetPlatform !== 'win32') return false;
+  const effectiveProbeLock =
+    typeof probeLockfileFn === 'function'
+      ? probeLockfileFn
+      : typeof hooks.probeLockfileFn === 'function'
+        ? hooks.probeLockfileFn
+        : probeWindowsLockfileReleasedSync;
+  const effectiveLockPath =
+    lockfilePath !== undefined && lockfilePath !== null
+      ? String(lockfilePath)
+      : resolveWindowsAntigravityLockfilePath();
+  const isLockfileReleased = () => {
+    try { return effectiveProbeLock(effectiveLockPath)?.released === true; } catch { return false; }
+  };
+  const hasLockfileTarget =
+    lockfilePath !== undefined ||
+    typeof probeLockfileFn === 'function' ||
+    typeof hooks.probeLockfileFn === 'function';
+
+  const hasCustom = Boolean(
+    typeof hooks.evaluateExitGate === 'function' ||
+      typeof hooks.inspectProcesses === 'function' ||
+      typeof hooks.checkRunning === 'function'
+  );
+  if (hasCustom) {
+    if (lastInspect?.signals?.allWindowless !== true) return false;
+    if (lastInspect?.signals?.hostPidStatus === 'alive') return false;
+    if (
+      lastInspect?.signals &&
+      Object.prototype.hasOwnProperty.call(lastInspect.signals, 'lockfileReleased') &&
+      lastInspect.signals.lockfileReleased !== true
+    ) {
+      return false;
+    }
+    if ((lastInspect?.blockers || []).some((b) => String(b?.imageName || '').toLowerCase() === 'lockfile')) {
+      return false;
+    }
+    const hasWindowedBlocker = (lastInspect?.blockers || []).some(
+      (b) => WIN_ANTIGRAVITY_EXE_RE.test(String(b?.imageName || '')) && b?.windowTitle && !isWindowlessTasklistTitle(b.windowTitle)
+    );
+    if (hasWindowedBlocker) return false;
+    if (hasLockfileTarget && !isLockfileReleased()) return false;
+    return true;
+  }
+  if (hostPid > 0 && hostPid !== process.pid && isPidAliveSync(hostPid, killFn)) return false;
+  if (!isLockfileReleased()) return false;
+  try {
+    const raw =
+      typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv)
+        ? hooks.tasklistCsv
+        : await (typeof hooks.execAsync === 'function'
+            ? hooks.execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], {
+                encoding: 'buffer',
+                windowsHide: true,
+                timeout: 7000,
+                maxBuffer: 8 * 1024 * 1024,
+              })
+            : new Promise((resolve, reject) => {
+                execFile(
+                  'tasklist.exe',
+                  ['/NH', '/FO', 'CSV', '/V'],
+                  { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 },
+                  (err, stdout) => (err ? reject(err) : resolve(stdout))
+                );
+              }));
+    const text = decodeWindowsConsoleOutput(raw).trim();
+    if (!text) return false;
+    let parsedRows = 0;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const fields = parseCsvFields(rawLine);
+      if (fields.length < 2) continue;
+      parsedRows += 1;
+      const imageName = fields[0];
+      const pid = Number(fields[1]);
+      if (!WIN_ANTIGRAVITY_EXE_RE.test(imageName)) continue;
+      if (hostPid > 0 && pid === hostPid) return false;
+      const hasWindowCol = fields.length >= 9;
+      const windowTitle = hasWindowCol ? String(fields[8] || '').trim() : '<missing-title-col>';
+      if (!hasWindowCol || !isWindowlessTasklistTitle(windowTitle)) return false;
+    }
+    return parsedRows > 0;
+  } catch {
+    return false;
+  }
+}
+
 // 离线归档/还原与可选重启编排器：温和退出 -> 等退出(含自有 Daemon 让位) -> 静置双检 -> 移动 -> 重启
 export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
   const action = String(task.action || 'archive-and-restart');
@@ -2275,13 +2411,15 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             hostPid,
             ownDaemonPid,
             cdpPort,
+            convDir,
             ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
             ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
-            ...(typeof hooks.tasklistCsv === 'string' ? { tasklistCsv: hooks.tasklistCsv } : {}),
+            ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
             ...(typeof hooks.probeCdpPortFn === 'function' ? { probeCdpPortFn: hooks.probeCdpPortFn } : {}),
             ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
             ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
+            ...(typeof hooks.probeStorageBusyFn === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusyFn } : {}),
           })
         );
       }
@@ -2303,11 +2441,13 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             hostPid,
             ownDaemonPid,
             cdpAlreadyRefused: true,
+            convDir,
             ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
-            ...(typeof hooks.tasklistCsv === 'string' ? { tasklistCsv: hooks.tasklistCsv } : {}),
+            ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
             ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
             ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
+            ...(typeof hooks.probeStorageBusyFn === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusyFn } : {}),
           })
         );
       }
@@ -2472,6 +2612,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     }
     if (!exited) {
       const manualQuitRequired = Boolean(gracefulQuit && !quitRequested);
+      const blockerSummary = summarizeBlockersForResult(lastInspect.blockers);
       const out = manualQuitRequired
         ? {
             ok: false,
@@ -2480,6 +2621,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             manualQuitRequired: true,
             error: sMsg('manualQuitNoMove', msgLang),
             relaunched: false,
+            blockers: blockerSummary,
           }
         : {
             ok: false,
@@ -2487,11 +2629,34 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             code: 'HOST_EXIT_TIMEOUT',
             error: sMsg('hostExitTimeout', msgLang),
             relaunched: false,
+            blockers: blockerSummary,
           };
+      if (out.code === 'HOST_EXIT_TIMEOUT' && gracefulQuit && relaunch && quitRequested) {
+        const hostAbsent = await isWindowsDesktopHostAbsentAfterTimeout({
+          targetPlatform,
+          hostPid,
+          lastInspect,
+          hooks,
+          killFn: killDaemonFn,
+          lockfilePath: gateLockfilePath,
+          probeLockfileFn: hooks.probeLockfileFn,
+        });
+        if (hostAbsent) {
+          let rescued = false;
+          try {
+            rescued = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
+          } catch {
+            rescued = false;
+          }
+          out.relaunched = rescued;
+          trace('HOST_EXIT_TIMEOUT_RELAUNCH', { relaunched: rescued, blockers: out.blockers });
+        }
+      }
       trace(out.code, {
         elapsedMs: Date.now() - seqStartedAt,
         blockers: lastInspect.blockers,
         ignoredAcp: lastInspect.ignoredAcp,
+        relaunched: out.relaunched,
       });
       writeLastArchiveResult(archiveDir, out);
       return out;
@@ -2504,32 +2669,41 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       ...(lastInspect.signals ? { signals: lastInspect.signals } : {}),
     });
 
+    const hadIsolatedNoStorageLockAgy =
+      Array.isArray(lastInspect.ignoredAcp) &&
+      lastInspect.ignoredAcp.some((x) => Boolean(x?.isolatedNoStorageLock));
+    const settleBaseline = hadIsolatedNoStorageLockAgy
+      ? sampleStorageSettleSnapshot(convDir, hooks.fsImpl)
+      : null;
+    const abortSettle = (phase, msgKey) => {
+      trace('HOST_RESTARTED_DURING_SETTLE', { phase, blockers: lastInspect.blockers });
+      const out = {
+        ok: false,
+        action,
+        code: 'HOST_RESTARTED_DURING_SETTLE',
+        error: sMsg(msgKey, msgLang),
+        relaunched: false,
+      };
+      writeLastArchiveResult(archiveDir, out);
+      return out;
+    };
+
     // 静置 3~5 秒 + 双重 fail-closed 复检
     if (settleMs > 0) await sleepFn(settleMs);
-    if (await safeIsRunningAsync()) {
-      trace('HOST_RESTARTED_DURING_SETTLE', { phase: 'settle-1', blockers: lastInspect.blockers });
-      const out = {
-        ok: false,
-        action,
-        code: 'HOST_RESTARTED_DURING_SETTLE',
-        error: sMsg('restartedDuringSettle', msgLang),
-        relaunched: false,
-      };
-      writeLastArchiveResult(archiveDir, out);
-      return out;
+    if (await safeIsRunningAsync()) return abortSettle('settle-1', 'restartedDuringSettle');
+    if (
+      hadIsolatedNoStorageLockAgy &&
+      hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))
+    ) {
+      return abortSettle('settle-1-storage-drift', 'restartedDuringSettle');
     }
     if (recheckGapMs > 0) await sleepFn(recheckGapMs);
-    if (await safeIsRunningAsync()) {
-      trace('HOST_RESTARTED_DURING_SETTLE', { phase: 'settle-2', blockers: lastInspect.blockers });
-      const out = {
-        ok: false,
-        action,
-        code: 'HOST_RESTARTED_DURING_SETTLE',
-        error: sMsg('restartedDuringRecheck', msgLang),
-        relaunched: false,
-      };
-      writeLastArchiveResult(archiveDir, out);
-      return out;
+    if (await safeIsRunningAsync()) return abortSettle('settle-2', 'restartedDuringRecheck');
+    if (
+      hadIsolatedNoStorageLockAgy &&
+      hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))
+    ) {
+      return abortSettle('settle-2-storage-drift', 'restartedDuringRecheck');
     }
 
     trace('SETTLE_PASSED', { settleMs, recheckGapMs, ignoredSidecars: lastInspect.ignoredSidecars });

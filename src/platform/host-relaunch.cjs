@@ -174,7 +174,26 @@ function readAntigravitySessionStartHintMs(opts = {}) {
   return 0;
 }
 
-const WIN_NON_MAIN_TITLES_RE = /^(?:n\/a|暂缺|olemainthreadwndname|default ime|msctfime ui)?$/i;
+function decodeWindowsConsoleOutput(buf) {
+  if (typeof buf === 'string') return buf;
+  if (!buf || (typeof buf.byteLength !== 'number' && !Buffer.isBuffer(buf))) return String(buf ?? '');
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (raw.length === 0) return '';
+  const utf8 = raw.toString('utf8');
+  if (!utf8.includes('\uFFFD')) return utf8;
+  for (const enc of ['gb18030', 'big5', 'shift_jis', 'euc-kr']) {
+    try {
+      const decoded = new TextDecoder(enc, { fatal: false }).decode(raw);
+      if (!decoded.includes('\uFFFD')) return decoded;
+    } catch {}
+  }
+  try {
+    return new TextDecoder('gb18030', { fatal: false }).decode(raw);
+  } catch {}
+  return utf8;
+}
+
+const WIN_NON_MAIN_TITLES_RE = /^(?:n\/a|暂缺|暫缺|暂无|なし|該当なし|해당 없음|nicht zutreffend|non disponible|no disponible|yok|н\/д|olemainthreadwndname|default ime|msctfime ui|gdi\+ window|dwm notification window)?$/i;
 
 function isMeaningfulWindowsHostTitle(rawTitle) {
   const t = String(rawTitle || '').trim();
@@ -509,7 +528,7 @@ function createHostRelaunch({ rootDir = path.resolve(__dirname, '..', '..') } = 
   }
 
   function buildWindowsHostCandidatesFromTasklist(csvText, opts = {}) {
-    const rows = parseWindowsTasklistCsv(csvText);
+    const rows = parseWindowsTasklistCsv(decodeWindowsConsoleOutput(csvText));
     if (rows.length === 0) return [];
     const excluded = collectKnownPrismDaemonPids(opts);
     const matching = rows.filter(
@@ -542,11 +561,12 @@ function createHostRelaunch({ rootDir = path.resolve(__dirname, '..', '..') } = 
     const execSyncFn = typeof opts.execFileSyncFn === 'function' ? opts.execFileSyncFn : execFileSync;
     try {
       if (effectivePlatform === 'win32') {
-        const out = execSyncFn(
+        const rawOut = execSyncFn(
           'tasklist',
           ['/FI', 'IMAGENAME eq Antigravity.exe', '/V', '/FO', 'CSV', '/NH'],
-          { encoding: 'utf8', windowsHide: true, timeout: 6000, stdio: ['ignore', 'pipe', 'ignore'] }
+          { encoding: 'buffer', windowsHide: true, timeout: 6000, stdio: ['ignore', 'pipe', 'ignore'] }
         );
+        const out = decodeWindowsConsoleOutput(rawOut);
         const preliminary = buildWindowsHostCandidatesFromTasklist(out, { ...opts, hasActiveCdp: false });
         if (preliminary.length === 0) return null;
         const activePort = opts.cdpPort !== undefined ? normalizeLoopbackPort(opts.cdpPort) : readPortFromCustomOrDefaultFile(opts.portFile || null);
@@ -579,14 +599,15 @@ function createHostRelaunch({ rootDir = path.resolve(__dirname, '..', '..') } = 
         execFn(
           'tasklist',
           ['/FI', 'IMAGENAME eq Antigravity.exe', '/V', '/FO', 'CSV', '/NH'],
-          { encoding: 'utf8', windowsHide: true, timeout: 6000, maxBuffer: 1024 * 1024 },
-          (err, stdout) => {
+          { encoding: 'buffer', windowsHide: true, timeout: 6000, maxBuffer: 1024 * 1024 },
+          (err, rawStdout) => {
             if (err) {
               resolve(null);
               return;
             }
             void (async () => {
               try {
+                const stdout = decodeWindowsConsoleOutput(rawStdout);
                 const preliminary = buildWindowsHostCandidatesFromTasklist(stdout, { ...opts, hasActiveCdp: false });
                 if (preliminary.length === 0) {
                   resolve(null);

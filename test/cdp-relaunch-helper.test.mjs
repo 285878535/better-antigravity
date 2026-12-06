@@ -959,3 +959,50 @@ test('host-relaunch invokes standalone cdp-port-probe.cjs (zero node -e probe) a
     if (server) await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('host-relaunch decodes real GBK CP936 tasklist /V buffer ("暂缺") & filters system windows to pick windowed main PID', async () => {
+  const gbkZanQue = Buffer.from([0xD4, 0xDD, 0xC8, 0xB1]); // "暂缺" in CP936 / GBK
+  const gbkRow = Buffer.concat([
+    Buffer.from('"Antigravity.exe","61001","Console","1","110,000 K","Unknown","HOST\\User","0:00:01","', 'ascii'),
+    gbkZanQue,
+    Buffer.from('"\r\n', 'ascii'),
+  ]);
+  const otherRows = Buffer.from([
+    '"Antigravity.exe","61002","Console","1","95,000 K","Unknown","HOST\\User","0:00:01","OleMainThreadWndName"',
+    '"Antigravity.exe","61003","Console","1","92,000 K","Unknown","HOST\\User","0:00:01","GDI+ Window"',
+    '"Antigravity.exe","61004","Console","1","320,000 K","Running","HOST\\User","0:01:12","obsidian-prism - Antigravity"',
+  ].join('\r\n'), 'ascii');
+  const tasklistBuf = Buffer.concat([gbkRow, otherRows]);
+
+  let syncEncoding = null;
+  const syncHost = cdp.detectRunningAntigravityHostSync({
+    platformOverride: 'win32',
+    cdpPort: 0,
+    exePath: 'C:\\Programs\\antigravity\\Antigravity.exe',
+    execFileSyncFn: (bin, args, opts) => {
+      assert.equal(bin, 'tasklist');
+      assert.ok(args.includes('/V') && args.includes('CSV') && args.includes('/NH'));
+      syncEncoding = opts?.encoding;
+      return tasklistBuf;
+    },
+  });
+  assert.equal(syncEncoding, 'buffer');
+  assert.ok(syncHost);
+  assert.equal(syncHost.pid, 61004, 'Sync host detection must skip GBK sidecar & system windows and select windowed main PID');
+
+  let asyncEncoding = null;
+  const asyncHost = await cdp.detectRunningAntigravityHost({
+    platformOverride: 'win32',
+    cdpPort: 0,
+    exePath: 'C:\\Programs\\antigravity\\Antigravity.exe',
+    execFileFn: (bin, args, opts, cb) => {
+      assert.equal(bin, 'tasklist');
+      assert.ok(args.includes('/V') && args.includes('CSV') && args.includes('/NH'));
+      asyncEncoding = opts?.encoding;
+      cb(null, tasklistBuf, Buffer.alloc(0));
+    },
+  });
+  assert.equal(asyncEncoding, 'buffer');
+  assert.ok(asyncHost);
+  assert.equal(asyncHost.pid, 61004, 'Async host detection must skip GBK sidecar & system windows and select windowed main PID');
+});
