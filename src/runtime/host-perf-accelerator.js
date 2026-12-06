@@ -7,7 +7,7 @@ if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
 'use strict';
 
-const STYLE_ID = 'ag-prism-host-perf-css', ATTR_HOST_PERF = 'data-ag-cs-host-perf', ATTR_OFFSCREEN = 'data-ag-hp-offscreen';
+const STYLE_ID = 'ag-prism-host-perf-css', ATTR_HOST_PERF = 'data-ag-cs-host-perf', ATTR_PUBLIC_HP = 'data-ag-host-perf', ATTR_OFFSCREEN = 'data-ag-hp-offscreen';
 const ATTR_HIST = 'data-ag-hp-hist', ATTR_STREAMING = 'data-ag-hp-streaming', ATTR_STREAM_ACTIVE = 'data-ag-cs-stream-active';
 const ATTR_BLUR = 'data-ag-hp-blur', ATTR_WIN_BLUR = 'data-ag-cs-win-blur', ATTR_PERF_MODE = 'data-ag-cs-perf-mode';
 const EV_BLUR = 'ag-prism-host-perf-blur';
@@ -30,13 +30,14 @@ const STREAM_RESYNC_ATTRS = new Set([...EXEMPT_ATTR_ONE, 'data-testid']);
 
 // Safe containment & animation pause CSS (0 contain:paint, 0 contain:strict, 0 content-visibility:auto)
 const CSS_PFX = 'html[data-ag-cs-host-perf="1"]';
+const HIST_SEL = `${CSS_PFX}[data-ag-hp-streaming="1"] [data-testid="conversation-view"] [data-ag-hp-hist="1"]`;
 const HOST_PERF_CSS = [
 `${CSS_PFX} :is([data-testid="conversation-row-sidebar"],[data-testid="conversation-row-history"]){contain:layout style}`,
 `${CSS_PFX} [data-ag-hp-offscreen="1"][aria-expanded="false"]:not([data-testid*="turn"]):not([data-testid*="message"]):not(pre):not(code){contain:layout style}`,
 `${CSS_PFX} [data-ag-hp-offscreen="1"]{animation-play-state:paused!important}`,
 `${CSS_PFX}[data-ag-cs-perf-mode="performance"][data-ag-hp-blur="1"] :is(${ANIM_SELECTOR})${NOT_RUNNING_OR_ACTIVE}:not(:is(${RUNNING_INDICATOR_SEL},${ACTIVE_TURN_SEL}) *){animation-play-state:paused!important}`,
-`${CSS_PFX}[data-ag-hp-streaming="1"] [data-testid="conversation-view"] [data-ag-hp-hist="1"]{pointer-events:auto}`,
-`${CSS_PFX}[data-ag-hp-streaming="1"] [data-testid="conversation-view"] [data-ag-hp-hist="1"]${NOT_RUNNING_OR_ACTIVE} :is(${ANIM_SELECTOR})${NOT_RUNNING_OR_ACTIVE}{animation-play-state:paused!important}`,
+`${HIST_SEL}{pointer-events:auto}`,
+`${HIST_SEL}${NOT_RUNNING_OR_ACTIVE} :is(${ANIM_SELECTOR})${NOT_RUNNING_OR_ACTIVE}{animation-play-state:paused!important}`,
 ].join('\n');
 
 const isFn = (v) => typeof v === 'function';
@@ -94,7 +95,7 @@ if (qsa(el, TURN_HINT_SEL).length >= 2) return true;
 const kids = elChildren(el).filter((c) => !isComposerElement(c));
 return kids.length >= 2 && kids.filter((c) => getTid(c) || ga(c, 'data-turn-idx') !== null || qs(c, TURN_HINT_SEL)).length >= 2;
 };
-/** Resolve real conversation turn scroll container & turn nodes (supports nested autoscroll-viewport and flat layouts). */
+// Resolve turn scroll container & turn nodes (nested autoscroll-viewport or flat)
 function resolveTurnContainerAndTurns(doc) {
 const convView = qs(doc, dt('conversation-view'));
 if (!convView) return { convView: null, container: null, turns: [], activeSet: new Set() };
@@ -253,10 +254,10 @@ function detachViewObserver() {
 if (viewMo) { safe(() => viewMo.disconnect?.()); viewMo = null; }
 observedView = null;
 }
+const clearHistSet = () => { for (const node of histNodes) ra(node, ATTR_HIST); histNodes.clear(); };
 function clearHistMarks() {
 detachViewObserver();
-for (const node of histNodes) ra(node, ATTR_HIST);
-histNodes.clear();
+clearHistSet();
 for (const node of qsa(doc, `[${ATTR_HIST}]`)) ra(node, ATTR_HIST);
 ra(docRoot(), ATTR_STREAMING);
 state.histTurnsCount = 0;
@@ -272,8 +273,7 @@ const turnCtx = turnCtxArg || resolveTurnContainerAndTurns(doc);
 const targetContainer = turnCtx.container || turnCtx.convView || null;
 attachViewObserver(targetContainer);
 if (!targetContainer) {
-for (const node of histNodes) ra(node, ATTR_HIST);
-histNodes.clear();
+clearHistSet();
 state.histTurnsCount = 0;
 return turnCtx;
 }
@@ -313,6 +313,7 @@ if (state.status !== 'active') return getStatus();
 ensureStyleTag();
 const rootEl = docRoot();
 syncFlag(rootEl, ATTR_HOST_PERF, true);
+syncFlag(rootEl, ATTR_PUBLIC_HP, true);
 syncBlurState();
 const turnCtx = resolveTurnContainerAndTurns(doc);
 syncStreamingState(turnCtx);
@@ -445,10 +446,11 @@ for (const node of trackedNodes) ra(node, ATTR_OFFSCREEN);
 offscreenNodes.clear(); trackedNodes.clear(); lastIntersectingMap = new WeakMap();
 hasInitialScan = false; lastTurnContainer = null;
 clearHistMarks();
+safe(() => win?.__agPrismHostMediaReclaim?.destroy?.());
 for (const node of qsa(doc, `[${ATTR_OFFSCREEN}]`)) ra(node, ATTR_OFFSCREEN);
 safe(() => doc?.getElementById?.(STYLE_ID)?.remove?.());
-for (const attr of [ATTR_STREAMING, ATTR_HOST_PERF, ATTR_BLUR]) ra(docRoot(), attr);
-state.observedCount = 0; state.offscreenCount = 0; state.histTurnsCount = 0; state.streamingActive = false;
+for (const attr of [ATTR_STREAMING, ATTR_HOST_PERF, ATTR_PUBLIC_HP, ATTR_BLUR]) ra(docRoot(), attr);
+state.observedCount = state.offscreenCount = state.histTurnsCount = 0; state.streamingActive = false;
 return getStatus();
 }
 function sync(nextCfg) {
@@ -459,21 +461,14 @@ state.motionLevel = String(cfg.motionLevel || state.motionLevel || 'ultra');
 state.performanceMode = String(cfg.performanceMode || state.performanceMode || 'balanced');
 if (state.performanceMode !== 'performance') ra(docRoot(), ATTR_BLUR);
 attachObservers();
+safe(() => win?.__agPrismHostMediaReclaim?.sync?.(cfg));
 return scanNow();
 }
 function getStatus() {
-return {
-status: state.status, motionLevel: state.motionLevel, performanceMode: state.performanceMode,
-observedCount: state.observedCount, offscreenCount: state.offscreenCount,
-histTurnsCount: state.histTurnsCount, streamingActive: state.streamingActive,
-};
+return { ...state };
 }
 function getDebugState() {
-return {
-destroyed: state.status === 'destroyed',
-hasIo: Boolean(io), hasRootMo: Boolean(rootMo), hasViewMo: Boolean(viewMo),
-observedView, hasDomBus: Boolean(domBusUnsub), ...getStatus(),
-};
+return { destroyed: state.status === 'destroyed', hasIo: Boolean(io), hasRootMo: Boolean(rootMo), hasViewMo: Boolean(viewMo), observedView, hasDomBus: Boolean(domBusUnsub), ...state };
 }
 if (!isEnabledCfg(o.config)) destroy(); else sync(o.config || {});
 return { sync, destroy, scanNow, getStatus, getDebugState, _onIntersect: onIntersect };
