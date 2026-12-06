@@ -5,6 +5,51 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.6] - 2026-12-06
+
+> **Pre-release Beta Train**: This beta release fixes critical regressions reported on `v1.0.9-beta.5` (Windows custom titlebar drag blocking, silent config export failure, and Lexical composer-drafts edge cases), integrates community UX parity for project partitions, and delivers targeted memory/GPU overhead reductions. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
+>
+> **预发布 Beta 班车**：本版本重点修复 `v1.0.9-beta.5` 反馈的窗口标题栏无法拖动、安全配置导出无文件落地及输入框草稿箱多处边界问题，合入社区项目分区交互对齐改进，并落地多项内存泄漏清理与宿主 GPU 空转减负优化。`v1.0.8` 维持正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
+>
+> *3D Periodic Table Console attribution: integrated by the same author from [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### English Summary
+
+#### Critical Regression Fixes
+- **Window Titlebar Drag Restored (`#323` / `#327`, PR `#325`)**: Removed `app-region: no-drag` from the Prism Dock Shadow DOM `:host`, moved it strictly onto active panels/modals/toasts, and reset `app-region: none` in closed/hidden states so Windows custom titlebars remain freely draggable.
+- **Real Safe Config Export (`#326`)**: Moved Prism Dock "Export Safe Config" to daemon-side atomic file writing (saving to `~/Downloads` with fallback to `backups/exports/`), with honest saved-path and clipboard feedback in the toast.
+- **Composer Drafts Hardening (`#260`)**: Fixed Enter-submit resurrection, multiline newline collapse on Lexical restore, `home:` → conversation redirect draft cleanup, and probabilistic deleted-draft resurrection across fast conversation switches (0ms delete dispatch, user-intent guard against false deletion on route switch, and per-scope `clientId + rev` serialized queue).
+
+#### Performance & Memory Hygiene
+- **Plugin Memory & Telemetry Relief**: Eliminated runtime memory leaks, reduced telemetry polling overhead, and added a 3-tier memory pressure indicator in the status bar.
+- **Host GPU & Media Comfort**: Quiesced redundant official winter snow/frost canvas rAF repaints on idle/background frames without breaking native visuals, and added non-destructive `decoding="async"` hinting for large static conversation images (zero `src` mutation, GIFs and stickers untouched).
+
+#### UX Parity & Security
+- **Project Partitions Parity (PR `#290`)**: Aligned partitioned project item hover affordances, context menus, and keyboard navigation with native Antigravity sidebar behavior.
+- **CodeQL Final Alert Cleared (`#84`)**: Hardened `vendor/prism-dock/dock-bridges.js` child-node type guard against `Error` values.
+
+---
+
+### 中文更新摘要
+
+#### 关键回归修复
+- **恢复窗口顶部标题栏拖动（`#323` / `#327`、收编 PR `#325`）**：移除 Prism Dock `:host` 上的 `app-region: no-drag`，仅在展开面板、弹窗与提示条生效，关闭与隐藏态重置为 `app-region: none`，彻底解决 `beta.5` 在 Windows 自定义标题栏下无法拖动窗口的问题。
+- **修复「导出安全配置」真正落地保存文件（`#326`）**：改由后台守护进程执行原子写盘（优先保存至系统 `Downloads` 目录，不可写时回退 `backups/exports/`），并在提示中如实反馈保存路径与剪贴板状态，不再静默假成功。
+- **输入框草稿箱全链路加固（`#260`）**：修复回车发送后草稿残留复活、Lexical 恢复时多行换行丢失、首页发消息跳转对话后旧草稿未清，以及删空草稿后快速切会话偶发复活的问题（删空 0ms 直发、区分用户主动删空与切会话被动清空防误删、增加按会话串行队列与跨刷新版本号防护）。
+
+#### 性能与内存减负
+- **插件内存泄漏清理与负载优化**：修复多处运行期常驻内存泄漏、降低遥测轮询负载，并新增状态栏三级内存压力水位提示。
+- **宿主 GPU 空转降载与媒体无损优化**：压制官方冬季雪花/结霜画布空闲重绘开销（冷启动实测 GPU 占用明显回落），并对对话区静态大图提供无损 `decoding="async"` 提示（零篡改图片 `src`，GIF 与贴纸完全不受影响）。
+
+#### 体验对齐与安全清零
+- **项目分区交互补齐（收编 PR `#290`）**：对齐分区内项目条目的悬停、右键菜单与键盘操作体验。
+- **CodeQL 剩余告警归零（`#84`）**：加固 `vendor/prism-dock/dock-bridges.js` 节点类型守卫，清零仓库内最后一条 Open CodeQL 告警。
+
+### Acknowledgements / 社区致谢（Community Credits）
+- `@beihuNF` — Windows titlebar drag regression fix (`PR #325`, `#323`)
+- `@orbitoo` — Project partitions hover/context-menu/keyboard parity (`PR #290`)
+- `@zzirui321-rgb`, `@neavo`, `@mlpoki`, `@Gruu6y` — Rapid `beta.5` regression reports, root-cause diagnostics, and community collaboration
+
 ## [1.0.9-beta.5] - 2026-12-06
 
 > **Pre-release Beta Train (`v1.0.9-beta.5`)**: High-craft visual, UX, performance, and reliability milestone following `v1.0.9-beta.4`. Elevates **Light Crystal & Alabaster** optical surfaces and introduces the **remembered expandable 2-column Home Studio**, **300Hz host performance (`Ch26 hostPerf`) & Wallpaper Scene throttling**, **overhauled seasonal snow/mist optics**, **cross-restart composer drafts (`Ch25`)**, **Sidebar Studio Chat per-mode custom instructions**, **opt-in `batterySaver` & `Ch6 inlineDiff` toggles**, **25 security / CodeQL & atomic file-lock hardening fixes**, and **15 absorbed community PRs**. **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
