@@ -16,7 +16,60 @@ import {
   inspectActiveArchiveTaskFile,
   withArchiveLockGuard,
 } from './archive-lock-guard.mjs';
-export { ARCHIVE_LOCK_TTL_MS, isArchiveOwnerProcessAlive };
+import {
+  WIN_HOST_PROCESS_RE,
+  WIN_LS_ONLY_PROCESS_RE,
+  WIN_AGY_ONLY_PROCESS_RE,
+  POSIX_LS_RE,
+  POSIX_ANTIGRAVITY_APP_RE,
+  POSIX_HOST_ARGV0_RE,
+  POSIX_ELECTRON_APP_RE,
+  POSIX_SELF_SCRIPT_RE,
+  isIsolatedExternalAgyCommandLine,
+  parseWindowsTasklistCsvDetailed,
+  parseWindowsTasklistCsv,
+  parsePosixProcessList,
+  inspectLanguageServerProcesses,
+  isLanguageServerRunning,
+  createLoopRunningChecker,
+  evaluateWindowsHostExitGateSync,
+  evaluateWindowsHostExitGateAsync,
+  parseWindowsTasklistMemoryCsv,
+  parseWindowsAgyFamilyMemoryCsv,
+  parsePosixPsRss,
+  getLanguageServerMemoryStatsAsync,
+  getAgyFamilyMemoryStatsAsync,
+} from './archive-process-gate.mjs';
+import {
+  getDefaultBrainDir,
+  scanBrainStorageSync,
+  scanBrainStorageAsync,
+  clearBrainScanCache,
+  archiveBrainForItems,
+  restoreBrainForItem,
+  hasBrainRestoreConflictSync,
+} from './brain-archive.mjs';
+export {
+  ARCHIVE_LOCK_TTL_MS,
+  isArchiveOwnerProcessAlive,
+  isIsolatedExternalAgyCommandLine,
+  parseWindowsTasklistCsvDetailed,
+  parseWindowsTasklistCsv,
+  parsePosixProcessList,
+  inspectLanguageServerProcesses,
+  isLanguageServerRunning,
+  createLoopRunningChecker,
+  evaluateWindowsHostExitGateSync,
+  evaluateWindowsHostExitGateAsync,
+  parseWindowsTasklistMemoryCsv,
+  parseWindowsAgyFamilyMemoryCsv,
+  parsePosixPsRss,
+  getLanguageServerMemoryStatsAsync,
+  getAgyFamilyMemoryStatsAsync,
+  getDefaultBrainDir,
+  scanBrainStorageSync,
+  scanBrainStorageAsync,
+};
 const { resolveServiceLocale, detectSystemServiceLocale } = _sl;
 const { getStorageMessage: sMsg, sanitizeBatchEchoText } = _sm;
 
@@ -36,13 +89,8 @@ const DEFAULT_SUBAGENT_MAX_AGE_HOURS = 6;
 const DEFAULT_MAIN_MAX_AGE_DAYS = 14;
 const DEFAULT_KEEP_RECENT_MAIN = 20;
 const MAX_CATALOG_ENTRIES = 8000;
-const WIN_HOST_PROCESS_RE = /^(?:language_server[^"]*|antigravity|agy)\.exe$/i;
-const WIN_LS_ONLY_PROCESS_RE = /^language_server[^"]*\.exe$/i;
-const POSIX_LS_RE = /(?:^|\/)language_server(?:[^\s/]*)?(?:\s|$)/i;
-const POSIX_ANTIGRAVITY_APP_RE = /(?:^|\/)Antigravity(?:\s+Helper(?:\s+\([^)]+\))?)?\.app\/Contents\/MacOS\//i;
-const POSIX_HOST_ARGV0_RE = /^(?:["']?)(?:\S*\/)?(?:antigravity(?:\.appimage)?|agy)(?:["']?)(?:\s|$)/i;
-const POSIX_ELECTRON_APP_RE = /(?:^|\/)antigravity\/resources\/app/i;
-const POSIX_SELF_SCRIPT_RE = /(?:^|[\/\s"'])(?:conversation-archive\.mjs|archive-(?:subagents|old-main)\.(?:sh|command)|restore-(?:latest-archive|batch-[0-9T-]+(?:-[a-f0-9]{8})?)\.(?:sh|command))(?:["'\s]|$)/i;
+const ARCHIVE_TRACE_FILENAME = 'archive-trace.log';
+const MAX_ARCHIVE_TRACE_BYTES = 512 * 1024;
 
 function isRunningTrajectoryStatus(status) {
   if (status === 2 || status === '2' || status === 'CASCADE_RUN_STATUS_2') return true;
@@ -234,421 +282,6 @@ function safeMoveFileSync(src, dst, { trustedParentDirs = false } = {}) {
   }
 }
 
-const WIN_AGY_ONLY_PROCESS_RE = /^agy\.exe$/i;
-const ARCHIVE_TRACE_FILENAME = 'archive-trace.log';
-const MAX_ARCHIVE_TRACE_BYTES = 512 * 1024;
-const AGY_ACP_SUBCOMMAND_RE = /(?:^|[\\/\s"'])agy(?:\.exe)?["']?\s+acp(?:\s|$)/i;
-
-function getPlatformPathModule(platform = process.platform) {
-  return platform === 'win32' ? path.win32 : path.posix;
-}
-
-function expandTildePath(p, homeDir, platform = process.platform) {
-  const raw = String(p || '').trim();
-  if (!raw || !homeDir) return raw;
-  const pathMod = getPlatformPathModule(platform);
-  if (raw === '~') return homeDir;
-  if (raw.startsWith('~/') || (platform === 'win32' && raw.startsWith('~\\'))) {
-    return pathMod.join(homeDir, raw.slice(2));
-  }
-  return raw;
-}
-
-function normalizePathForCompare(p, platform = process.platform, homeDir = '') {
-  const expanded = expandTildePath(p, homeDir, platform);
-  const raw = String(expanded || '').trim();
-  if (!raw) return '';
-  const pathMod = getPlatformPathModule(platform);
-  const preNormalized = platform === 'win32' ? raw.replace(/\//g, '\\') : raw;
-  const resolved = pathMod.resolve(preNormalized);
-  return platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function extractCliFlagValue(cmdLine, flagName) {
-  const s = String(cmdLine || '');
-  const escaped = flagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const eqRe = new RegExp(`(?:^|\\s)${escaped}=(?:"([^"]+)"|'([^']+)'|(\\S+))`, 'i');
-  const eqMatch = eqRe.exec(s);
-  if (eqMatch) return (eqMatch[1] ?? eqMatch[2] ?? eqMatch[3] ?? '').trim();
-  const spRe = new RegExp(`(?:^|\\s)${escaped}\\s+(?:"([^"]+)"|'([^']+)'|(\\S+))`, 'i');
-  const spMatch = spRe.exec(s);
-  if (spMatch) return (spMatch[1] ?? spMatch[2] ?? spMatch[3] ?? '').trim();
-  return '';
-}
-
-export function isIsolatedExternalAgyCommandLine(
-  cmdLine,
-  {
-    platform = process.platform,
-    defaultGeminiDir = path.join(os.homedir(), '.gemini'),
-    defaultAppDataDir = '',
-    homeDir = '',
-  } = {}
-) {
-  const s = String(cmdLine || '').trim();
-  if (!s) return false;
-  if (/language_server/i.test(s)) return false;
-  if (!AGY_ACP_SUBCOMMAND_RE.test(s)) return false;
-
-  const pathMod = getPlatformPathModule(platform);
-  let defaultGem = '';
-  let defaultGemAntigravity = '';
-  let inferredHome = '';
-  try {
-    const baseGem = String(defaultGeminiDir || '').trim();
-    const resolvedBaseGem = baseGem
-      ? pathMod.resolve(platform === 'win32' ? baseGem.replace(/\//g, '\\') : baseGem)
-      : '';
-    inferredHome =
-      String(homeDir || '').trim() ||
-      (resolvedBaseGem ? pathMod.dirname(resolvedBaseGem) : os.homedir());
-    defaultGem = normalizePathForCompare(baseGem, platform, inferredHome);
-    defaultGemAntigravity = baseGem
-      ? normalizePathForCompare(pathMod.join(baseGem, 'antigravity'), platform, inferredHome)
-      : '';
-  } catch {
-    return false;
-  }
-
-  let hasIsolatedGeminiDir = false;
-  const geminiDir = extractCliFlagValue(s, '--gemini-dir');
-  if (geminiDir) {
-    try {
-      const targetGem = normalizePathForCompare(geminiDir, platform, inferredHome);
-      if (!targetGem || targetGem === defaultGem || targetGem === defaultGemAntigravity) {
-        return false;
-      }
-      hasIsolatedGeminiDir = true;
-    } catch {
-      return false;
-    }
-  }
-
-  let hasIsolatedAppDataDir = false;
-  const appDataDir = extractCliFlagValue(s, '--app-data-dir');
-  if (appDataDir) {
-    if (/[\\/]|^~(?:$|[\\/])/.test(appDataDir)) {
-      try {
-        const targetAppData = normalizePathForCompare(appDataDir, platform, inferredHome);
-        if (!targetAppData) return false;
-        const defaultAppDataCandidates = new Set();
-        if (defaultGem) defaultAppDataCandidates.add(defaultGem);
-        if (defaultGemAntigravity) defaultAppDataCandidates.add(defaultGemAntigravity);
-        if (defaultAppDataDir) {
-          defaultAppDataCandidates.add(normalizePathForCompare(defaultAppDataDir, platform, inferredHome));
-        }
-        if (platform === 'win32') {
-          if (inferredHome) {
-            defaultAppDataCandidates.add(
-              normalizePathForCompare(path.win32.join(inferredHome, 'AppData', 'Roaming', 'Antigravity'), 'win32', inferredHome)
-            );
-            defaultAppDataCandidates.add(
-              normalizePathForCompare(path.win32.join(inferredHome, 'AppData', 'Local', 'Antigravity'), 'win32', inferredHome)
-            );
-          }
-          if (process.platform === 'win32') {
-            defaultAppDataCandidates.add(
-              normalizePathForCompare(path.win32.dirname(getDefaultWindowsAppStoragePath()), 'win32', inferredHome)
-            );
-          }
-        } else if (platform === 'darwin' && inferredHome) {
-          defaultAppDataCandidates.add(
-            normalizePathForCompare(path.posix.join(inferredHome, 'Library', 'Application Support', 'Antigravity'), 'darwin', inferredHome)
-          );
-        } else if (inferredHome) {
-          defaultAppDataCandidates.add(
-            normalizePathForCompare(path.posix.join(inferredHome, '.config', 'Antigravity'), platform, inferredHome)
-          );
-        }
-        if (defaultAppDataCandidates.has(targetAppData)) {
-          return false;
-        }
-        hasIsolatedAppDataDir = true;
-      } catch {
-        return false;
-      }
-    } else {
-      if (appDataDir.toLowerCase() === 'antigravity') {
-        return false;
-      }
-      hasIsolatedAppDataDir = true;
-    }
-  }
-
-  return hasIsolatedGeminiDir || hasIsolatedAppDataDir;
-}
-
-const WIN_AGY_CMD_CACHE_TTL_MS = 120_000;
-const _winAgyCmdCacheByResolver = new WeakMap();
-
-function getWinAgyCmdCache(resolverKey) {
-  let cache = _winAgyCmdCacheByResolver.get(resolverKey);
-  if (!cache) {
-    cache = new Map();
-    _winAgyCmdCacheByResolver.set(resolverKey, cache);
-  }
-  return cache;
-}
-
-function pruneWinAgyCmdCache(resolverKey, liveAgyPids = [], now = Date.now()) {
-  if (typeof resolverKey !== 'function') return;
-  const cache = getWinAgyCmdCache(resolverKey);
-  if (cache.size === 0) return;
-  const liveSet = new Set(liveAgyPids);
-  for (const [pid, entry] of cache.entries()) {
-    if (!liveSet.has(pid) || now - entry.at > WIN_AGY_CMD_CACHE_TTL_MS) {
-      cache.delete(pid);
-    }
-  }
-}
-
-function resolveWindowsAgyCommandLinesCached(pids, resolver) {
-  const validPids = Array.from(new Set(pids.filter((p) => Number.isInteger(p) && p > 0)));
-  const map = new Map();
-  if (typeof resolver !== 'function') return map;
-  if (validPids.length === 0) {
-    pruneWinAgyCmdCache(resolver, []);
-    return map;
-  }
-  const now = Date.now();
-  pruneWinAgyCmdCache(resolver, validPids, now);
-  const cache = getWinAgyCmdCache(resolver);
-  const missingPids = [];
-  for (const pid of validPids) {
-    const hit = cache.get(pid);
-    if (hit && typeof hit.cmd === 'string' && hit.cmd) {
-      map.set(pid, hit.cmd);
-    } else {
-      missingPids.push(pid);
-    }
-  }
-  if (missingPids.length === 0) return map;
-
-  const queried = resolver(missingPids);
-  const fetchedAt = Date.now();
-  for (const pid of missingPids) {
-    const cmd = queried instanceof Map ? queried.get(pid) : queried?.[pid];
-    if (typeof cmd === 'string' && cmd) {
-      map.set(pid, cmd);
-      cache.set(pid, { cmd, at: fetchedAt });
-    }
-  }
-  return map;
-}
-
-export function parseWindowsTasklistCsvDetailed(
-  csvText,
-  {
-    selfPid = process.pid,
-    queryCommandLines = null,
-    resolveAgyCommandLines = null,
-    onLiveAgyPids = null,
-    defaultGeminiDir = path.join(os.homedir(), '.gemini'),
-    defaultAppDataDir = '',
-  } = {}
-) {
-  const text = String(csvText || '').trim();
-  if (!text) {
-    return { running: true, blockers: [{ imageName: '<empty-tasklist>', pid: 0 }], ignoredAcp: [] };
-  }
-  let parsedCount = 0;
-  const hardBlockers = [];
-  const agyCandidates = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const m = /^\s*"([^"]+)"\s*,\s*"(\d+)",/.exec(line);
-    if (!m) continue;
-    parsedCount++;
-    const imageName = m[1];
-    const pid = Number(m[2]);
-    if (Number.isInteger(selfPid) && selfPid > 0 && pid === selfPid && !WIN_LS_ONLY_PROCESS_RE.test(imageName)) continue;
-    if (WIN_HOST_PROCESS_RE.test(imageName)) {
-      if (WIN_AGY_ONLY_PROCESS_RE.test(imageName)) agyCandidates.push({ imageName, pid });
-      else hardBlockers.push({ imageName, pid });
-    }
-  }
-  if (parsedCount === 0) return { running: true, blockers: [{ imageName: '<invalid-tasklist-csv>', pid: 0 }], ignoredAcp: [] };
-  if (typeof onLiveAgyPids === 'function') { try { onLiveAgyPids(agyCandidates.map((c) => c.pid)); } catch {} }
-  if (hardBlockers.length > 0) return { running: true, blockers: hardBlockers, ignoredAcp: [] };
-  if (agyCandidates.length === 0) return { running: false, blockers: [], ignoredAcp: [] };
-  const cmdResolver = typeof queryCommandLines === 'function' ? queryCommandLines : typeof resolveAgyCommandLines === 'function' ? resolveAgyCommandLines : null;
-  if (!cmdResolver) return { running: true, blockers: agyCandidates, ignoredAcp: [] };
-  try {
-    const cmdMap = cmdResolver(agyCandidates.map((c) => c.pid));
-    const blockers = [];
-    const ignoredAcp = [];
-    for (const cand of agyCandidates) {
-      const cmd = cmdMap instanceof Map ? cmdMap.get(cand.pid) : cmdMap?.[cand.pid];
-      if (
-        cmd &&
-        isIsolatedExternalAgyCommandLine(cmd, {
-          platform: 'win32',
-          defaultGeminiDir,
-          defaultAppDataDir,
-        })
-      ) {
-        ignoredAcp.push({ ...cand, isolatedAcp: true });
-      } else {
-        blockers.push(cand);
-      }
-    }
-    return { running: blockers.length > 0, blockers, ignoredAcp };
-  } catch {
-    return { running: true, blockers: agyCandidates, ignoredAcp: [] };
-  }
-}
-
-export function parseWindowsTasklistCsv(csvText, opts = {}) {
-  return parseWindowsTasklistCsvDetailed(csvText, opts).running;
-}
-
-function parsePosixProcessListDetailed(
-  psText,
-  {
-    selfPid = process.pid,
-    selfPpid = process.ppid,
-    platform = process.platform === 'darwin' ? 'darwin' : 'linux',
-    defaultGeminiDir = path.join(os.homedir(), '.gemini'),
-    defaultAppDataDir = '',
-  } = {}
-) {
-  const text = String(psText || '').trim();
-  if (!text) return { running: true, blockers: [{ imageName: '<empty-ps>', pid: 0 }], ignoredAcp: [] };
-  let parsedCount = 0;
-  const blockers = [];
-  const ignoredAcp = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const m = /^\s*(\d+)\s+(.+)$/.exec(rawLine);
-    if (!m) continue;
-    parsedCount++;
-    const pid = Number(m[1]);
-    const cmd = m[2].trim();
-    if (pid === selfPid) continue;
-    if (
-      POSIX_SELF_SCRIPT_RE.test(cmd) &&
-      (pid === selfPpid || /^(?:["']?)(?:\S*\/)?(?:node|bash|sh|zsh|env)(?:["']?)(?:\s|$)/i.test(cmd))
-    ) {
-      continue;
-    }
-    if (POSIX_LS_RE.test(cmd)) {
-      blockers.push({ imageName: 'language_server', pid });
-      continue;
-    }
-    if (POSIX_ANTIGRAVITY_APP_RE.test(cmd) || POSIX_ELECTRON_APP_RE.test(cmd)) {
-      blockers.push({ imageName: 'Antigravity', pid });
-      continue;
-    }
-    if (POSIX_HOST_ARGV0_RE.test(cmd)) {
-      if (isIsolatedExternalAgyCommandLine(cmd, { platform, defaultGeminiDir, defaultAppDataDir })) {
-        ignoredAcp.push({ imageName: 'agy', pid, isolatedAcp: true });
-      } else {
-        blockers.push({ imageName: 'agy', pid });
-      }
-    }
-  }
-  if (parsedCount === 0) return { running: true, blockers: [{ imageName: '<invalid-ps>', pid: 0 }], ignoredAcp: [] };
-  return { running: blockers.length > 0, blockers, ignoredAcp };
-}
-
-export function parsePosixProcessList(psText, opts = {}) {
-  return parsePosixProcessListDetailed(psText, opts).running;
-}
-
-export function inspectLanguageServerProcesses({
-  platform = process.platform,
-  exec = execFileSync,
-  selfPid = process.pid,
-  selfPpid = process.ppid,
-  queryCommandLines = undefined,
-  resolveAgyCommandLines = undefined,
-  defaultGeminiDir = path.join(os.homedir(), '.gemini'),
-  defaultAppDataDir = '',
-} = {}) {
-  try {
-    if (platform === 'win32') {
-      const out = exec(
-        'tasklist.exe',
-        ['/NH', '/FO', 'CSV'],
-        { encoding: 'utf8', windowsHide: true, timeout: 6000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
-      );
-      const injectedResolver =
-        typeof queryCommandLines === 'function'
-          ? queryCommandLines
-          : typeof resolveAgyCommandLines === 'function'
-            ? resolveAgyCommandLines
-            : null;
-      const cachedResolver = injectedResolver
-        ? (pids) => resolveWindowsAgyCommandLinesCached(pids, injectedResolver)
-        : null;
-      const onLiveAgyPids = injectedResolver
-        ? (pids) => pruneWinAgyCmdCache(injectedResolver, pids)
-        : null;
-      return parseWindowsTasklistCsvDetailed(out, {
-        selfPid,
-        queryCommandLines: cachedResolver,
-        onLiveAgyPids,
-        defaultGeminiDir,
-        defaultAppDataDir,
-      });
-    }
-    const out = exec('ps', ['-ww', '-eo', 'pid=,args='], {
-      encoding: 'utf8',
-      timeout: 5000,
-      maxBuffer: 8 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const posixPlatform = platform === 'darwin' ? 'darwin' : 'linux';
-    return parsePosixProcessListDetailed(out, {
-      selfPid,
-      selfPpid,
-      platform: posixPlatform,
-      defaultGeminiDir,
-      defaultAppDataDir,
-    });
-  } catch (err) {
-    return {
-      running: true,
-      blockers: [{ imageName: `<probe-error:${String(err?.code || 'ERR')}>`, pid: 0 }],
-      ignoredAcp: [],
-    };
-  }
-}
-
-// Fail-closed：检测到 language_server/宿主运行或探针异常均返回 true
-export function isLanguageServerRunning(opts = {}) {
-  return inspectLanguageServerProcesses(opts).running;
-}
-
-const LOOP_RUNNING_CHECK_INTERVAL_MS = 500;
-
-// 批量移动循环节流探针（500ms 窗 + 时钟回拨保护，未标记单测 mock 零节流）
-export function createLoopRunningChecker(
-  isRunning,
-  rawCheckRunning,
-  minIntervalMs = LOOP_RUNNING_CHECK_INTERVAL_MS,
-  nowFn = Date.now
-) {
-  const allowThrottle =
-    rawCheckRunning === isLanguageServerRunning || Boolean(rawCheckRunning?.__allowLoopThrottle);
-  if (!allowThrottle || !(minIntervalMs > 0)) {
-    return isRunning;
-  }
-  let lastCheckedAt = nowFn();
-  let latchedRunning = false;
-  return () => {
-    if (latchedRunning) return true;
-    const now = nowFn();
-    if (now < lastCheckedAt) lastCheckedAt = 0;
-    if (now - lastCheckedAt < minIntervalMs) {
-      return false;
-    }
-    lastCheckedAt = now;
-    latchedRunning = Boolean(isRunning());
-    return latchedRunning;
-  };
-}
-
 export function appendArchiveTrace(archiveDir, event, detail = {}) {
   try {
     const safeDir = ensureSafeDir(archiveDir || getDefaultArchiveDir());
@@ -680,122 +313,6 @@ export function appendArchiveTrace(archiveDir, event, detail = {}) {
     fs.appendFileSync(logPath, line, { encoding: 'utf8', mode: 0o600 });
     try { fs.chmodSync(logPath, 0o600); } catch {}
   } catch {}
-}
-
-/**
- * 只读解析 Windows tasklist /NH /FO CSV 中 language_server 进程内存占用（严格只读，零跨进程操作）。
- */
-export function parseWindowsTasklistMemoryCsv(csvText) {
-  const text = String(csvText || '').trim();
-  if (!text) return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
-  let parsedRows = 0;
-  let totalKb = 0;
-  const pids = [];
-  const processes = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const m = /^\s*"([^"]+)"\s*,\s*"(\d+)"\s*,\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]+)"\s*$/.exec(line);
-    if (!m) continue;
-    parsedRows += 1;
-    const imageName = m[1];
-    const pid = Number(m[2]);
-    if (!WIN_LS_ONLY_PROCESS_RE.test(imageName)) continue;
-    const kbDigits = m[3].replace(/[^\d]/g, '');
-    const kb = kbDigits ? Number(kbDigits) : 0;
-    if (Number.isFinite(kb) && kb > 0) totalKb += kb;
-    if (Number.isInteger(pid) && pid > 0) pids.push(pid);
-    processes.push({ pid, name: imageName, mb: Number((kb / 1024).toFixed(1)) });
-  }
-  if (parsedRows === 0) return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
-  return {
-    ok: true,
-    totalMb: Number((totalKb / 1024).toFixed(1)),
-    processCount: processes.length,
-    pids,
-    processes,
-  };
-}
-
-/**
- * 只读解析 POSIX ps -eo pid=,rss=,args= 中 language_server 进程常驻内存占用（KB -> MB）。
- */
-export function parsePosixPsRss(psText, { selfPid = process.pid, selfPpid = process.ppid } = {}) {
-  const text = String(psText || '').trim();
-  if (!text) return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
-  let parsedRows = 0;
-  let totalKb = 0;
-  const pids = [];
-  const processes = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(rawLine);
-    if (!m) continue;
-    parsedRows += 1;
-    const pid = Number(m[1]);
-    const rssKb = Number(m[2]);
-    const cmd = m[3].trim();
-    if (pid === selfPid) continue;
-    if (
-      POSIX_SELF_SCRIPT_RE.test(cmd) &&
-      (pid === selfPpid || /^(?:["']?)(?:\S*\/)?(?:node|bash|sh|zsh|env)(?:["']?)(?:\s|$)/i.test(cmd))
-    ) {
-      continue;
-    }
-    if (!POSIX_LS_RE.test(cmd)) continue;
-    if (Number.isFinite(rssKb) && rssKb > 0) totalKb += rssKb;
-    if (Number.isInteger(pid) && pid > 0) pids.push(pid);
-    processes.push({ pid, name: 'language_server', mb: Number((rssKb / 1024).toFixed(1)) });
-  }
-  if (parsedRows === 0) return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
-  return {
-    ok: true,
-    totalMb: Number((totalKb / 1024).toFixed(1)),
-    processCount: processes.length,
-    pids,
-    processes,
-  };
-}
-
-function defaultExecFileAsync(file, args, options) {
-  return new Promise((resolve, reject) => {
-    execFile(file, args, options, (err, stdout) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(String(stdout || ''));
-    });
-  });
-}
-
-/**
- * 异步只读探测当前 language_server 进程内存占用（仅通过系统标准进程列表接口只读采集，零跨进程句柄操作，0 Google 风控）。
- */
-export async function getLanguageServerMemoryStatsAsync({
-  platform = process.platform,
-  execAsync = defaultExecFileAsync,
-  selfPid = process.pid,
-  selfPpid = process.ppid,
-} = {}) {
-  try {
-    if (platform === 'win32') {
-      const out = await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 6000,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      return parseWindowsTasklistMemoryCsv(out);
-    }
-    const out = await execAsync('ps', ['-eo', 'pid=,rss=,args='], {
-      encoding: 'utf8',
-      timeout: 5000,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return parsePosixPsRss(out, { selfPid, selfPpid });
-  } catch {
-    return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
-  }
 }
 
 function parseSummaryTimeMs(raw) {
@@ -1124,6 +641,7 @@ function buildStorageScanReport({
       stepCount: info?.stepCount || 0,
       title: info?.title || '',
       parentId: info?.parentId || '',
+      protectedMain: Boolean(info?.protectedMain),
       files: g.files,
       excluded: excluded.has(g.id),
     });
@@ -1135,6 +653,9 @@ function buildStorageScanReport({
 
   const mainItems = items.filter((it) => it.kind === 'main').sort((a, b) => b.mtimeMs - a.mtimeMs);
   const protectedMainIds = new Set(mainItems.slice(0, safeKeepRecentMain).map((it) => it.id));
+  for (const it of mainItems) {
+    if (it.protectedMain) protectedMainIds.add(it.id);
+  }
 
   const subagentMinAgeMs = safeSubagentMaxAgeHours * 3600000;
   const mainMinAgeMs = safeMainMaxAgeDays * 86400000;
@@ -1395,6 +916,9 @@ function collectLiveCompanionFiles(convDir, id) {
 export function archiveConversations({
   convDir = getDefaultConversationsDir(),
   archiveDir = getDefaultArchiveDir(),
+  brainDir = '',
+  includeBrain = true,
+  activeAllowlist = [],
   summaries = null,
   mode = 'subagents',
   subagentMaxAgeHours = 6,
@@ -1408,6 +932,13 @@ export function archiveConversations({
   lockOpts = {},
 } = {}) {
   const msgLang = resolveServiceLocale(lang, 'en');
+  const normalizedAllowlist = Array.from(
+    new Set(
+      [...(Array.isArray(excludeIds) ? excludeIds : []), ...(Array.isArray(activeAllowlist) ? activeAllowlist : [])]
+        .map((x) => String(x || '').trim().toLowerCase())
+        .filter((x) => GUID_RE.test(x))
+    )
+  );
   const scan = scanConversationStorage({
     convDir,
     archiveDir,
@@ -1415,7 +946,7 @@ export function archiveConversations({
     subagentMaxAgeHours,
     mainMaxAgeDays,
     keepRecentMain,
-    excludeIds,
+    excludeIds: normalizedAllowlist,
     now,
   });
 
@@ -1484,6 +1015,8 @@ export function archiveConversations({
     const failedItems = [];
     const partialSplits = [];
     let movedBytes = 0;
+    let movedBrainCount = 0;
+    let movedBrainBytes = 0;
     let abortedByHostRestart = false;
 
     const persistManifest = (status) => {
@@ -1498,6 +1031,9 @@ export function archiveConversations({
         movedCount: movedItems.length,
         movedBytes,
         movedMb: Number((movedBytes / 1048576).toFixed(1)),
+        movedBrainCount,
+        movedBrainBytes,
+        movedBrainMb: Number((movedBrainBytes / 1048576).toFixed(1)),
         failedCount: failedItems.length,
         rollbackFailed: partialSplits.length > 0,
         abortedByHostRestart,
@@ -1588,6 +1124,24 @@ export function archiveConversations({
       }
     }
 
+    if (includeBrain !== false && !abortedByHostRestart && movedItems.length > 0) {
+      if (isRunning()) {
+        abortedByHostRestart = true;
+        failedItems.push({ id: movedItems[0].id, error: 'LANGUAGE_SERVER_STARTED_MID_ARCHIVE' });
+      } else {
+        const resolvedBrainDir = getDefaultBrainDir({ convDir: scan.convDir, brainDir });
+        const brainRes = archiveBrainForItems({
+          movedItems,
+          brainDir: resolvedBrainDir,
+          batchDir,
+          activeAllowlist: normalizedAllowlist,
+        });
+        movedBrainCount = brainRes.movedBrainCount || 0;
+        movedBrainBytes = brainRes.movedBrainBytes || 0;
+        for (const fb of brainRes.failedBrain || []) failedItems.push(fb);
+      }
+    }
+
     const finalManifest = persistManifest(abortedByHostRestart ? 'aborted' : 'completed');
 
     return {
@@ -1600,6 +1154,8 @@ export function archiveConversations({
       batchDir,
       movedCount: movedItems.length,
       movedMb: finalManifest.movedMb,
+      movedBrainCount,
+      movedBrainMb: finalManifest.movedBrainMb,
       failedItems,
       partialSplits,
       remainingEstimatedMb: Number(Math.max(0, (scan.totalBytes - movedBytes) / 1048576).toFixed(1)),
@@ -1683,6 +1239,8 @@ export function listArchiveBatches(archiveDir = getDefaultArchiveDir()) {
 export function restoreArchiveBatch({
   convDir = getDefaultConversationsDir(),
   archiveDir = getDefaultArchiveDir(),
+  brainDir = '',
+  includeBrain = true,
   batchName = 'latest',
   checkRunning = isLanguageServerRunning,
   lang = 'en',
@@ -1739,6 +1297,8 @@ export function restoreArchiveBatch({
     const skipped = [];
     const failed = [];
     const partialSplits = [];
+    const resolvedBrainDir = getDefaultBrainDir({ convDir: safeConvDir, brainDir });
+    let restoredBrainCount = 0;
 
     assertPathChainNoSymlinks(chosen.batchDir, 'batch directory');
     assertPathChainNoSymlinks(safeConvDir, 'conversations directory');
@@ -1751,9 +1311,12 @@ export function restoreArchiveBatch({
       }
       const files = (Array.isArray(item.files) ? item.files : []).filter((fn) => typeof fn === 'string' && DB_FILE_RE.test(fn));
       if (files.length === 0) continue;
-      const anyConflict = files.some((fn) => fs.existsSync(path.join(safeConvDir, fn)));
-      if (anyConflict) {
-        skipped.push({ id: item.id, reason: 'destination-exists' });
+      const dbConflict = files.some((fn) => fs.existsSync(path.join(safeConvDir, fn)));
+      const brainConflict =
+        includeBrain !== false &&
+        hasBrainRestoreConflictSync({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
+      if (dbConflict || brainConflict) {
+        skipped.push({ id: item.id, reason: 'destination-exists', conflict: true });
         continue;
       }
       const doneFiles = [];
@@ -1788,14 +1351,41 @@ export function restoreArchiveBatch({
           break;
         }
       }
+      let brainMoved = null;
+      if (!errMsg && doneFiles.length > 0 && includeBrain !== false) {
+        try {
+          const bRes = restoreBrainForItem({ id: item.id, batchDir: chosen.batchDir, brainDir: resolvedBrainDir });
+          if (bRes?.moved) {
+            brainMoved = bRes;
+            restoredBrainCount += 1;
+          }
+        } catch (bErr) {
+          errMsg = bErr?.message || String(bErr);
+          const rollbackErrors = [];
+          for (const bfn of [...doneFiles].reverse()) {
+            try {
+              safeMoveFileSync(path.join(safeConvDir, bfn), path.join(chosen.batchDir, bfn), { trustedParentDirs: true });
+            } catch (rbErr) {
+              rollbackErrors.push({
+                file: bfn,
+                stuckAt: path.join(safeConvDir, bfn),
+                expectedAt: path.join(chosen.batchDir, bfn),
+                error: rbErr?.message || String(rbErr),
+              });
+            }
+          }
+          if (rollbackErrors.length > 0) partialSplits.push({ id: item.id, originalError: errMsg, rollbackErrors });
+        }
+      }
       if (errMsg) failed.push({ id: item.id, error: errMsg });
-      else if (doneFiles.length > 0) restored.push(item.id);
+      else if (doneFiles.length > 0 || brainMoved) restored.push(item.id);
     }
 
     return {
       ok: failed.length === 0 && partialSplits.length === 0,
       batchName: chosen.batchName,
       restoredCount: restored.length,
+      restoredBrainCount,
       skippedCount: skipped.length,
       failed,
       partialSplits,
@@ -2047,6 +1637,7 @@ export function writeActiveArchiveTask(archiveDir = getDefaultArchiveDir(), info
       action: String(info.action || 'archive-and-restart'),
       pid: Number.isInteger(pidNum) && pidNum > 0 ? pidNum : 0,
       ...(info.handoff ? { handoff: true } : {}),
+      ...(info.claimed ? { claimed: true } : {}),
       ...(info.id ? { id: String(info.id) } : {}),
       startedAt: new Date().toISOString(),
     };
@@ -2092,6 +1683,7 @@ function buildSafeArchiveTaskPayload(task = {}, safeArchiveDir = getDefaultArchi
     exePath: String(task.exePath || '').trim(),
     gracefulQuit: Boolean(task.gracefulQuit),
     relaunch: Boolean(task.relaunch),
+    includeBrain: task.includeBrain !== false,
     mode: task.mode === 'subagents+old-main' ? 'subagents+old-main' : 'subagents',
     subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours))
       ? Number(task.subagentMaxAgeHours)
@@ -2469,7 +2061,7 @@ export async function requestCdpBrowserClose(cdpPort, opts = {}) {
       } catch {}
     };
     const onClose = () => finish(sent);
-    const onError = () => finish(false);
+    const onError = () => finish(sent);
     if (typeof ws.addEventListener === 'function') {
       ws.addEventListener('open', onOpen, { once: true });
       ws.addEventListener('message', onMessage);
@@ -2655,32 +2247,76 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
   const sleepFn = typeof hooks.sleep === 'function' ? hooks.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
   const hasCustomInspect = typeof hooks.inspectProcesses === 'function';
   const hasCustomCheck = typeof hooks.checkRunning === 'function';
+  const hasCustomGate = typeof hooks.evaluateExitGate === 'function';
   const killDaemonFn = typeof hooks.killFn === 'function' ? hooks.killFn : process.kill;
-  let lastInspect = { running: false, blockers: [], ignoredAcp: [] };
-  const safeIsRunning = () => {
+  const gateLockfilePath = hooks.lockfilePath !== undefined ? hooks.lockfilePath : task.lockfilePath;
+  let lastInspect = { running: false, blockers: [], ignoredAcp: [], ignoredSidecars: [] };
+  const recordInspect = (res) => {
+    lastInspect = {
+      running: Boolean(res?.running),
+      blockers: Array.isArray(res?.blockers) ? res.blockers : [],
+      ignoredAcp: Array.isArray(res?.ignoredAcp) ? res.ignoredAcp : [],
+      ignoredSidecars: Array.isArray(res?.ignoredSidecars) ? res.ignoredSidecars : [],
+      ...(res?.signals ? { signals: res.signals } : {}),
+    };
+    return lastInspect.running;
+  };
+  const safeIsRunningAsync = async () => {
     try {
-      if (hasCustomInspect) {
-        const res = hooks.inspectProcesses();
-        lastInspect = {
-          running: Boolean(res?.running),
-          blockers: Array.isArray(res?.blockers) ? res.blockers : [],
-          ignoredAcp: Array.isArray(res?.ignoredAcp) ? res.ignoredAcp : [],
-        };
-        return lastInspect.running;
-      }
+      if (hasCustomGate) return recordInspect(await hooks.evaluateExitGate());
+      if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
       if (hasCustomCheck) {
         const r = Boolean(hooks.checkRunning());
-        lastInspect = { running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [], ignoredAcp: [] };
-        return r;
+        return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
       }
-      lastInspect = inspectLanguageServerProcesses({ platform: targetPlatform });
-      return Boolean(lastInspect.running);
+      if (targetPlatform === 'win32') {
+        return recordInspect(
+          await evaluateWindowsHostExitGateAsync({
+            hostPid,
+            ownDaemonPid,
+            cdpPort,
+            ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
+            ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
+            ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
+            ...(typeof hooks.tasklistCsv === 'string' ? { tasklistCsv: hooks.tasklistCsv } : {}),
+            ...(typeof hooks.probeCdpPortFn === 'function' ? { probeCdpPortFn: hooks.probeCdpPortFn } : {}),
+            ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
+            ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
+          })
+        );
+      }
+      return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
     } catch {
-      lastInspect = { running: true, blockers: [{ imageName: 'exception', pid: 0 }], ignoredAcp: [] };
-      return true;
+      return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] });
     }
   };
-  safeIsRunning.__allowLoopThrottle = !hasCustomCheck && !hasCustomInspect;
+  const safeIsRunningSync = () => {
+    try {
+      if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
+      if (hasCustomCheck) {
+        const r = Boolean(hooks.checkRunning());
+        return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
+      }
+      if (targetPlatform === 'win32') {
+        return recordInspect(
+          evaluateWindowsHostExitGateSync({
+            hostPid,
+            ownDaemonPid,
+            cdpAlreadyRefused: true,
+            ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
+            ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
+            ...(typeof hooks.tasklistCsv === 'string' ? { tasklistCsv: hooks.tasklistCsv } : {}),
+            ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
+            ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
+          })
+        );
+      }
+      return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
+    } catch {
+      return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] });
+    }
+  };
+  safeIsRunningSync.__allowLoopThrottle = !hasCustomCheck && !hasCustomInspect && !hasCustomGate;
   const quitHost =
     typeof hooks.requestGracefulQuit === 'function'
       ? hooks.requestGracefulQuit
@@ -2754,10 +2390,10 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     return true;
   };
 
-  writeActiveArchiveTask(archiveDir, { action, pid: process.pid });
+  writeActiveArchiveTask(archiveDir, { action, pid: process.pid, ...(task.id ? { id: task.id } : {}), claimed: true });
   trace('TASK_START', { action, hostPid, exePath, gracefulQuit, relaunch, waitExitTimeoutMs, settleMs });
   try {
-    let exited = !safeIsRunning();
+    let exited = !(await safeIsRunningAsync());
     let quitRequested = false;
     let runInBgGuard = null;
     try {
@@ -2778,7 +2414,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
 
       // 等待 Antigravity 与 language_server 完全退出
       const deadline = Date.now() + waitExitTimeoutMs;
-      exited = !safeIsRunning();
+      exited = !(await safeIsRunningAsync());
       if (!exited) tryYieldOwnDaemonBlockers();
       let nudged = false;
       let pollIter = 0;
@@ -2787,7 +2423,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       while (!exited && Date.now() <= deadline) {
         await sleepFn(pollMs);
         pollIter += 1;
-        if (!safeIsRunning()) {
+        if (!(await safeIsRunningAsync())) {
           exited = true;
           break;
         }
@@ -2799,6 +2435,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             elapsedMs: nowPoll - seqStartedAt,
             blockers: lastInspect.blockers,
             ignoredAcp: lastInspect.ignoredAcp,
+            ignoredSidecars: lastInspect.ignoredSidecars,
           });
         }
         if (gracefulQuit && !nudged && nowPoll >= nudgeAt) {
@@ -2860,11 +2497,16 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       return out;
     }
 
-    trace('HOST_EXITED', { elapsedMs: Date.now() - seqStartedAt, ignoredAcp: lastInspect.ignoredAcp });
+    trace('HOST_EXITED', {
+      elapsedMs: Date.now() - seqStartedAt,
+      ignoredAcp: lastInspect.ignoredAcp,
+      ignoredSidecars: lastInspect.ignoredSidecars,
+      ...(lastInspect.signals ? { signals: lastInspect.signals } : {}),
+    });
 
     // 静置 3~5 秒 + 双重 fail-closed 复检
     if (settleMs > 0) await sleepFn(settleMs);
-    if (safeIsRunning()) {
+    if (await safeIsRunningAsync()) {
       trace('HOST_RESTARTED_DURING_SETTLE', { phase: 'settle-1', blockers: lastInspect.blockers });
       const out = {
         ok: false,
@@ -2877,7 +2519,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       return out;
     }
     if (recheckGapMs > 0) await sleepFn(recheckGapMs);
-    if (safeIsRunning()) {
+    if (await safeIsRunningAsync()) {
       trace('HOST_RESTARTED_DURING_SETTLE', { phase: 'settle-2', blockers: lastInspect.blockers });
       const out = {
         ok: false,
@@ -2890,28 +2532,33 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       return out;
     }
 
-    trace('SETTLE_PASSED', { settleMs, recheckGapMs });
+    trace('SETTLE_PASSED', { settleMs, recheckGapMs, ignoredSidecars: lastInspect.ignoredSidecars });
 
     let opRes;
+    const syncOpCheck = hasCustomGate ? () => false : safeIsRunningSync;
     if (action === 'restore-and-restart' || action === 'restore') {
       opRes = runRestore({
         convDir,
         archiveDir,
+        ...(hooks.brainDir || task.brainDir ? { brainDir: hooks.brainDir || task.brainDir } : {}),
+        includeBrain: task.includeBrain !== false,
         batchName: task.batchName || 'latest',
-        checkRunning: safeIsRunning,
+        checkRunning: syncOpCheck,
         lang: msgLang,
       });
     } else {
       opRes = runArchive({
         convDir,
         archiveDir,
+        ...(hooks.brainDir || task.brainDir ? { brainDir: hooks.brainDir || task.brainDir } : {}),
+        includeBrain: task.includeBrain !== false,
         mode: task.mode === 'subagents+old-main' ? 'subagents+old-main' : 'subagents',
         subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours))
           ? Number(task.subagentMaxAgeHours)
           : AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
         mainMaxAgeDays: Number.isFinite(Number(task.mainMaxAgeDays)) ? Number(task.mainMaxAgeDays) : DEFAULT_MAIN_MAX_AGE_DAYS,
         keepRecentMain: Number.isInteger(Number(task.keepRecentMain)) ? Number(task.keepRecentMain) : DEFAULT_KEEP_RECENT_MAIN,
-        checkRunning: safeIsRunning,
+        checkRunning: syncOpCheck,
         lang: msgLang,
       });
     }
@@ -2921,15 +2568,17 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       code: opRes?.code || null,
       movedCount: opRes?.movedCount || 0,
       movedMb: opRes?.movedMb || 0,
+      movedBrainCount: opRes?.movedBrainCount || 0,
       restoredCount: opRes?.restoredCount || 0,
+      restoredBrainCount: opRes?.restoredBrainCount || 0,
       batchName: opRes?.batchName || '',
       error: opRes?.error || null,
     });
 
     let relaunched = false;
-    if (relaunch && opRes?.code !== 'LANGUAGE_SERVER_RUNNING' && !safeIsRunning()) {
+    if (relaunch && opRes?.code !== 'LANGUAGE_SERVER_RUNNING' && !(await safeIsRunningAsync())) {
       if (relaunchDelayMs > 0) await sleepFn(relaunchDelayMs);
-      if (!safeIsRunning()) {
+      if (!(await safeIsRunningAsync())) {
         relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
       }
     }
@@ -3090,14 +2739,16 @@ async function fetchLiveSummariesViaClient() {
 }
 
 async function waitForLanguageServerExit(timeoutMs = 120000, lang = 'en') {
-  if (!isLanguageServerRunning()) return true;
+  const isStillRunning = async () =>
+    process.platform === 'win32' ? (await evaluateWindowsHostExitGateAsync()).running : isLanguageServerRunning();
+  if (!(await isStillRunning())) return true;
   console.log(sMsg('cliWaitLs', lang));
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
-    if (!isLanguageServerRunning()) {
+    if (!(await isStillRunning())) {
       await new Promise((r) => setTimeout(r, 1500));
-      return true;
+      if (!(await isStillRunning())) return true;
     }
   }
   return false;
@@ -3182,7 +2833,14 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
   const msg = (k, p = null) => sMsg(k, cliLang, p);
   const convDir = deps.convDir || getDefaultConversationsDir();
   const archiveDir = deps.archiveDir || getDefaultArchiveDir();
-  const checkRunning = typeof deps.isRunning === 'function' ? deps.isRunning : isLanguageServerRunning;
+  const defaultWinGateCheck = () => evaluateWindowsHostExitGateSync().running;
+  defaultWinGateCheck.__allowLoopThrottle = true;
+  const checkRunning =
+    typeof deps.isRunning === 'function'
+      ? deps.isRunning
+      : process.platform === 'win32'
+        ? defaultWinGateCheck
+        : isLanguageServerRunning;
   const waitExitFn =
     typeof deps.waitExit === 'function' ? deps.waitExit : (ms) => waitForLanguageServerExit(ms, cliLang);
   const logOut = typeof deps.log === 'function' ? deps.log : console.log;

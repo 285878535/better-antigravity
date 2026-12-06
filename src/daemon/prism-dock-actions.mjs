@@ -676,11 +676,28 @@ export async function handleDockActions(action, payload, env) {
           ? (req) => ctx.rpc.invokeExecuteRepoAction(req)
           : null;
       if (!runner) return { ok: false, code: 'bridge_offline', error: 'Archive service is unavailable' };
-      const reqPayload = { ...payload, action: 'archive-and-restart', confirm: payload.confirm === true };
+      const reqPayload = {
+        ...payload,
+        action: 'archive-and-restart',
+        confirm: payload.confirm === true,
+        includeBrain: payload.includeBrain !== false,
+      };
       delete reqPayload._testOverrides;
       delete reqPayload.forceBusy;
       delete reqPayload.convDir;
       delete reqPayload.archiveDir;
+      return await runner(reqPayload);
+    }
+    case 'gomemlimit-apply':
+    case 'memory-flush-cache': {
+      const runner = typeof ctx.executeRepoAction === 'function'
+        ? ctx.executeRepoAction
+        : typeof ctx.rpc?.invokeExecuteRepoAction === 'function'
+          ? (req) => ctx.rpc.invokeExecuteRepoAction(req)
+          : null;
+      if (!runner) return { ok: false, code: 'bridge_offline', error: 'Daemon service is unavailable' };
+      const reqPayload = { ...payload, action };
+      delete reqPayload._testOverrides;
       return await runner(reqPayload);
     }
     case 'open-archive-dir': return await openArchiveDirectory(ctx);

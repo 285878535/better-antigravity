@@ -516,7 +516,7 @@ export async function executeRepoAction(upd, rawInput = {}, secondArg = undefine
   if (rawInput?.action === 'restore-archive') {
     return upd.handleRestoreArchiveAction(rawInput, rawInput?._testOverrides || null);
   }
-  if (rawInput?.action === 'storage-snooze') {
+  if (rawInput?.action === 'storage-snooze' || rawInput?.action === 'storage-guard-snooze') {
     return upd.handleStorageSnoozeAction(rawInput);
   }
   if (rawInput?.action === 'storage-auto-exit') {

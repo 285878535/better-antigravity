@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeRendererSummaries } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import * as conversationArchive from '../../sidecars/daemon/conversation-archive.mjs';
+import { collectStorageHealthExtrasAsync, buildStorageHealthBase, awaitWatcherHandoffClaim } from '../../sidecars/daemon/brain-archive.mjs';
+import { getGoMemLimitStatus } from '../../sidecars/daemon/gomemlimit-service.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
   GUID_RE,
@@ -327,6 +329,28 @@ export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverride
   return arch.spawnDetachedArchiveTask(payload, { scriptPath, spawnHook: _testOverrides?.spawnHook, disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway) });
 }
 
+export async function scheduleOfflineArchiveTaskAndAwaitClaim(upd, arch, taskPayload, _testOverrides = null) {
+  const res = scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverrides);
+  if (!res?.spawned || res.method !== 'watcher-handoff') return res;
+  const shouldVerifyClaim =
+    !_testOverrides ||
+    _testOverrides.verifyWatcherClaim === true ||
+    Number.isFinite(_testOverrides.watcherClaimTimeoutMs) ||
+    typeof _testOverrides.onPendingWritten === 'function';
+  if (!shouldVerifyClaim || _testOverrides?.verifyWatcherClaim === false) return res;
+  const claim = await awaitWatcherHandoffClaim({
+    arch,
+    archiveDir: taskPayload.archiveDir,
+    taskId: res.taskId,
+    pendingFile: res.pendingFile,
+    timeoutMs: _testOverrides?.watcherClaimTimeoutMs ?? 6500,
+    pollMs: _testOverrides?.watcherClaimPollMs ?? 100,
+    lang: resolveGuardActionLang(upd, { lang: taskPayload.lang }),
+    onPendingWritten: _testOverrides?.onPendingWritten || null,
+  });
+  return claim.claimed ? { ...res, claimed: true } : { ...res, spawned: false, ok: false, claimed: false, code: claim.code, error: claim.error };
+}
+
 export function resolveCdpQuitTarget(upd, _testOverrides = null) {
   if (_testOverrides?.cdpPort !== undefined) {
     return {
@@ -594,57 +618,28 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       ? Number(rawInput.subagentMaxAgeHours)
       : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
 
+    const scanArgs = { convDir, archiveDir, summaries: null, subagentMaxAgeHours: subagentHours, lsMemoryMb, now };
     const scan =
       typeof arch.scanConversationStorageAsync === 'function'
-        ? await arch.scanConversationStorageAsync({
-            convDir,
-            archiveDir,
-            summaries: null,
-            subagentMaxAgeHours: subagentHours,
-            lsMemoryMb,
-            now,
-          })
-        : arch.scanConversationStorage({
-            convDir,
-            archiveDir,
-            summaries: null,
-            subagentMaxAgeHours: subagentHours,
-            lsMemoryMb,
-            now,
-          });
+        ? await arch.scanConversationStorageAsync(scanArgs)
+        : arch.scanConversationStorage(scanArgs);
 
     const batches = arch.listArchiveBatches(archiveDir);
     const recentBatches = batches.slice(0, 12);
-    const lastArchiveResult = arch.readLastArchiveResult(archiveDir);
-    const guardState = readStorageGuardState(upd);
-    const base = {
-      ok: true,
-      action,
-      totalMb: scan.totalMb,
-      walMb: scan.walMb,
-      conversationCount: scan.conversationCount,
-      mainCount: scan.mainCount,
-      mainMb: scan.mainMb,
-      subagentCount: scan.subagentCount,
-      subagentMb: scan.subagentMb,
-      unknownCount: scan.unknownCount,
-      unknownMb: scan.unknownMb,
-      archivableSubagentCount: scan.archivableSubagentCount,
-      archivableSubagentMb: scan.archivableSubagentMb,
-      archivableOldMainCount: scan.archivableOldMainCount,
-      archivableOldMainMb: scan.archivableOldMainMb,
-      lsMemoryMb: scan.lsMemoryMb,
-      warn: scan.warn,
-      warnReasons: scan.warnReasons,
-      warnThresholds: scan.warnThresholds,
-      archiveDir: scan.archiveDir,
+    const cachedBrain =
+      action === 'archive-and-restart' && !forceFresh && upd._storageHealthCache && now - (upd._storageHealthAt || 0) < 120000
+        ? { brainMb: upd._storageHealthCache.brainMb, brainCount: upd._storageHealthCache.brainCount }
+        : null;
+    const extras = await collectStorageHealthExtrasAsync({
+      convDir, scanTotalMb: scan.totalMb, lsMemoryMb: scan.lsMemoryMb, _testOverrides, cachedBrain,
+      getAgyFamilyMemoryStats: arch.getAgyFamilyMemoryStatsAsync, getGoMemLimitStatusFn: getGoMemLimitStatus,
+    });
+    const base = buildStorageHealthBase({
+      action, scan, extras, batches, recentBatches,
+      lastArchiveResult: arch.readLastArchiveResult(archiveDir),
+      guardState: readStorageGuardState(upd),
       autoArchiveOnExit: getAutoArchiveOnExitSetting(upd),
-      batchesCount: batches.length,
-      batches: recentBatches,
-      latestBatch: batches[0] || null,
-      lastArchiveResult,
-      snoozeUntilMs: guardState.snoozeUntilMs,
-    };
+    });
 
     if (action === 'storage-detail') {
       const topConsumers = Array.isArray(scan.topConsumers) ? scan.topConsumers : [];
@@ -731,27 +726,23 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       }
 
       const cdpTarget = resolveCdpQuitTarget(upd, _testOverrides);
-      const spawnRes = scheduleOfflineArchiveTask(
-        upd,
-        arch,
-        {
-          action: 'archive-and-restart',
-          convDir,
-          archiveDir,
-          hostPid: host?.pid || 0,
-          ownDaemonPid: process.pid,
-          cdpPort: cdpTarget.cdpPort,
-          cdpBrowserWsPath: cdpTarget.cdpBrowserWsPath,
-          exePath: host?.exePath || '',
-          gracefulQuit: true,
-          relaunch: true,
-          mode: 'subagents',
-          subagentMaxAgeHours: subagentHours,
-          settleMs: 4000,
-          lang: reqLang,
-        },
-        _testOverrides
-      );
+      const spawnRes = await scheduleOfflineArchiveTaskAndAwaitClaim(upd, arch, {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        hostPid: host?.pid || 0,
+        ownDaemonPid: process.pid,
+        cdpPort: cdpTarget.cdpPort,
+        cdpBrowserWsPath: cdpTarget.cdpBrowserWsPath,
+        exePath: host?.exePath || '',
+        gracefulQuit: true,
+        relaunch: true,
+        includeBrain: rawInput?.includeBrain !== false,
+        mode: 'subagents',
+        subagentMaxAgeHours: subagentHours,
+        settleMs: 4000,
+        lang: reqLang,
+      }, _testOverrides);
       if (spawnRes?.spawned) {
         upd._autoArchiveExitRan = true;
         if (!_testOverrides) upd._archiveScheduledAt = Date.now();

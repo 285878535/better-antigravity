@@ -20,6 +20,7 @@ import {
   checkActiveHostIdleState,
   resolveCdpQuitTarget,
   scheduleOfflineArchiveTask,
+  scheduleOfflineArchiveTaskAndAwaitClaim,
   handleStorageAction,
 } from './storage-guard-actions.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
@@ -109,7 +110,7 @@ export async function handleRestoreArchiveAction(upd, rawInput = {}, _testOverri
         try { host = await cdp.detectRunningAntigravityHost(); } catch {}
       }
       const cdpTarget = resolveCdpQuitTarget(upd, _testOverrides);
-      const spawnRes = scheduleOfflineArchiveTask(
+      const spawnRes = await scheduleOfflineArchiveTaskAndAwaitClaim(
         upd,
         arch,
         {
@@ -123,6 +124,7 @@ export async function handleRestoreArchiveAction(upd, rawInput = {}, _testOverri
           exePath: host?.exePath || '',
           gracefulQuit: true,
           relaunch: true,
+          includeBrain: rawInput?.includeBrain !== false,
           batchName: resolvedBatchName,
           settleMs: 4000,
           lang: reqLang,
@@ -168,13 +170,15 @@ export async function handleStorageSnoozeAction(upd, rawInput = {}) {
       await entry.session.evaluate(dismissExpr).catch(() => {});
     }
   }
-  return { ok: true, action: 'storage-snooze', hours, snoozeUntilMs };
+  const act = rawInput?.action === 'storage-guard-snooze' ? 'storage-guard-snooze' : 'storage-snooze';
+  return { ok: true, action: act, hours, snoozeUntilMs };
 }
 
 export async function handleGoMemLimitAction(action, rawInput = {}) {
   const testOpts = rawInput?._testOverrides && typeof rawInput._testOverrides === 'object' ? rawInput._testOverrides : {};
-  if (action === 'gomemlimit-set') {
-    const res = await setGoMemLimit(rawInput?.value, testOpts);
+  if (action === 'gomemlimit-set' || action === 'gomemlimit-apply') {
+    const value = typeof rawInput?.value === 'string' && rawInput.value.trim() ? rawInput.value.trim() : '2GiB';
+    const res = await setGoMemLimit(value, testOpts);
     return { ...res, action };
   }
   if (action === 'gomemlimit-clear') {
@@ -183,6 +187,39 @@ export async function handleGoMemLimitAction(action, rawInput = {}) {
   }
   const res = await getGoMemLimitStatus(testOpts);
   return { ...res, action: 'gomemlimit-status' };
+}
+
+export async function handleMemoryFlushCacheAction(upd, _rawInput = {}) {
+  const memBefore = process.memoryUsage();
+  const beforeRssMb = Number((memBefore.rss / 1048576).toFixed(1));
+  const tel = upd?.telemetry;
+  const busy = Boolean(
+    Number(tel?._telemetryInFlight || 0) > 0 ||
+    tel?._usageCacheFlushPromise ||
+    tel?._lazyUsage?.syncing ||
+    (tel?._lazyUsage?.ledger?.diskWrites || 0) > 0
+  );
+  const releasedTelemetry = Boolean(tel?.releaseIdle?.(true));
+  if (!busy) {
+    try { upd?.invalidateStorageHealthCache?.(); } catch {}
+    if (upd && typeof upd === 'object') upd._lastStorageIndexRefreshAt = 0;
+  }
+  try { if (typeof globalThis.gc === 'function') globalThis.gc(); } catch {}
+  const memAfter = process.memoryUsage();
+  const afterRssMb = Number((memAfter.rss / 1048576).toFixed(1));
+  const freedMb = Number(Math.max(0, beforeRssMb - afterRssMb).toFixed(1));
+  return {
+    ok: true,
+    action: 'memory-flush-cache',
+    released: releasedTelemetry,
+    releasedTelemetry,
+    busy,
+    beforeMb: beforeRssMb,
+    afterMb: afterRssMb,
+    beforeRssMb,
+    afterRssMb,
+    freedMb,
+  };
 }
 
 export async function handleAddonsAction(upd, action, rawInput = {}) {
@@ -378,7 +415,8 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   }
   const hasArchivableSubagents = Number(health.archivableSubagentCount || 0) > 0;
   const hasHighLsMemory = Number(health.lsMemoryMb || 0) >= conversationArchive.WARN_LS_MEMORY_MB;
-  if (!hasArchivableSubagents && !hasHighLsMemory) {
+  const hasPressureWarning = Number(health.memoryPressureLevel || 0) >= 1;
+  if (!hasArchivableSubagents && !hasHighLsMemory && !hasPressureWarning) {
     return { shown: false, reason: 'nothing-archivable', health };
   }
 
@@ -419,8 +457,28 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
     de: 'Schließen',
     tr: 'Kapat',
   };
+  const pressureLevel = Number(health.memoryPressureLevel || 0) || 0;
+  const gomemlimitCurrent = typeof health.gomemlimitCurrent === 'string' ? health.gomemlimitCurrent : '';
   const expr = buildStorageGuardBannerExpression({
     autoArchiveOnExit: Boolean(health.autoArchiveOnExit),
+    lang: resolvedLang,
+    memoryPressureLevel: pressureLevel,
+    metrics: {
+      osFreeMb: health.osFreeMb ?? null,
+      osTotalMb: health.osTotalMb ?? null,
+      lsMemoryMb: health.lsMemoryMb ?? null,
+      agyFamilyMb: health.agyFamilyMb ?? null,
+      conversationsMb: health.totalMb ?? 0,
+      brainMb: health.brainMb ?? 0,
+      gomemlimitCurrent,
+    },
+    actions: {
+      showGomemlimitPreset: !gomemlimitCurrent || gomemlimitCurrent === 'off',
+      gomemlimitRecommended: '2GiB',
+      showCompactAction: true,
+      showFlushCacheAction: true,
+      includeBrainDefault: true,
+    },
     copy: {
       title: ui.storageGuardTitle || 'Memory & Conversation DB Guard',
       close: closeLabels[resolvedLang] || 'Close',

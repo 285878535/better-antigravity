@@ -2441,219 +2441,100 @@ namespace AgyClaudeStyle
                     CollectLnkFilesBounded(dirs[i], 0, lnks);
                 }
                 if (lnks.Count == 0) return null;
-                for (int i = 0; i < lnks.Count; i++)
-                {
-                    try
-                    {
+                for (int i = 0; i < lnks.Count; i++) {
+                    try {
                         WindowsLnkInfo info = WindowsLnkCodec.ReadFile(lnks[i]);
-                        if (info == null) continue;
-                        string trimmed = (info.TargetPath ?? "").Trim().Trim('"');
-                        if (!string.IsNullOrEmpty(trimmed) &&
-                            string.Equals(Path.GetFileName(trimmed), "Antigravity.exe", StringComparison.OrdinalIgnoreCase) &&
-                            File.Exists(trimmed))
-                        {
-                            return trimmed;
-                        }
-                    }
-                    catch { }
+                        string t = info == null ? "" : (info.TargetPath ?? "").Trim().Trim('"');
+                        if (!string.IsNullOrEmpty(t) && string.Equals(Path.GetFileName(t), "Antigravity.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(t)) return t;
+                    } catch { }
                 }
-            }
-            catch { }
+            } catch { }
             return null;
         }
-
-        public static string FindFallbackNodeExecutable()
-        {
-            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-            string[] parts = pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < parts.Length; i++)
-            {
-                try
-                {
-                    string cand = Path.Combine(parts[i].Trim().Trim('"'), "node.exe");
-                    if (File.Exists(cand)) return cand;
-                }
-                catch { }
+        public static string FindFallbackNodeExecutable() {
+            foreach (string p in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+                try { string c = Path.Combine(p.Trim().Trim('"'), "node.exe"); if (File.Exists(c)) return c; } catch { }
             }
-            string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            List<string> extra = new List<string>();
-            if (!string.IsNullOrEmpty(progFiles)) extra.Add(Path.Combine(progFiles, "nodejs", "node.exe"));
-            if (!string.IsNullOrEmpty(localAppData)) extra.Add(Path.Combine(localAppData, "Volta", "bin", "node.exe"));
-            if (!string.IsNullOrEmpty(localAppData)) extra.Add(Path.Combine(localAppData, "Programs", "nodejs", "node.exe"));
-            for (int i = 0; i < extra.Count; i++)
-            {
-                if (File.Exists(extra[i])) return extra[i];
-            }
-            if (!string.IsNullOrEmpty(appData))
-            {
-                string nvmRoot = Path.Combine(appData, "nvm");
-                if (Directory.Exists(nvmRoot))
-                {
-                    try
-                    {
-                        string[] dirs = Directory.GetDirectories(nvmRoot, "v*");
-                        Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
-                        for (int i = dirs.Length - 1; i >= 0; i--)
-                        {
-                            string cand = Path.Combine(dirs[i], "node.exe");
-                            if (File.Exists(cand)) return cand;
-                        }
-                    }
-                    catch { }
-                }
-            }
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ad = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string[] extra = { string.IsNullOrEmpty(pf) ? "" : Path.Combine(pf, "nodejs", "node.exe"), string.IsNullOrEmpty(lad) ? "" : Path.Combine(lad, "Volta", "bin", "node.exe"), string.IsNullOrEmpty(lad) ? "" : Path.Combine(lad, "Programs", "nodejs", "node.exe") };
+            for (int i = 0; i < extra.Length; i++) if (!string.IsNullOrEmpty(extra[i]) && File.Exists(extra[i])) return extra[i];
+            if (!string.IsNullOrEmpty(ad)) { string nr = Path.Combine(ad, "nvm"); if (Directory.Exists(nr)) try { string[] ds = Directory.GetDirectories(nr, "v*"); Array.Sort(ds, StringComparer.OrdinalIgnoreCase); for (int i = ds.Length - 1; i >= 0; i--) { string c = Path.Combine(ds[i], "node.exe"); if (File.Exists(c)) return c; } } catch { } }
             return null;
         }
-
-        public static bool EnsureNativeDaemonRunning(string pluginDir, int? cdpPort = null, string preferredAgExe = null, Action<string> log = null)
-        {
-            if (string.Equals(Environment.GetEnvironmentVariable("AG_PRISM_NO_NATIVE_DAEMON"), "1", StringComparison.Ordinal))
-            {
-                return false;
-            }
-            if (string.IsNullOrEmpty(pluginDir)) return false;
+        private static bool IsNodeMajorAtLeast(string exe, int minMajor) {
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+            try { int fm = FileVersionInfo.GetVersionInfo(exe).FileMajorPart; if (fm > 0) return fm >= minMajor; } catch { }
+            try {
+                using (Process p = Process.Start(new ProcessStartInfo { FileName = exe, Arguments = "-v", UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })) {
+                    if (p == null) return false;
+                    string ver = (p.StandardOutput.ReadToEnd() ?? "").Trim().TrimStart('v', 'V');
+                    if (!p.WaitForExit(2000) || p.ExitCode != 0) return false;
+                    int dot = ver.IndexOf('.'), maj;
+                    return int.TryParse(dot > 0 ? ver.Substring(0, dot) : ver, out maj) && maj >= minMajor;
+                }
+            } catch { return false; }
+        }
+        private static string HashPluginDirHex(string pluginDir) {
+            string norm = (pluginDir ?? "").Trim().TrimEnd('\\', '/').ToLowerInvariant();
+            uint h = 2166136261u;
+            for (int i = 0; i < norm.Length; i++) { h ^= norm[i]; h *= 16777619u; }
+            return h.ToString("x8");
+        }
+        public static bool EnsureNativeDaemonRunning(string pluginDir, int? cdpPort = null, string preferredAgExe = null, Action<string> log = null) {
+            if (string.Equals(Environment.GetEnvironmentVariable("AG_PRISM_NO_NATIVE_DAEMON"), "1", StringComparison.Ordinal) || string.IsNullOrEmpty(pluginDir)) return false;
             string mainMjs = Path.Combine(pluginDir, Path.Combine("sidecars", Path.Combine("daemon", "main.mjs")));
             if (!File.Exists(mainMjs)) return false;
             if (IsNativeDaemonAlive(pluginDir)) return true;
-
-            string runtimeExe = FindAntigravityExecutable(preferredAgExe);
-            bool useElectronAsNode = !string.IsNullOrEmpty(runtimeExe);
-            if (!useElectronAsNode)
-            {
-                runtimeExe = FindFallbackNodeExecutable();
-            }
-            if (string.IsNullOrEmpty(runtimeExe) || !File.Exists(runtimeExe))
-            {
-                return false;
-            }
-
-            try
-            {
-                string args = "\"" + mainMjs + "\" --root \"" + pluginDir.TrimEnd('\\', '/') + "\"";
-                if (cdpPort.HasValue && cdpPort.Value > 0)
-                {
-                    args += " --port " + cdpPort.Value;
-                }
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = runtimeExe;
-                psi.Arguments = args;
-                psi.WorkingDirectory = Path.GetDirectoryName(mainMjs);
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                if (useElectronAsNode)
-                {
-                    psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
-                }
-                Process started = Process.Start(psi);
-                if (started == null) return false;
-
-                for (int i = 0; i < 25; i++)
-                {
-                    if (IsNativeDaemonAlive(pluginDir))
-                    {
-                        if (log != null)
-                        {
-                            log(InstallerI18n.TrFormat(
-                                "[✓] 已拉起原生五通道 Sidecar Daemon ({0})",
-                                "[✓] Started native 5-channel Sidecar Daemon ({0})",
-                                useElectronAsNode ? "ELECTRON_RUN_AS_NODE=1" : "node"
-                            ));
-                        }
-                        return true;
+            Mutex mtx = null; bool own = false;
+            try {
+                try { mtx = new Mutex(false, "Local\\ObsPrismDaemon_" + HashPluginDirHex(pluginDir)); try { own = mtx.WaitOne(3000); } catch (AbandonedMutexException) { own = true; } } catch { }
+                if (!own || IsNativeDaemonAlive(pluginDir)) return IsNativeDaemonAlive(pluginDir);
+                string nodeExe = FindFallbackNodeExecutable();
+                bool nodeOk = !string.IsNullOrEmpty(nodeExe) && IsNodeMajorAtLeast(nodeExe, 22);
+                if (!nodeOk && !string.IsNullOrEmpty(nodeExe) && log != null) log(InstallerI18n.Tr("[!] 检测到系统 Node < 22，回退宿主运行时", "[!] System node < 22; fallback host runtime"));
+                string agExe = FindAntigravityExecutable(preferredAgExe);
+                for (int pass = 0; pass < 2; pass++) {
+                    bool eNode = pass == 1 || !nodeOk; string exe = eNode ? agExe : nodeExe;
+                    if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
+                    string args = "\"" + mainMjs + "\" --root \"" + pluginDir.TrimEnd('\\', '/') + "\"" + (cdpPort.HasValue && cdpPort.Value > 0 ? " --port " + cdpPort.Value : "");
+                    var psi = new ProcessStartInfo { FileName = exe, Arguments = args, WorkingDirectory = Path.GetDirectoryName(mainMjs), UseShellExecute = false, CreateNoWindow = true };
+                    if (eNode) psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
+                    Process started = Process.Start(psi); if (started == null) continue;
+                    bool exitedEarly = false;
+                    for (int i = 0; i < 25; i++) {
+                        if (IsNativeDaemonAlive(pluginDir)) { if (log != null) log(InstallerI18n.TrFormat("[✓] 已拉起原生五通道 Sidecar Daemon ({0})", "[✓] Started native 5-channel Sidecar Daemon ({0})", eNode ? "ELECTRON_RUN_AS_NODE=1" : "node")); return true; }
+                        try { if (started.HasExited) { exitedEarly = true; break; } } catch { }
+                        Thread.Sleep(120);
                     }
-                    try
-                    {
-                        if (started.HasExited) break;
-                    }
-                    catch { }
-                    Thread.Sleep(120);
+                    if (IsNativeDaemonAlive(pluginDir)) return true;
+                    if (!eNode && exitedEarly && !string.IsNullOrEmpty(agExe)) { if (log != null) log(InstallerI18n.Tr("[!] system node 早退，回退宿主运行时", "[!] system node exited early; fallback host")); continue; }
+                    break;
                 }
                 return IsNativeDaemonAlive(pluginDir);
-            }
-            catch
-            {
-                return false;
-            }
+            } catch { return false; }
+            finally { if (own && mtx != null) { try { mtx.ReleaseMutex(); } catch { } } if (mtx != null) { try { mtx.Dispose(); } catch { } } }
         }
-
-        private static void RemoveStaleDaemonLockIfMatches(string pluginDir, int stalePid)
-        {
+        private static void RemoveStaleDaemonLockIfMatches(string pluginDir, int stalePid) {
             if (string.IsNullOrEmpty(pluginDir) || stalePid <= 0) return;
-            try
-            {
-                if (ReadNativeDaemonPid(pluginDir) == stalePid)
-                {
-                    string pidPath = Path.Combine(pluginDir, ".daemon.pid");
-                    if (File.Exists(pidPath)) File.Delete(pidPath);
-                }
-            }
-            catch { }
+            try { if (ReadNativeDaemonPid(pluginDir) == stalePid) { string p = Path.Combine(pluginDir, ".daemon.pid"); if (File.Exists(p)) File.Delete(p); } } catch { }
         }
-
-        public static bool IsNativeDaemonAlive(string pluginDir)
-        {
+        public static bool IsNativeDaemonAlive(string pluginDir) {
             int? pid = ReadNativeDaemonPid(pluginDir);
             if (!pid.HasValue || pid.Value <= 0) return false;
             Process proc = null;
-            try
-            {
+            try {
                 proc = Process.GetProcessById(pid.Value);
-                if (proc.HasExited)
-                {
-                    lock (_daemonCacheLock)
-                    {
-                        if (_verifiedDaemonPid == pid.Value)
-                        {
-                            _verifiedDaemonPid = 0;
-                            _verifiedStartTicks = 0L;
-                        }
-                    }
-                    RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value);
-                    return false;
-                }
-                long procStartTicks = 0L;
-                try { procStartTicks = proc.StartTime.ToUniversalTime().Ticks; } catch { procStartTicks = 0L; }
-                lock (_daemonCacheLock)
-                {
-                    if (_verifiedDaemonPid == pid.Value && _verifiedStartTicks == procStartTicks)
-                    {
-                        return true;
-                    }
-                }
-                if (IsExpectedPrismDaemonProcess(proc, pluginDir))
-                {
-                    lock (_daemonCacheLock)
-                    {
-                        _verifiedDaemonPid = pid.Value;
-                        _verifiedStartTicks = procStartTicks;
-                    }
-                    return true;
-                }
-                RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value);
-                return false;
-            }
-            catch
-            {
-                lock (_daemonCacheLock)
-                {
-                    if (_verifiedDaemonPid == pid.Value)
-                    {
-                        _verifiedDaemonPid = 0;
-                        _verifiedStartTicks = 0L;
-                    }
-                }
-                RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value);
-                return false;
-            }
-            finally
-            {
-                if (proc != null)
-                {
-                    try { proc.Dispose(); } catch { }
-                }
-            }
+                if (proc.HasExited) { lock (_daemonCacheLock) { if (_verifiedDaemonPid == pid.Value) { _verifiedDaemonPid = 0; _verifiedStartTicks = 0L; } } RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value); return false; }
+                long procStartTicks = 0L; try { procStartTicks = proc.StartTime.ToUniversalTime().Ticks; } catch { procStartTicks = 0L; }
+                lock (_daemonCacheLock) { if (_verifiedDaemonPid == pid.Value && _verifiedStartTicks == procStartTicks) return true; }
+                if (IsExpectedPrismDaemonProcess(proc, pluginDir)) { lock (_daemonCacheLock) { _verifiedDaemonPid = pid.Value; _verifiedStartTicks = procStartTicks; } return true; }
+                long ageTicks = procStartTicks > 0L ? (DateTime.UtcNow.Ticks - procStartTicks) : -1L;
+                if (ageTicks >= 0L && ageTicks < TimeSpan.FromSeconds(8).Ticks) { string pn = (proc.ProcessName ?? "").ToLowerInvariant(); return pn.Contains("node") || pn.Contains("antigravity") || pn == "agy" || pn.Contains("electron"); }
+                RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value); return false;
+            } catch {
+                lock (_daemonCacheLock) { if (_verifiedDaemonPid == pid.Value) { _verifiedDaemonPid = 0; _verifiedStartTicks = 0L; } }
+                RemoveStaleDaemonLockIfMatches(pluginDir, pid.Value); return false;
+            } finally { if (proc != null) { try { proc.Dispose(); } catch { } } }
         }
 
         public const string CdpOptInFlag = "--remote-debugging-port=0";

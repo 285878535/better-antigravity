@@ -51,8 +51,8 @@ function renderGen(ph,d,ctx,st,stale){
       an.disabled=true;const r=await dk(AR,{confirm:true}).catch((e)=>({_e:e}));an.disabled=false;
       if(!r._e&&r?.ok&&!r.watcherRequired&&r.scheduled!==false){say(T('sysArchiveStarted'),'ok');return true;}
       let out=r._e?(r._e?.humanError||r._e?.code?r._e:{code:BO}):(r&&typeof r==='object'?r:{code:UE});
-      if(!r._e&&!out.humanError?.what){const rc=(out.reason||'')+'|'+(out.code||''),isW=out.watcherRequired||/watcher_required_win32_sidecar/i.test(rc),isB=/host_busy/i.test(rc),msg=String(out.error||out.message||'').trim();if(isW||isB||(msg&&!out.offline&&out.code!==BO))out={...out,humanError:{code:isW?'watcher_required_win32_sidecar':(isB?'host_busy':(out.code||UE)),what:T('er.gen.w'),why:msg||(isW?'Watcher required (watcher_required_win32_sidecar)':'Host busy (HOST_BUSY)'),action:T('er.gen.a')}};}
-      if(/host_busy|watcher_required_win32_sidecar|archive_spawn_failed|spawn_failed/i.test(String(out.humanError?.code||out.code||''))){if(!stFold.open){stFold.open=true;stFold.setAttribute?.('open','');if(!detLoaded)loadDet(false);}}
+      if(!r._e&&!out.humanError?.what){const rc=(out.reason||'')+'|'+(out.code||''),isW=out.watcherRequired||/watcher_required_win32_sidecar/i.test(rc),isU=/watcher_handoff_unclaimed/i.test(rc),isB=/host_busy/i.test(rc),msg=String(out.error||out.message||'').trim();if(isW||isU||isB||(msg&&!out.offline&&out.code!==BO))out={...out,humanError:{code:isW?'watcher_required_win32_sidecar':(isU?'watcher_handoff_unclaimed':(isB?'host_busy':(out.code||UE))),what:T('er.gen.w'),why:msg||(isW?'Watcher required (watcher_required_win32_sidecar)':(isU?'Watcher did not claim task (WATCHER_HANDOFF_UNCLAIMED)':'Host busy (HOST_BUSY)')),action:T('er.gen.a')}};}
+      if(/host_busy|watcher_required_win32_sidecar|watcher_handoff_unclaimed|archive_spawn_failed|spawn_failed/i.test(String(out.humanError?.code||out.code||''))){if(!stFold.open){stFold.open=true;stFold.setAttribute?.('open','');if(!detLoaded)loadDet(false);}}
       cls?.(true);shE(out);return true;
     }});
   },'',{'data-testid':'prism-sys-archive-now','data-field-id':AR});
