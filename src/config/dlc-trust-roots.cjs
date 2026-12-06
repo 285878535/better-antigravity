@@ -35,6 +35,7 @@ const WGC_TRUSTED_EXE_SHA256 = Object.freeze([
   '11a2cb29bef0986125dd916ec77bc45dd9ce8bd06b241499e0c3f99e997d4b83',
   '3ab6b34bfb54e2b1e402965aa47b46f85fff55e52d4574fbc4d0f44edc4e2cab',
   'd33dda446b2ee2c97b0b6d9c7ff68a9ee1bf6144ed22ac94bdd0a7c7dc0da78c',
+  'b8bda8b31b5fcea9456ed05121b5886ba1f5770ae42a9250dbbd4f1377a2f896',
   // WGC_TRUSTED_EXE_SHA256_APPEND_MARKER
 ]);
 
