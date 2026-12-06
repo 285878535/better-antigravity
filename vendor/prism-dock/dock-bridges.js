@@ -32,7 +32,7 @@ function mkTr(st,o={}){
 const gT=(c,s,doc,win)=>Fn(c?.t)?c.t:mkTr(s||{},{doc,win});
 const DP=new Set('value checked disabled selected hidden type placeholder title'.split(' ')),BA=new Set('disabled hidden checked'.split(' '));
 function cEl(doc){
-  const ap=(p,c,d)=>{if(c==null||typeof c==='boolean')return;if(Array.isArray(c)){for(const x of c)ap(p,x,d);return;}if(typeof c!=='object'||c instanceof Error||isEr(c)){p.appendChild(d.createTextNode(String(c)));return;}if(isDomNode(c))p.appendChild(c);else p.appendChild(d.createTextNode(String(c)));};
+  const ap=(p,c,d)=>{if(c==null||typeof c==='boolean')return;if(Array.isArray(c)){for(const x of c)ap(p,x,d);return;}if(typeof c==='string'||typeof c!=='object'||c instanceof Error||isEr(c)){p.appendChild(d.createTextNode(String(c)));return;}if(typeof c!=='string'&&!(c instanceof Error)&&(typeof Node==='function'?c instanceof Node:(Number.isInteger(c.nodeType)&&(c.nodeType===1||c.nodeType===3||c.nodeType===11)&&(typeof c.nodeName==='string'||typeof c.tagName==='string'))))p.appendChild(c);else p.appendChild(d.createTextNode(String(c)));};
   return function el(tg,at,...ch){
     const d=dD(doc),n=d.createElement(tg);
     if(O(at))for(const[k,v]of Object.entries(at)){

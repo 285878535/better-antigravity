@@ -794,3 +794,207 @@ function createFakeEnv({ pathname = '/c/abc', search = '', hash = '', excludedEd
     },
   };
 }
+
+test('12. Issue #260 (1) & Codex P1-3: capture Enter/submit + home->c deletes home scope only when cleared, preserving unsubmitted/rejected home draft', async () => {
+  const env = createFakeEnv({ pathname: '/home', search: '?project=ws-home' });
+  const docKeyCapture = [];
+  const docSubmitCapture = [];
+  const captureDoc = {
+    ...env.doc,
+    addEventListener(type, fn, cap) {
+      env.doc.addEventListener(type, fn, cap);
+      if (cap && type === 'keydown') docKeyCapture.push(fn);
+      if (cap && type === 'submit') docSubmitCapture.push(fn);
+    },
+  };
+  const rt = client.createRuntime({ window: env.win, document: captureDoc, call: env.call, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('home:ws-home')?.resolve({ ok: true, text: '', found: false });
+  await flushMicrotasks();
+
+  env.typeInto('launch prompt on home');
+  assert.ok(docKeyCapture.length > 0, 'must register capture keydown on document');
+  assert.ok(docSubmitCapture.length > 0, 'must register capture submit on document');
+  const enterEv = fakeEvent('keydown', { key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, defaultPrevented: true, target: env.editor });
+  for (const fn of docKeyCapture) fn(enterEv);
+  // Confirmed submit clears editor during home->c redirect
+  env.editor.value = '';
+  env.win.location.pathname = '/c/new-chat';
+  env.win.location.search = '';
+  rt.refreshTarget();
+  await flushMicrotasks();
+  await wait(45);
+
+  const upsertsForHome = env.actions.filter((a) => a.action === 'drafts-upsert' && a.payload.scopeKey === 'home:ws-home');
+  assert.equal(upsertsForHome.length, 0, 'confirmed home->c submit redirect must skip flushInstance');
+  const deletesForHome = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'home:ws-home');
+  assert.equal(deletesForHome.length, 1, 'confirmed home->c submit redirect must emit drafts-delete for original home scope');
+
+  // Document-level capture submit on normal conversation c:new-chat
+  env.takeLoad('c:new-chat')?.resolve({ ok: true, text: '', found: false });
+  await flushMicrotasks();
+  env.typeInto('submit via form');
+  await wait(280);
+  const submitEv = fakeEvent('submit', { defaultPrevented: true, target: env.root });
+  for (const fn of docSubmitCapture) fn(submitEv);
+  env.editor.value = '';
+  await flushMicrotasks();
+  const convDeletes = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:new-chat');
+  assert.equal(convDeletes.length, 1, 'document capture submit + cleared editor must emit drafts-delete');
+
+  // P1-3 guard: if Enter fired on home:ws-two BUT host rejected send (editor stayed non-empty) and user switched to c:existing,
+  // MUST flushInstance to preserve home:ws-two and MUST NOT emit drafts-delete!
+  env.win.location.pathname = '/home';
+  env.win.location.search = '?project=ws-two';
+  rt.refreshTarget();
+  await flushMicrotasks();
+  env.takeLoad('home:ws-two')?.resolve({ ok: true, text: '', found: false });
+  await flushMicrotasks();
+  env.typeInto('keep me if host rejects send');
+  const rejectedEnter = fakeEvent('keydown', { key: 'Enter', target: env.editor });
+  for (const fn of docKeyCapture) fn(rejectedEnter);
+  // Editor NOT cleared -> user navigates to existing conversation
+  env.win.location.pathname = '/c/existing-chat';
+  env.win.location.search = '';
+  rt.refreshTarget();
+  await flushMicrotasks();
+  await wait(45);
+  assert.equal(env.actions.some((a) => a.action === 'drafts-upsert' && a.payload.scopeKey === 'home:ws-two' && a.payload.text === 'keep me if host rejects send'), true, 'P1-3: un-cleared home draft must flush instead of delete');
+  assert.equal(env.actions.some((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'home:ws-two'), false, 'P1-3: un-cleared home draft must NOT be deleted');
+  rt.destroy();
+});
+
+test('13. Issue #260 (2) & Codex P1-4: deletion probes delete within same scope/epoch and cancel cleanly on route switch or non-delete beforeinput', async () => {
+  const env = createFakeEnv({ pathname: '/c/del-probe' });
+  const runtime = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('c:del-probe')?.resolve({ ok: true, text: 'saved before delete', found: true });
+  await flushMicrotasks();
+  assert.equal(env.editor.value, 'saved before delete');
+
+  // Non-deletion beforeinput ('insertText' with non-empty data) must NOT trigger delete probe even if value cleared afterward
+  env.editor.dispatchEvent(fakeEvent('beforeinput', { inputType: 'insertText', data: 'a', target: env.editor }));
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 0);
+
+  // Backspace emptying editor in same scope/epoch triggers immediate drafts-delete
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'Backspace', target: env.editor }));
+  env.editor.value = '';
+  await flushMicrotasks();
+  let deletes = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:del-probe');
+  assert.equal(deletes.length, 1, 'Backspace to empty must immediately emit drafts-delete before debounce');
+
+  // Repeat via beforeinput & Ctrl+X with short async clear
+  env.typeInto('temp text');
+  await wait(300);
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'x', ctrlKey: true, target: env.editor }));
+  env.editor.dispatchEvent(fakeEvent('beforeinput', { inputType: 'deleteByCut', target: env.editor }));
+  setTimeout(() => { env.editor.value = ''; }, 5);
+  await wait(40);
+  deletes = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:del-probe');
+  assert.equal(deletes.length, 2, 'beforeinput/Ctrl+X async clear must emit drafts-delete via short fallback timer');
+
+  // P1-4 guard: if deletion starts on c:del-probe then route switches to c:other BEFORE async clear/25ms timer,
+  // probe MUST be cancelled and MUST NOT emit drafts-delete for either scope!
+  env.typeInto('still alive before route switch');
+  await wait(300);
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'Backspace', target: env.editor }));
+  env.win.location.pathname = '/c/other-conv';
+  env.win.history.pushState({}, '', '/c/other-conv');
+  env.editor.value = '';
+  runtime.refreshTarget();
+  await flushMicrotasks();
+  await wait(45);
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:del-probe').length, 2, 'P1-4: route switch must cancel pending delete probe for old scope');
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:other-conv').length, 0, 'P1-4: route switch must never delete new scope');
+  runtime.destroy();
+});
+
+test('14. Issue #260 (3) & Codex P2-8: verify landed paste text, blur body-origin temporary focus, and fallback insertText + insertLineBreak', () => {
+  const mkLexicalEd = (onPaste) => ({
+    tagName: 'DIV',
+    __lexicalTextContent: '',
+    childNodes: [],
+    firstChild: null,
+    blurCount: 0,
+    getAttribute: (k) => (k === 'data-lexical-editor' ? 'true' : null),
+    focus() {},
+    blur() { this.blurCount += 1; },
+    appendChild(n) { this.childNodes.push(n); this.firstChild = this.childNodes[0] || null; return n; },
+    removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); this.firstChild = this.childNodes[0] || null; return n; },
+    dispatchEvent(ev) {
+      if (ev.type === 'paste' && onPaste) onPaste(ev);
+      return !ev.defaultPrevented;
+    },
+  });
+
+  // 1) Preferred ClipboardEvent('paste') + DataTransfer path when text actually lands, plus body-origin blur cleanup
+  let pastedPayload = '';
+  const lex1 = mkLexicalEd((ev) => {
+    pastedPayload = ev.clipboardData.getData('text/plain');
+    lex1.__lexicalTextContent = pastedPayload;
+    ev.preventDefault();
+  });
+  class FakeDT {
+    constructor() { this.map = new Map(); }
+    setData(t, v) { this.map.set(t, v); }
+    getData(t) { return this.map.get(t) || ''; }
+  }
+  class FakeClipEv {
+    constructor(type, init) {
+      this.type = type;
+      this.bubbles = Boolean(init?.bubbles);
+      this.cancelable = Boolean(init?.cancelable);
+      this.clipboardData = init?.clipboardData || null;
+      this.defaultPrevented = false;
+    }
+    preventDefault() { this.defaultPrevented = true; }
+  }
+  const fakeBody = { tagName: 'BODY' };
+  const fakeWin = { DataTransfer: FakeDT, ClipboardEvent: FakeClipEv };
+  const fakeDoc = {
+    activeElement: fakeBody,
+    body: fakeBody,
+    documentElement: {},
+    createRange: () => ({ selectNodeContents() {} }),
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    execCommand: () => { throw new Error('must not hit execCommand when ClipboardEvent paste succeeds'); },
+  };
+  const multiline = 'first line\n\nthird line';
+  assert.equal(client.writeEditorPlainText(fakeWin, fakeDoc, lex1, multiline), true);
+  assert.equal(pastedPayload, multiline, 'Lexical restore must pass exact multiline+blank text via ClipboardEvent paste');
+  assert.equal(lex1.blurCount, 1, 'P2-8: must blur temporary editor focus when pre-restore activeElement was body');
+
+  // 2) P2-8: if synthetic paste calls preventDefault() WITHOUT mutating editor text, MUST fall back to execCommand insertText + insertLineBreak
+  const lexSilent = mkLexicalEd((ev) => { ev.preventDefault(); });
+  const fallbackCalls1 = [];
+  const fallbackDoc1 = {
+    activeElement: lexSilent,
+    body: fakeBody,
+    documentElement: {},
+    createRange: () => ({ selectNodeContents() {} }),
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    execCommand: (cmd, _ui, val) => { fallbackCalls1.push([cmd, val ?? '']); return true; },
+  };
+  assert.equal(client.writeEditorPlainText(fakeWin, fallbackDoc1, lexSilent, 'a\nb'), true);
+  assert.deepEqual(fallbackCalls1, [['insertText', 'a'], ['insertLineBreak', ''], ['insertText', 'b']], 'P2-8: preventDefault without landed text must trigger line-by-line fallback');
+
+  // 3) Fallback when ClipboardEvent/DataTransfer is unavailable -> line-by-line insertText + insertLineBreak
+  const lex2 = mkLexicalEd(null);
+  const execCalls = [];
+  const fallbackDoc = {
+    activeElement: lex2,
+    body: fakeBody,
+    documentElement: {},
+    createRange: () => ({ selectNodeContents() {} }),
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    execCommand: (cmd, _ui, val) => { execCalls.push([cmd, val ?? '']); return true; },
+  };
+  assert.equal(client.writeEditorPlainText({ DataTransfer: null, ClipboardEvent: null }, fallbackDoc, lex2, 'line 1\n\nline 3'), true);
+  assert.deepEqual(execCalls, [
+    ['insertText', 'line 1'],
+    ['insertLineBreak', ''],
+    ['insertLineBreak', ''],
+    ['insertText', 'line 3'],
+  ], 'Lexical fallback must emit line-by-line insertText + insertLineBreak preserving blank lines');
+});

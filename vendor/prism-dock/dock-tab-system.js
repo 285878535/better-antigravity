@@ -171,13 +171,13 @@ function renderGen(ph,d,ctx,st,stale){
   const cs=bt(s('createSnapshot'),'snapshot-create',()=>onD(cs,'snapshot-create',{reason:'manual'},()=>{say(s('snapCreated'),'ok');rfSnap();},(r)=>r instanceof Error?r:r||{code:'config_write_failed'}),'dock-btn-primary');
   rfSnap();
 
-  const ex=bt(s('exportCfg'),'config-export',()=>void dk('config-export',{}).then((r)=>{
-    if(!r?.ok)return shE(r||{code:UE});
+  const ex=bt(s('exportCfg'),'config-export',()=>onD(ex,'config-export',{},async(r)=>{
     const body=JS({version:r.version||1,exportedAt:r.exportedAt||new Date().toISOString(),config:r.config||{}},null,2);
-    try{navigator?.clipboard?.writeText?.(body)?.catch?.(()=>{});}catch{}
-    try{const u=URL?.createObjectURL?.(new Blob([body],{type:'application/json'}));if(u){const a=E('a',{href:u,download:'obsidian-prism-config.json'});d.body?.appendChild?.(a);a.click?.();a.remove?.();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch{}},1500);}}catch{}
-    say(s('exportedToast'),'ok');
-  }));
+    let copied=false;
+    try{const clp=(ctx?.win?.navigator||navigator)?.clipboard;if(typeof clp?.writeText==='function')copied=await clp.writeText(body).then(()=>true,()=>false);}catch{}
+    if(!r.exportedPath&&r.writeFile===false){try{const u=URL?.createObjectURL?.(new Blob([body],{type:'application/json'}));if(u){const a=E('a',{href:u,download:r.fileName||'obsidian-prism-config.json'});d.body?.appendChild?.(a);a.click?.();a.remove?.();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch{}},1500);}}catch{}}
+    say(r.exportedPath?T(copied?'sysExportedTo':'sysExportedSaved',{path:r.exportedPath,file:r.fileName||''}):s('exportedToast'),'ok');
+  },(r)=>r instanceof Error?r:{...(r&&typeof r==='object'?r:null),code:r?.code||'config_write_failed'}));
   const im=bt(s('importCfg'),'config-import',()=>{
     let mh=0,ok0=0;
     const ta=E('textarea',{class:'dock-textarea dock-mono',rows:'8','data-dock-field':'importJson',placeholder:'{"config":{...}}'});
