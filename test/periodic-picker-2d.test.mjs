@@ -1419,3 +1419,59 @@ test('effortMemory="off" via data-ag-cs-effort-memory blocks ag.prism.effortMemo
     ctrl.destroy();
   }
 });
+
+test('periodic-picker-stub renders orchestrator 0·Ne/0·1H/aux compact badges and preserves single-core badges (#316)', () => {
+  const stubPath = path.join(PP_DIR, 'periodic-picker-stub.js');
+  const stubSrc = fs.readFileSync(stubPath, 'utf8');
+  assert.ok(Buffer.byteLength(stubSrc, 'utf8') < 4096, `Stub must stay < 4096 B (got ${Buffer.byteLength(stubSrc, 'utf8')} B)`);
+  assert.equal(/[^\x00-\x7f]/.test(stubSrc), false, 'periodic-picker-stub.js must remain pure ASCII');
+  assert.equal(/innerHTML|outerHTML|insertAdjacentHTML/.test(stubSrc), false, 'periodic-picker-stub.js must have 0 innerHTML');
+
+  const sb = createDomSandbox({ lang: 'en' });
+  delete sb.win.__agPeriodicFullLoaded;
+  delete sb.win.__agPrismPeriodicPicker;
+  vm.runInNewContext(stubSrc, sb.win, { filename: 'periodic-picker-stub.js' });
+
+  const cases = [
+    { text: 'Orchestrator Gemini 4 Neon (High)', aria: '', sym: '0\u00b7Ne', z: null, aux: 'orchestrator' },
+    { text: '', aria: 'Orchestrator Gemini 4 Neon (High)', sym: '0\u00b7Ne', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator Gemini 4 Hydrogen', aria: '', sym: '0\u00b71H', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator Gemini 4 Carbon', aria: '', sym: '0\u00b76C', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator Gemini 4 Argon', aria: '', sym: '0\u00b7Ar', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator \u00b7 Claude Opus 4.6', aria: '', sym: '0\u00b7Op', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator (Sonnet)', aria: '', sym: '0\u00b7Sn', z: null, aux: 'orchestrator' },
+    { text: '\u7f16\u6392\u5668 Flash', aria: '', sym: '0\u00b7Fl', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator Codex', aria: '', sym: '0\u00b7Cx', z: null, aux: 'orchestrator' },
+    { text: 'Orchestrator', aria: '', sym: 'OR', z: null, aux: 'orchestrator' },
+    { text: 'Gemini 4 Neon', aria: '', sym: 'Ne', z: '10', aux: null },
+    { text: 'Gemini 4 Carbon (High)', aria: '', sym: 'C', z: '6', aux: null },
+  ];
+
+  // Replace default triggerBtn with test triggers
+  sb.triggerBtn.remove();
+  const buttons = cases.map((c) => {
+    const btn = sb.doc.createElement('button');
+    btn.setAttribute('data-testid', 'model-selector-trigger');
+    btn.textContent = c.text;
+    if (c.aria) btn.setAttribute('aria-label', c.aria);
+    sb.doc.body.appendChild(btn);
+    return { btn, expected: c };
+  });
+
+  const stub = sb.win.__agPrismPeriodicStubFactory.mountPeriodicPickerStub({ root: sb.win, doc: sb.doc });
+  try {
+    for (const { btn, expected } of buttons) {
+      const badge = btn.querySelector('.ag-pp-mini-keycap');
+      assert.ok(badge, `Expected badge for "${expected.text || expected.aria}"`);
+      assert.equal(badge.getAttribute('data-symbol'), expected.sym);
+      assert.equal(badge.getAttribute('data-z'), expected.z);
+      assert.equal(badge.getAttribute('data-aux-id'), expected.aux);
+      const zSpan = badge.querySelector('.ag-pp-mk-z');
+      const symSpan = badge.querySelector('.ag-pp-mk-sym');
+      assert.equal(zSpan?.textContent, expected.z ?? '');
+      assert.equal(symSpan?.textContent, expected.sym);
+    }
+  } finally {
+    stub.destroy();
+  }
+});
