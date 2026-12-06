@@ -17,7 +17,7 @@
 
   const {
     STORAGE_KEY, STYLE_ID, HIDE_STYLE_ID, ROOT_ATTR, MAX_VISIBLE_CONVS,
-    PARTITIONS_CSS, I18N, safe, fmt, cssEsc, isFn, qs, ga, rectOf, on, stopEv, onClk, ap,
+    PARTITIONS_CSS, I18N, safe, fmt, cssEsc, isFn, qs, ga, rectOf, resolveAnchorRect, on, stopEv, onClk, ap,
     resolveLang, markOwned, el, makeIcon, makeIconBtn, formatRelativeTime, positionPopup, buildPopupMenu, openNameDialog, openConfirmDialog, buildProjectBranch,
   } = UI;
   const { normalizeUriKey, parseTsMs, normalizePartitionsState, buildPartitionsRenderSig, createHostBridge } = HOST;
@@ -326,16 +326,17 @@
       return false;
     }
 
-    function openFloatingPopup(anchorBtn, className, items) {
-      if (!doc?.body || !anchorBtn) return;
+    function openFloatingPopup(anchor, className, items, hostEl = null) {
+      if (!doc?.body || (!anchor && !hostEl)) return;
       closeAllPopups();
-      const ar = rectOf(anchorBtn, { left: 100, right: 120, top: 100, bottom: 120 });
+      const anchorRect = resolveAnchorRect(anchor, hostEl);
       const menu = buildPopupMenu(doc, { className, items });
       ap(doc.body, menu); menuEl = menu;
-      positionPopup(win, menu, ar, 'below');
+      if (hostEl) { wrapEl = hostEl; hostEl.setAttribute?.('data-menu-open', '1'); }
+      positionPopup(win, menu, anchorRect, 'below');
     }
 
-    function openProjectOptionsMenu(project, anchorBtn) {
+    function openProjectOptionsMenu(project, anchor) {
       if (!project) return;
       const cbs = host.getNativeProjectCallbacks(project.id), po = { iconSize: 15, onPointerEnter: closeSubmenu };
       const items = [mi('copy', L().copyProjectName, () => copyProjectName(project), po)];
@@ -343,7 +344,7 @@
       if (cbs?.onRevealClick) items.push(mi('external', L().revealInExplorer, () => safe(() => cbs.onRevealClick()), po));
       items.push({ sep: true }, { node: createPartitionMenuTriggerRow(project.id, false) });
       if (cbs?.onDeleteClick) items.push({ sep: true }, mi('trash', L().deleteProject, () => safe(() => cbs.onDeleteClick()), Object.assign({ danger: true }, po)));
-      openFloatingPopup(anchorBtn, 'ag-prism-part-popup ag-prism-part-project-menu', items);
+      openFloatingPopup(anchor, 'ag-prism-part-popup ag-prism-part-project-menu', items);
     }
 
     function openPartitionOptionsMenu(partition, partIndex, anchorBtn) {
@@ -429,9 +430,8 @@
       });
     }
 
-    function openConvContextMenu(conv, proj, wrap, ev) {
+    function openConvContextMenu(conv, proj, wrap, anchor) {
       if (!doc?.body || !conv) return;
-      closeAllPopups();
       const l = L(), run = (fn) => () => runConvAction(fn());
       const cp = (t, msg) => () => { if (host.copyText(t)) showToast(msg); };
       const sp = (m) => () => { const r = host.splitConversation(conv.cascadeId, m, proj?.id); if (!r?.ok && r?.unsupported) showToast(l.splitErr); };
@@ -448,12 +448,7 @@
       ];
       if (conv.running) items.push(mi('stop', l.stopConv, run(() => host.stopConversation(conv.cascadeId))));
       items.push({ sep: true }, mi('trash', l.deleteConv, () => openConvDeleteConfirm(conv), { danger: true }));
-      const menu = buildPopupMenu(doc, { className: 'ag-prism-part-popup ag-pp-cm', items });
-      ap(doc.body, menu);
-      menuEl = menu; wrapEl = wrap;
-      wrap?.setAttribute?.('data-menu-open', '1');
-      const rect = (ev?.clientX || ev?.clientY) ? { left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY } : rectOf(wrap, { left: 120, right: 260, top: 120, bottom: 148 });
-      positionPopup(win, menu, rect, 'below');
+      openFloatingPopup(anchor, 'ag-prism-part-popup ag-pp-cm', items, wrap);
     }
 
     function renderPartitions() {
@@ -504,7 +499,7 @@
               showAll: showAllConvsFor.has(proj.id), labels, onToggleExpand: toggleProjectExpanded,
               onProjectOptions: openProjectOptionsMenu, onNewConv: host.navigateToNewConversation,
               onOpenConv: openConv, onToggleShowAll: toggleAll,
-              onConvContextMenu: openConvContextMenu, onConvDblClick: startInlineRename,
+              onConvArchive: handleConvArchive, onConvContextMenu: openConvContextMenu, onConvDblClick: startInlineRename,
             }));
           }
         }
@@ -615,8 +610,12 @@
         if (subEl && !subEl.contains?.(target) && !target?.closest?.('.ag-prism-part-menu-item')) closeSubmenu();
       };
       const onKeyDown = (e) => {
-        if (destroyed || e.key !== 'Escape') return;
-        if (dlgEl) closeDialog(); else if (subEl) closeSubmenu(); else if (menuEl) closeFloatingMenu();
+        if (destroyed || !enabled) return;
+        if (e.key === 'Escape') {
+          if (dlgEl) closeDialog(); else if (subEl) closeSubmenu(); else if (menuEl) closeFloatingMenu();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') recordProjectTriggerFromEvent(e.target);
       };
       const onStorage = (e) => { if (!destroyed && e && e.key === STORAGE_KEY) { state = loadState(); scheduleRender(true); } };
       const onPopState = () => { if (!destroyed && enabled) scheduleRender(false); };

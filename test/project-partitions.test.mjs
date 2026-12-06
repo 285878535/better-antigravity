@@ -1130,7 +1130,7 @@ test('hardening: Ch17 tracksSkippedNonHost removes PARTITIONS_BINDING on skipped
   }
 });
 
-test('223 static invariants: zero String(fn) source sniffing, zero hover wall/CSS bans, 9-locale full coverage, <= 780 lines, Ch17 <= 60000 B', () => {
+test('223 static invariants: zero String(fn) source sniffing, zero mask-image/CSS bans, 9-locale full coverage, <= 780 lines, Ch17 <= 60000 B', () => {
   const uiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-ui.js'), 'utf8');
   const hostSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-host.js'), 'utf8');
   const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-client.js'), 'utf8');
@@ -1138,7 +1138,7 @@ test('223 static invariants: zero String(fn) source sniffing, zero hover wall/CS
   assert.equal(/captureNativeArchiveHooks|Function\.prototype\.toString|\.toString\s*\(|String\s*\([^)]*(?:\bonClick\b|\bfn\b|\bfunc\b|\bcb\b|\bhandler\b)/i.test(hostSrc), false, 'partitions-host.js must not use String(fn) source sniffing');
   const tryNativeBlock = hostSrc.slice(hostSrc.indexOf('function findNativeConvMenuItem'), hostSrc.indexOf('function isConversationOpenInPane'));
   assert.equal(/String\s*\(|\.toString|new RegExp|\/\w+\//.test(tryNativeBlock), false, 'findNativeConvMenuItem/tryNative must inspect only structured it.id');
-  assert.equal(/\.ag-pp-ca\b|mask-image/.test(uiSrc + clientSrc), false, 'must drop hover 3-button wall and mask-image');
+  assert.equal(/\.ag-pp-ca\b|mask-image/.test(uiSrc + clientSrc), false, 'must avoid legacy .ag-pp-ca 3-button wall and mask-image');
 
   const cssMatch = uiSrc.match(/const PARTITIONS_CSS\s*=\s*'([^']*)';/);
   assert.ok(cssMatch, 'PARTITIONS_CSS must be present');
@@ -1199,7 +1199,11 @@ test('223 conversation row: 3-group context menu, conditional Stop, Pin/Unread/C
 
     const wraps = dom.sidebar.querySelectorAll('.ag-pp-cw');
     assert.equal(wraps.length, 2);
-    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-ca').length, 0, 'must not render hover button wall');
+    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-ca').length, 0, 'must not render legacy hover button wall');
+    for (const wrap of wraps) {
+      const hoverBtns = wrap.querySelectorAll('.ag-prism-part-conv-actions button');
+      assert.equal(hoverBtns.length, 2, 'native-parity conversation row must expose exactly 2 hover buttons (Archive + More)');
+    }
     const idleWrap = wraps.find((w) => w.getAttribute('data-cascade-id') === 'conv-idle');
     const runWrap = wraps.find((w) => w.getAttribute('data-cascade-id') === 'conv-run');
     assert.equal(idleWrap.getAttribute('data-unread'), '1');
@@ -1647,4 +1651,110 @@ test('partitions-client 0fps background sleep stops polling on hidden/win-blur, 
   assert.equal(trackedDocEvents.get('visibilitychange')?.size || 0, 0, 'destroy() must remove visibilitychange listener');
   assert.equal(trackedWinEvents.get('focus')?.size || 0, 0, 'destroy() must remove focus listener');
   assert.equal(trackedWinEvents.get('blur')?.size || 0, 0, 'destroy() must remove blur listener');
+});
+
+test('native-parity hover actions on conversation rows (Archive + More), project row right-click menu, and keyboard trigger activation', async () => {
+  const projects = [{ id: 'proj-alpha', name: 'AlphaApp', projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/AlphaApp' } }] } }];
+  const summaries = {
+    'conv-1': {
+      trajectoryType: 4, summary: 'Refactor Partitions', lastModifiedTime: { seconds: 1700000100n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///D:/Work/AlphaApp' }],
+      annotations: { pinned: false },
+    },
+  };
+  const dom = createPartitionsMiniDom({ projects, summaries });
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  try {
+    const ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Core').partition.id;
+    ctrl.assignProjectToPartition('proj-alpha', partId);
+    ctrl.toggleProjectExpanded('proj-alpha', true);
+    ctrl.renderPartitions();
+
+    // CSS hover/meta-swap/editing-hide invariants
+    const css = partitionsFactory.PARTITIONS_CSS;
+    assert.match(css, /\.ag-pp-cw:is\(:hover,:focus-within,\[data-menu-open="1"\]\):not\(\[data-editing="1"\]\) \.ag-prism-part-conv-actions\{opacity:1;pointer-events:auto;\}/);
+    assert.match(css, /\.ag-pp-cw:is\(:hover,:focus-within,\[data-menu-open="1"\]\):not\(\[data-editing="1"\]\) \.ag-prism-part-conv-meta\{display:none;\}/);
+    assert.match(css, /\.ag-pp-cw\[data-editing="1"\] \.ag-prism-part-conv-actions\{display:none;\}/);
+
+    // 1) Conversation hover More button opens context menu anchored to button (read-before-write)
+    const convWrap = dom.sidebar.querySelector('.ag-pp-cw[data-cascade-id="conv-1"]');
+    const convHoverBtns = convWrap.querySelectorAll('.ag-prism-part-conv-actions button');
+    assert.equal(convHoverBtns.length, 2);
+    assert.equal(convHoverBtns[0].getAttribute('aria-label'), partitionsFactory.I18N.en.archiveConv);
+    assert.equal(convHoverBtns[1].getAttribute('aria-label'), partitionsFactory.I18N.en.moreOptions);
+
+    dom.orderLog.length = 0;
+    convHoverBtns[1].click();
+    assert.deepEqual(dom.orderLog.slice(0, 2), ['read-anchor-rect', 'append-popup'], 'More button menu must read anchor rect before appending popup');
+    assert.equal(convWrap.getAttribute('data-menu-open'), '1');
+    const convMenu = dom.doc.body.querySelector('.ag-pp-cm');
+    assert.ok(convMenu, 'More button must open conversation context menu');
+    assert.equal(convMenu.style.left, '16px');
+    assert.equal(convMenu.style.top, '75px');
+
+    // 2) Conversation hover Archive button invokes archiveConversation + Undo toast
+    convHoverBtns[0].click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.deepEqual(dom.clientCalls[0], ['updateConversationAnnotations', 'conv-1', { archived: true }, true]);
+    const toast = dom.doc.body.querySelector('.ag-prism-part-toast');
+    assert.ok(toast && toast.querySelector('.ag-prism-part-toast-act')?.textContent === 'Undo', 'Archive hover button must trigger Undo toast');
+    toast.querySelector('.ag-prism-part-toast-act').click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.deepEqual(dom.clientCalls[1], ['updateConversationAnnotations', 'conv-1', { archived: false }, true]);
+
+    // 3) Project row right-click contextmenu opens project options menu at pointer coordinates & keyboard fallback
+    const projRow = dom.sidebar.querySelector('.ag-prism-part-proj-row');
+    assert.ok(projRow);
+    projRow.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 145, clientY: 230 });
+    const projMenu = dom.doc.body.querySelector('.ag-prism-part-project-menu');
+    assert.ok(projMenu, 'project row right-click must open project options menu');
+    assert.equal(projMenu.style.left, '145px');
+    assert.equal(projMenu.style.top, '235px');
+    const projMenuLabels = projMenu.querySelectorAll('[role="menuitem"]').map((b) => b.querySelector('.ag-prism-part-popup-label')?.textContent || b.textContent);
+    assert.ok(projMenuLabels.includes('Copy Project Name') && projMenuLabels.includes('Partition') && projMenuLabels.includes('Delete Project'));
+
+    projRow.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 0, clientY: 0 });
+    const kbProjMenu = dom.doc.body.querySelector('.ag-prism-part-project-menu');
+    assert.ok(kbProjMenu, 'keyboard contextmenu (0,0) must fall back to project row rect');
+    assert.equal(kbProjMenu.style.left, '16px');
+    assert.equal(kbProjMenu.style.top, '75px');
+
+    // 4) Keyboard activation (Enter / Space) on native project menu trigger records trigger without pointerdown
+    const nativeMenuBtn = dom.sidebar.querySelector('[data-sidebar-section-drop-id="proj-alpha"] button[aria-haspopup="menu"]');
+    assert.ok(nativeMenuBtn);
+    for (const key of ['Enter', ' ']) {
+      dom.doc.dispatchEvent({ type: 'keydown', key, target: nativeMenuBtn });
+      const nativeMenu = dom.doc.createElement('div');
+      nativeMenu.setAttribute('role', 'menu');
+      const copyItem = dom.doc.createElement('button');
+      copyItem.setAttribute('role', 'menuitem');
+      copyItem.textContent = 'Copy Project Name';
+      nativeMenu.appendChild(copyItem);
+      const delItem = dom.doc.createElement('button');
+      delItem.setAttribute('role', 'menuitem');
+      delItem.textContent = 'Delete Project';
+      nativeMenu.appendChild(delItem);
+      dom.doc.body.appendChild(nativeMenu);
+      const injected = ctrl.tryInjectIntoNativeMenu(nativeMenu);
+      assert.equal(injected, true, `keydown(${JSON.stringify(key)}) must record native trigger for menu injection`);
+      assert.ok(nativeMenu.querySelector('.ag-prism-part-menu-item'), `injected partition menu item must exist after keydown(${JSON.stringify(key)})`);
+      nativeMenu.remove();
+    }
+
+    // 9-locale coverage for moreOptions
+    for (const loc of CANONICAL_9_LOCALES) {
+      const val = partitionsFactory.I18N[loc]?.moreOptions;
+      assert.ok(typeof val === 'string' && val.trim().length > 0, `missing I18N[${loc}].moreOptions`);
+      if (NON_CJK_LOCALES.includes(loc)) assert.equal(CJK_RE.test(val), false, `CJK leaked in I18N[${loc}].moreOptions: ${val}`);
+    }
+
+    ctrl.destroy();
+  } finally {
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
 });

@@ -520,6 +520,43 @@ test('titlebar theme-toggle and prism-dock trigger buttons declare app-region no
   const dockTokensCss = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-tokens.css'), 'utf8');
   const dockHostRule = dockTokensCss.match(/:host\s*\{[^}]+\}/);
   assert.ok(dockHostRule, 'dock-tokens.css must define :host rule');
-  assert.ok(dockHostRule[0].includes('-webkit-app-region: no-drag'), 'dock :host must declare -webkit-app-region: no-drag');
-  assert.ok(dockHostRule[0].includes('app-region: no-drag'), 'dock :host must declare app-region: no-drag');
+  assert.ok(!/app-region\s*:/i.test(dockHostRule[0]), 'dock :host must not declare app-region because overlay :host spans inset:0 and blocks titlebar dragging');
+
+  const dockLayoutCss = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-layout.css'), 'utf8');
+  const dockShellRule = dockLayoutCss.match(/\.prism-dock\s*\{[^}]+\}/);
+  assert.ok(dockShellRule, 'dock-layout.css must define .prism-dock rule');
+  assert.ok(dockShellRule[0].includes('-webkit-app-region: no-drag'), '.prism-dock must declare -webkit-app-region: no-drag');
+  assert.ok(dockShellRule[0].includes('app-region: no-drag'), '.prism-dock must declare app-region: no-drag');
+
+  const dockClosedRegionRule = dockLayoutCss.match(/:host\(\[data-dock-open="0"\]\)\s+\.prism-dock[\s\S]*?\{[^}]+\}/);
+  assert.ok(dockClosedRegionRule, 'dock-layout.css must clear app-region on closed/closing .prism-dock');
+  assert.ok(dockClosedRegionRule[0].includes('.prism-dock.is-closing'), 'closed app-region reset must include .prism-dock.is-closing during 220ms fade-out');
+  assert.ok(dockClosedRegionRule[0].includes('.prism-dock.is-closed'), 'closed app-region reset must include .prism-dock.is-closed');
+  assert.ok(dockClosedRegionRule[0].includes('-webkit-app-region: none'), 'closed/closing .prism-dock must reset -webkit-app-region: none');
+  assert.ok(dockClosedRegionRule[0].includes('app-region: none'), 'closed/closing .prism-dock must reset app-region: none');
+  assert.ok(!/app-region\s*:\s*drag\b/i.test(dockLayoutCss), 'dock-layout.css must never set app-region: drag on overlay panels');
+
+  const dockScrimRule = dockLayoutCss.match(/\.dock-backdrop-scrim\s*\{[^}]+\}/);
+  assert.ok(dockScrimRule, 'dock-layout.css must define .dock-backdrop-scrim rule');
+  assert.ok(!/app-region\s*:/i.test(dockScrimRule[0]), '.dock-backdrop-scrim must not declare app-region');
+
+  const dockModalRule = dockLayoutCss.match(/\.dock-modal-layer\s*\{[^}]+\}/);
+  assert.ok(dockModalRule, 'dock-layout.css must define .dock-modal-layer rule');
+  assert.ok(dockModalRule[0].includes('-webkit-app-region: no-drag'), '.dock-modal-layer must declare -webkit-app-region: no-drag');
+  assert.ok(dockModalRule[0].includes('app-region: no-drag'), '.dock-modal-layer must declare app-region: no-drag');
+
+  const dockModalHiddenRule = dockLayoutCss.match(/\.dock-modal-layer\[hidden\]\s*\{[^}]+\}/);
+  assert.ok(dockModalHiddenRule, 'dock-layout.css must define .dock-modal-layer[hidden] rule');
+  assert.ok(dockModalHiddenRule[0].includes('display: none') && dockModalHiddenRule[0].includes('app-region: none'), '.dock-modal-layer[hidden] must hide and clear app-region');
+
+  const dockComponentsCss = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-components.css'), 'utf8');
+  const dockToastRule = dockComponentsCss.match(/\.dock-toast\s*\{[^}]+\}/);
+  assert.ok(dockToastRule, 'dock-components.css must define .dock-toast rule');
+  assert.ok(dockToastRule[0].includes('-webkit-app-region: no-drag'), '.dock-toast must declare -webkit-app-region: no-drag');
+  assert.ok(dockToastRule[0].includes('app-region: no-drag'), '.dock-toast must declare app-region: no-drag');
+
+  for (const [label, css] of [['dock-tokens.css', dockTokensCss], ['dock-layout.css', dockLayoutCss], ['dock-components.css', dockComponentsCss]]) {
+    assert.equal(/[^\x00-\x7f]/.test(css), false, `${label} must remain 100% ASCII`);
+    assert.equal(/:has\s*\(/i.test(css), false, `${label} must contain 0 :has()`);
+  }
 });

@@ -60,6 +60,8 @@
   box-shadow: var(--dock-shadow);
   overflow: hidden;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   transform: translate3d(0, 0, 0);
   opacity: 1;
   transition:
@@ -123,6 +125,12 @@
   pointer-events: none;
 }
 .prism-dock.is-closed { display: none; }
+:host([data-dock-open="0"]) .prism-dock,
+.prism-dock.is-closing,
+.prism-dock.is-closed {
+  -webkit-app-region: none;
+  app-region: none;
+}
 .prism-dock.is-resizing { transition: none !important; user-select: none; }
 
 /* Left-edge drag resize handle (380px - 560px) */
@@ -465,8 +473,8 @@
 .dock-subtab-btn:hover { color: var(--ink-primary); }
 .dock-subtab-btn.is-active { background: var(--seg-active-bg); color: var(--seg-active-ink); box-shadow: var(--seg-active-shadow); }
 .dock-slot { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.dock-modal-layer { position: fixed; inset: 0; z-index: 10040; pointer-events: none; }
-.dock-modal-layer[hidden] { display: none; }
+.dock-modal-layer { position: fixed; inset: 0; z-index: 10040; pointer-events: none; -webkit-app-region: no-drag; app-region: no-drag; }
+.dock-modal-layer[hidden] { display: none; -webkit-app-region: none; app-region: none; }
 .dock-toast-layer {
   position: fixed; left: 50%; bottom: 20px; transform: translate3d(-50%, 0, 0); z-index: 10050;
   display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
