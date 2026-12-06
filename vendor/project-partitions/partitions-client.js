@@ -576,8 +576,9 @@
       if (needSidebarCheck) scheduleRender(false);
     }
 
+    let winBlurred = false;
     const isPartitionPollPaused = () =>
-      Boolean(destroyed || !enabled || doc?.hidden || doc?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1');
+      Boolean(destroyed || !enabled || doc?.hidden || winBlurred || doc?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1');
     const clearPollInterval = (id) => {
       if (isFn(win?.clearInterval)) win.clearInterval(id);
       else clearInterval(id);
@@ -594,7 +595,7 @@
     function startPoll() {
       if (isPartitionPollPaused()) { stopPoll(); return; }
       if (pollTm) return;
-      pollTm = isFn(win?.setInterval) ? win.setInterval(runPartitionPollTick, 1500) : setInterval(runPartitionPollTick, 1500);
+      pollTm = isFn(win?.setInterval) ? win.setInterval(runPartitionPollTick, 8500) : setInterval(runPartitionPollTick, 8500);
       pollTm?.unref?.();
     }
 
@@ -620,7 +621,9 @@
       const onStorage = (e) => { if (!destroyed && e && e.key === STORAGE_KEY) { state = loadState(); scheduleRender(true); } };
       const onPopState = () => { if (!destroyed && enabled) scheduleRender(false); };
       const onVisOrFocus = (ev) => {
-        if (isPartitionPollPaused() || ev?.type === 'blur') { stopPoll(); return; }
+        if (ev?.type === 'blur') { winBlurred = true; stopPoll(); return; }
+        if (ev?.type === 'focus') winBlurred = false;
+        if (isPartitionPollPaused()) { stopPoll(); return; }
         if (!pollTm) { startPoll(); runPartitionPollTick(); }
       };
 
@@ -666,7 +669,7 @@
 
     function destroy() {
       if (destroyed) return;
-      destroyed = true; enabled = false; editingCid = ''; lastSig = ''; lastHideSig = '';
+      destroyed = true; enabled = false; winBlurred = false; editingCid = ''; lastSig = ''; lastHideSig = '';
       knownProjectIds.clear(); cancelPendingRaf();
       stopPoll();
       clrToastTms(); diskTm = clrTm(diskTm);

@@ -1790,6 +1790,11 @@ openContextMenuAt(ev.clientX || 0, ev.clientY || 0, built.header, built.entries)
       if (openedNativeTabs.length > 128) {
         openedNativeTabs.splice(0, openedNativeTabs.length - 128);
       }
+      if (mountedAuxSwitches.size > 0) {
+        for (const rec of Array.from(mountedAuxSwitches)) {
+          if (!rec?.hostEl?.isConnected) unmountSingleAuxSwitch(rec);
+        }
+      }
     }
 
     function registerHighlightOnTextNode(textNode) {

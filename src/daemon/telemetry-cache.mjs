@@ -29,24 +29,29 @@ export function isTelemetryDisabled(tel, cfgOverride = null) {
 }
 
 export function releaseIdleTelemetry(tel, force = false) {
-  if (!tel._entryStores.size && !tel._lazyStore && !tel._lazyUsage && !tel._lazyLsClient && !tel._backendSummariesCache) {
+  const hasAny =
+    tel._entryStores.size ||
+    tel._lazyStore ||
+    tel._lazyUsage ||
+    tel._lazyLsClient ||
+    tel._backendSummariesCache ||
+    tel._scopedTrajCache?.size ||
+    tel._usageDiskCache;
+  if (!hasAny) {
     return false;
   }
-  if ((tel._telemetryInFlight || 0) > 0) {
+  if (
+    (tel._telemetryInFlight || 0) > 0 ||
+    tel._lazyUsage?.syncing ||
+    tel._lazyUsage?.ledger?.diskWrites > 0 ||
+    tel._lazyUsage?.ledger?.diskSummaryPending ||
+    tel._lazyStore?.background?.active
+  ) {
     return false;
   }
   if (!force) {
     const idleMs = Date.now() - (tel._lastTelemetryActivityAt || 0);
-    if (idleMs < 120000) return false;
-    if (
-      tel._usageCacheFlushPromise ||
-      tel._lazyUsage?.syncing ||
-      tel._lazyUsage?.ledger?.diskWrites > 0 ||
-      tel._lazyUsage?.ledger?.diskSummaryPending ||
-      tel._lazyStore?.background?.active
-    ) {
-      return false;
-    }
+    if (idleMs < 60000 || tel._usageCacheFlushPromise) return false;
   }
   for (const entry of tel._entryStores.keys()) disposeEntryMetrics(tel, entry);
   const storeClient = tel._lazyStore?.client || null;

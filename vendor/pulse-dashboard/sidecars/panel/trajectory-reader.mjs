@@ -9,32 +9,42 @@ export class TrajectoryReader {
  // Serialized statistics budget, not transcript/response size. Local resource
  // experiments cover 1K/8K/32K records; 8 MiB bounds retained objects well below
  // the 32K-record case (~100 MiB extra heap). See docs/LONG_CONVERSATIONS.md.
- constructor(client,{budgetBytes=4*1024*1024,idleRecheckMs=30000,maxSummaryEntries=1024,maxPages=4096}={}){this.client=client;this.budgetBytes=budgetBytes;this.idleRecheckMs=idleRecheckMs;this.maxSummaryEntries=maxSummaryEntries;this.maxPages=maxPages;}
+ constructor(client,{budgetBytes=4*1024*1024,idleRecheckMs=30000,maxSummaryEntries=512,maxPages=4096,includeSubtrajectories=false}={}){this.client=client;this.budgetBytes=budgetBytes;this.idleRecheckMs=idleRecheckMs;this.maxSummaryEntries=maxSummaryEntries;this.maxPages=maxPages;this.includeSubtrajectories=Boolean(includeSubtrajectories);}
  failures=new Map();
- entries=new Map();epoch=0;endpoint=null;summaries=null;summaryAt=-Infinity;summaryPending=null;cachedBytes=0;
- reset(){this.epoch++;this.entries.clear();this.failures.clear();this.summaries=null;this.summaryAt=-Infinity;this.summaryPending=null;this.cachedBytes=0;}
+ entries=new Map();epoch=0;endpoint=null;summaryBuckets=new Map();summaries=null;summaryAt=-Infinity;summaryPending=null;cachedBytes=0;
+ reset(){this.epoch++;this.entries.clear();this.failures.clear();this.summaryBuckets.clear();this.summaries=null;this.summaryAt=-Infinity;this.summaryPending=null;this.cachedBytes=0;}
  trim(keep){for(const [key,e]of this.entries){if(this.cachedBytes<=this.budgetBytes)break;if(key===keep||e.pending)continue;this.cachedBytes-=e.bytes;this.entries.delete(key);}}
- async summary(id,provided,force,freshContext=false){
+ _summaryBucket(wantSub){
+  const epKey=this.endpoint?`${this.endpoint.pid||''}:${this.endpoint.port||''}:${this.endpoint.csrf||''}`:'default';
+  const k=`${epKey}::${wantSub?'sub':'nosub'}`;
+  let b=this.summaryBuckets.get(k);
+  if(!b){b={summaries:null,summaryAt:-Infinity,summaryPending:null};this.summaryBuckets.set(k,b);}
+  return b;
+ }
+ async summary(id,provided,force,freshContext=false,includeSubtrajectories=undefined){
   if(provided)return provided;
-    const wantFreshSummary=Boolean(freshContext&&(!this.summaries||this.client.now()-this.summaryAt>=400));
-    if(force&&!wantFreshSummary&&this.summaries&&this.client.now()-this.summaryAt<30000)force=false;
-   if(force||wantFreshSummary||!this.summaries||this.client.now()-this.summaryAt>=6000){
-   if(!this.summaryPending){const epoch=this.epoch;
-    const pending=this.client.call('GetAllCascadeTrajectories',{excludeSubtrajectories:false}).then(r=>{
+  const wantSub=includeSubtrajectories!==undefined?Boolean(includeSubtrajectories):this.includeSubtrajectories;
+  const b=this._summaryBucket(wantSub);
+  const wantFreshSummary=Boolean(freshContext&&(!b.summaries||this.client.now()-b.summaryAt>=400));
+  if(force&&!wantFreshSummary&&b.summaries&&this.client.now()-b.summaryAt<30000)force=false;
+  if(force||wantFreshSummary||!b.summaries||this.client.now()-b.summaryAt>=6000){
+   if(!b.summaryPending){const epoch=this.epoch;
+    const pending=this.client.call('GetAllCascadeTrajectories',{excludeSubtrajectories:!wantSub}).then(r=>{
      if(epoch!==this.epoch)throw unavailable();
      const all=r.trajectorySummaries||{},entries=Object.entries(all);
      // Keep the requested conversation even when the host returns more than
      // the retained summary budget; ordinary entries are capped deterministically.
      const kept=entries.slice(0,this.maxSummaryEntries);
      if(all[id]&&!Object.hasOwn(Object.fromEntries(kept),id))kept.splice(Math.max(0,this.maxSummaryEntries-1),1,[id,all[id]]);
-     this.summaries=Object.fromEntries(kept);this.summaryAt=this.client.now();
-    }).finally(()=>{if(this.summaryPending===pending)this.summaryPending=null;});this.summaryPending=pending;
+     b.summaries=Object.fromEntries(kept);b.summaryAt=this.client.now();
+     this.summaries=b.summaries;this.summaryAt=b.summaryAt;
+    }).finally(()=>{if(b.summaryPending===pending)b.summaryPending=null;if(this.summaryPending===pending)this.summaryPending=null;});b.summaryPending=pending;this.summaryPending=pending;
    }
-   await this.summaryPending;
+   await b.summaryPending;
   }
-  const s=this.summaries[id];if(!s)throw new Error('会话暂时没有可用统计');return s;
+  const s=b.summaries[id];if(!s)throw new Error('会话暂时没有可用统计');return s;
  }
- async read(id,{summary:provided,force=false,freshContext=false,isCurrent=()=>true}={}){
+ async read(id,{summary:provided,force=false,freshContext=false,isCurrent=()=>true,includeSubtrajectories=undefined}={}){
   if(!isCurrent())throw unavailable();
   if(this.isBackgroundManaged?.(id))throw this.failures.get(id)?.error||new Error('会话统计正在后台处理');
   const endpoint=await this.client.discover();
@@ -48,7 +58,15 @@ export class TrajectoryReader {
    const failure=this.failures.get(id),now=this.client.now();
    if(failure&&now<(failure.mark===null&&!force?failure.retryAt:failure.at+10000))throw failure.error;
    attempted=true;
-   const summary=await this.summary(id,provided,force,freshContext);assertCurrent();
+   let summary;
+   try {
+    summary=await this.summary(id,provided,force,freshContext,includeSubtrajectories);
+   } catch (err) {
+    if(!provided&&includeSubtrajectories===undefined&&!this.includeSubtrajectories&&err?.message==='会话暂时没有可用统计'&&current()){
+     summary=await this.summary(id,null,force,freshContext,true);
+    } else throw err;
+   }
+   assertCurrent();
    const count=summary.stepCount===undefined?null:Number(summary.stepCount);if(count!==null&&(!Number.isSafeInteger(count)||count<0))throw new Error('会话统计分页数量无效');
    const mark=JSON.stringify([count,summary.lastModifiedTime,summary.status,summary.lastUserInputStepIndex]);
    attemptMark=mark;

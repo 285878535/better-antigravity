@@ -13,6 +13,7 @@
   const VIEW_MODE_STORAGE_KEY = 'ag_prism_thought_view_mode_v1';
   const STYLE_TAG_KEY = 'ag_prism_thought_style_tag_v1', MODEL_TAG_KEY = 'ag_prism_thought_model_tag_v1';
   const MEM_CACHE_LIMIT = 1500;
+  const MEM_CACHE_MAX_CHARS = 4 * 1024 * 1024;
   const STORAGE_CACHE_LIMIT = 80;
   const MAX_STORAGE_TOTAL_CHARS = 120000;
   const MAX_STORAGE_ENTRY_CHARS = 32000;
@@ -100,8 +101,42 @@
   };
 
   const memCache = new Map();
+  let memCacheChars = 0;
+  const entryCost = (k, v) => String(k || '').length + String(v || '').length;
+  function deleteMemCacheKey(k) {
+    if (!memCache.has(k)) return false;
+    memCacheChars = Math.max(0, memCacheChars - entryCost(k, memCache.get(k)));
+    return memCache.delete(k);
+  }
+  function clearMemCacheStore() {
+    memCache.clear();
+    memCacheChars = 0;
+  }
+  function getMemCache(k) {
+    if (!memCache.has(k)) return undefined;
+    const v = memCache.get(k);
+    memCache.delete(k);
+    memCache.set(k, v);
+    return v;
+  }
+  function setMemCache(k, v) {
+    if (!k || typeof v !== 'string') return;
+    const cost = entryCost(k, v);
+    if (memCache.has(k)) {
+      memCacheChars = Math.max(0, memCacheChars - entryCost(k, memCache.get(k)));
+      memCache.delete(k);
+    }
+    while (memCache.size >= MEM_CACHE_LIMIT || (memCache.size > 0 && memCacheChars + cost > MEM_CACHE_MAX_CHARS)) {
+      const oldest = memCache.keys().next().value;
+      if (oldest === undefined) break;
+      memCacheChars = Math.max(0, memCacheChars - entryCost(oldest, memCache.get(oldest)));
+      memCache.delete(oldest);
+    }
+    memCache.set(k, v);
+    memCacheChars += cost;
+  }
   if (W.__agPrismThought && W.__agPrismThought.__memCache instanceof Map) {
-    for (const [k, v] of W.__agPrismThought.__memCache.entries()) memCache.set(k, v);
+    for (const [k, v] of W.__agPrismThought.__memCache.entries()) setMemCache(k, v);
   }
   try { W.__agPrismThought?.destroy?.(); } catch {}
 
@@ -651,7 +686,7 @@ trackedWaitPanels.delete(panel);
     if (!store) return;
     const fillMap = (src, dst) => {
       let c = 0;
-      if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (k && typeof v === 'string' && v.trim()) { if (!dst.has(k)) dst.set(k, v); c++; }
+      if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (k && typeof v === 'string' && v.trim()) { if (!dst.has(k)) { if (dst === memCache) setMemCache(k, v); else dst.set(k, v); } c++; }
       return c;
     };
     try {
@@ -759,13 +794,7 @@ trackedWaitPanels.delete(panel);
     const trimmed = typeof val === 'string' ? val.trim() : '';
     if (!key || !trimmed) return false;
     const existed = memCache.get(key) === trimmed;
-    if (memCache.has(key)) memCache.delete(key);
-    while (memCache.size >= MEM_CACHE_LIMIT) {
-      const oldest = memCache.keys().next().value;
-      if (oldest === undefined) break;
-      memCache.delete(oldest);
-    }
-    memCache.set(key, trimmed);
+    setMemCache(key, trimmed);
     if (!existed && persist) persistLocalStorageCache();
     return !existed;
   }
@@ -780,7 +809,7 @@ trackedWaitPanels.delete(panel);
     cancelPersistHandles();
     cacheDirty = shortDirty = false; storedCount = 0;
     const cleared = memCache.size;
-    memCache.clear(); toolSummaryCache.clear(); titleCache.clear(); clearAllFailCooldowns();
+    clearMemCacheStore(); toolSummaryCache.clear(); titleCache.clear(); clearAllFailCooldowns();
     try { const st = getStore(); st?.removeItem?.(LOCAL_CACHE_KEY); st?.removeItem?.(SHORT_CACHE_KEY); } catch (_) {}
     return { ok: true, cleared, memEntries: 0, storageEntries: 0 };
   }
@@ -2044,9 +2073,9 @@ trackedWaitPanels.delete(panel);
  if (!inf.t) return;
  const activeLang = resolveActiveLang(), sig = sigFromBody(inf.k, currentMode, activeLang);
  clearTriggerStatusBadge(panel);
- memCache.delete(`${withLangSuffix('mt', activeLang)}${inf.k}`);
+ deleteMemCacheKey(`${withLangSuffix('mt', activeLang)}${inf.k}`);
  const aiK = `${withLangSuffix(activeStyleTag || 'ai_technical', activeLang)}${inf.k}`;
- memCache.delete(aiK); if (activeModelTag) memCache.delete(`${aiK}_${activeModelTag}`);
+ deleteMemCacheKey(aiK); if (activeModelTag) deleteMemCacheKey(`${aiK}_${activeModelTag}`);
  resetPanelRetryState(panel, sig); persistLocalStorageCache();
  startOrJoinTranslation(panel, inf.t, currentMode, sig, `sig${inf.k}`, true, { force: true, bypassCache: true, priority: 30000 });
  }
@@ -2298,7 +2327,7 @@ trackedWaitPanels.delete(panel);
  const base = mode === 'machine' ? 'mt' : activeStyleTag;
  if (!base) return '';
  const k = `${withLangSuffix(base, lang)}${kb}`;
- return memCache.get(mode !== 'machine' && activeModelTag ? `${k}_${activeModelTag}` : k) || '';
+ return getMemCache(mode !== 'machine' && activeModelTag ? `${k}_${activeModelTag}` : k) || '';
  }
 
  function claimPanelEntry(panel, entry) {
@@ -2667,8 +2696,29 @@ trackedWaitPanels.delete(panel);
  }
  const getDomBus = () => W.__agDomBus || W.__agPrismDomBus || null;
  const hasVisIo = () => Boolean(getDomBus()?.observeVisibility || typeof W.IntersectionObserver === 'function');
- let offVis = new WeakMap(), ioVis = new WeakMap(), offIo = null, ioFlushT = null;
+ let offVis = new WeakMap(), ioVis = new WeakMap(), offIo = null, ioFlushT = null, lastOffPruneAt = 0;
  const offUnsubs = new Map(), ioPP = new Set(), ioPT = new Set(), ioPC = new Set();
+ const pruneOffUnsubs = (force = false) => {
+ const now = nowMs();
+ if (!force && offUnsubs.size < 32 && now - lastOffPruneAt < 1000) return 0;
+ lastOffPruneAt = now;
+ let removed = 0;
+ if (offUnsubs.size) {
+ for (const [el, u] of [...offUnsubs.entries()]) {
+ if (!isConn(el)) {
+ try { u(); } catch {}
+ offUnsubs.delete(el);
+ offVis.delete(el);
+ ioVis.delete(el);
+ removed++;
+ }
+ }
+ }
+ for (const el of ioPP) if (!isConn(el)) ioPP.delete(el);
+ for (const el of ioPT) if (!isConn(el)) ioPT.delete(el);
+ for (const el of ioPC) if (!isConn(el)) ioPC.delete(el);
+ return removed;
+ };
  const clrVis = () => {
  if (ioFlushT) { clearTimeout(ioFlushT); ioFlushT = null; }
  for (const u of offUnsubs.values()) try { u(); } catch {}
@@ -2695,18 +2745,20 @@ trackedWaitPanels.delete(panel);
  scanToolSummaryContainers({ containers: cs, thoughtPanelSet: tps });
  }
  }
- if (ioPC.size) { ioPC.clear(); if (translateTitles) scanConversationTitles(); }
+ if (ioPC.size) { const hasLiveC = Array.from(ioPC).some(isConn); ioPC.clear(); if (hasLiveC && translateTitles) scanConversationTitles(); }
  };
  const onIoVis = (el) => {
- ioVis.set(el, true);
  const u = offUnsubs.get(el); if (u) { try { u(); } catch {} offUnsubs.delete(el); }
  const rec = offVis.get(el); offVis.delete(el);
+ if (!isConn(el)) { ioVis.delete(el); return; }
+ ioVis.set(el, true);
  if (!rec || currentMode === 'off') return;
  if (rec.k === 'p') ioPP.add(rec.b || el); else if (rec.k === 't') ioPT.add(el); else ioPC.add(el);
  if (!ioFlushT) { ioFlushT = setTimeout(flushIoRev, 20); ioFlushT?.unref?.(); }
  };
  const watchOff = (el, k = 'p', btn = null) => {
- if (!el) return;
+ if (!el || !isConn(el)) return;
+ pruneOffUnsubs(offUnsubs.size >= 32);
  if (hasVisIo()) ioVis.set(el, false);
  if (offVis.has(el)) return;
  const b = getDomBus();
@@ -3632,6 +3684,7 @@ trackedWaitPanels.delete(panel);
  scanTimer = null; scanReschedOnAbort = false;
  cancelScanSlice();
  if (currentMode === 'off') return;
+ pruneOffUnsubs(true);
  const triggers = queryTriggers();
  if (!triggers.length) { if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
  const convRoot = isConn(cachedConvRoot) ? cachedConvRoot : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null);

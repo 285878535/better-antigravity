@@ -51,10 +51,15 @@
 
   function createSmoothCaretController({ isDestroyed: dead, isEnabled: enab, setAttrIfChanged: sA, runGuardedMut: gM }) {
     let tm = null, raf = 0, blinkAt = 0, bPend = false, pTyp = false, pRef = false, pScr = false;
-    let mE = 1, sE = 1, rE = 1, eL = [], scanAt = 0, boxRo = null, winB = null;
+    let mE = 1, sE = 1, rE = 1, eL = [], scanAt = 0, lastPruneAt = 0, lastAe = null, boxRo = null, winB = null;
     const mC = newWM(), pS = newWM(), cN = newWM(), sC = newWM(), sO = new Map(), oS = new Set();
     let eC = newWM(), rC = newWM();
     const isDead = () => dead() || !enab();
+    const pruneGeoObs = (liveSet = null) => {
+      lastPruneAt = Date.now();
+      for (const [el, off] of [...sO]) if (el?.isConnected === false || (liveSet && !liveSet.has(el))) { T(off); sO.delete(el); }
+      for (const el of [...oS]) if (el?.isConnected === false || (liveSet && !liveSet.has(el))) { if (boxRo) T(() => boxRo.unobserve?.(el)); oS.delete(el); }
+    };
     const cAF = () => { if (raf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(raf); raf = 0; } };
     const invEl = (el, en) => {
       if (!el) return;
@@ -79,6 +84,7 @@
     };
     const obsGeo = (el, d) => {
       if (!el) return;
+      if (sO.size || oS.size) pruneGeoObs();
       bindW(d, 1);
       const bus = busOf(d);
       if (bus?.observeSize) { if (!sO.has(el)) T(() => sO.set(el, bus.observeSize(el, (en) => invEl(el, en)))); }
@@ -137,7 +143,7 @@
 
     function teardown() {
       if (tm) { clearTimeout(tm); tm = null; }
-      cAF(); bPend = false; blinkAt = scanAt = 0; pTyp = pRef = pScr = false; eL = []; rE += 1; rC = newWM();
+      cAF(); bPend = false; blinkAt = scanAt = lastPruneAt = 0; lastAe = null; pTyp = pRef = pScr = false; eL = []; rE += 1; rC = newWM();
       bindW(null, 0);
       for (const off of sO.values()) T(off);
       sO.clear();
@@ -281,14 +287,14 @@
 
     function resEd(doc, ae, ref) {
       const now = Date.now();
+      if ((sO.size || oS.size) && now - lastPruneAt > 500) pruneGeoObs();
       if (!ref && eL.length && now - scanAt < 1200 && eL.every((e) => e && e.isConnected !== false) && (!(ae?.isContentEditable || ae?.getAttribute?.('contenteditable') === 'true') || eL.includes(ae))) return eL;
       eL = [...doc.querySelectorAll('[data-testid="agent-input-box"] [contenteditable="true"]')];
       scanAt = now;
       if (sO.size || oS.size) {
         const live = new Set();
         for (const e of eL) { live.add(e); if (e.parentElement) live.add(e.parentElement); }
-        for (const [el, off] of [...sO]) if (el?.isConnected === false || !live.has(el)) { T(off); sO.delete(el); }
-        if (boxRo) for (const el of [...oS]) if (el?.isConnected === false || !live.has(el)) { T(() => boxRo.unobserve?.(el)); oS.delete(el); }
+        pruneGeoObs(live);
       }
       return eL;
     }
@@ -296,7 +302,9 @@
     function measureSnapshot(ref, chkS = true) {
       const doc = getDoc();
       if (isDead() || !doc) return null;
-      const ae = doc.activeElement, eds = resEd(doc, ae, ref);
+      const ae = doc.activeElement;
+      if (ae !== lastAe) { lastAe = ae; if (sO.size || oS.size) pruneGeoObs(); }
+      const eds = resEd(doc, ae, ref);
       if (!eds.length) return null;
       const sel = isFn(doc.getSelection) ? doc.getSelection() : null, list = [];
       for (const ed of eds) {

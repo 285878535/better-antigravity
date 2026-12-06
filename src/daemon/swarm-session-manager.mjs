@@ -1,6 +1,7 @@
 // Obsidian Prism Swarm 汉化独立生命周期管理器（OOPIF + 同进程子 Frame + 隔离世界 host-i18n 协调，独立组合类，无原型 Mixin）
 import { serializeJsonForEval } from './fs-atomic.mjs';
 import { extractTargetCodeHash } from './channel-coordinator.mjs';
+import { normalizeSwarmLogicalKey } from './browser-discovery.mjs';
 
 export class SwarmSessionManager {
   constructor({
@@ -31,6 +32,7 @@ export class SwarmSessionManager {
 
     this.swarmSessions = new Map();
     this._swarmAttaching = new Set();
+    this._swarmAttachingLogical = new Map();
     this._pendingAttachTimers = new Map();
     this.swarmI18nExpr = '';
     this.swarmI18nCodeHash = '';
@@ -70,6 +72,13 @@ export class SwarmSessionManager {
     if (!s) return '';
     const hashIdx = s.indexOf('#');
     return hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+  }
+
+  _normalizeLogicalFrameUrl(rawUrl, info = null, parentSession = null) {
+    const base = normalizeSwarmLogicalKey(rawUrl);
+    if (!base) return '';
+    const winScope = String(info?.browserContextId || info?.openerId || parentSession?.sessionId || parentSession?.id || '').trim();
+    return `${winScope}::${base}`;
   }
 
   _buildPresenceProbeExpr(expectedHash) {
@@ -158,6 +167,7 @@ export class SwarmSessionManager {
     }
     this.swarmSessions.clear();
     this._swarmAttaching.clear();
+    this._swarmAttachingLogical.clear();
   }
 
   cleanupSwarmBySessionId(sessionId) {
@@ -215,6 +225,7 @@ export class SwarmSessionManager {
     this._cancelAllPendingAttaches();
     const ids = [...this.swarmSessions.keys()];
     this._swarmAttaching.clear();
+    this._swarmAttachingLogical.clear();
     if (ids.length === 0) return;
     await Promise.allSettled(ids.map((tid) => this.detachSwarmSession(tid, cleanDom)));
     this.swarmSessions.clear();
@@ -285,12 +296,14 @@ export class SwarmSessionManager {
     const safeUrl = this._redact(info.url || '');
     const safeTitle = this._redact(info.title || info.url || 'Swarm');
     const normFrameUrl = this._normalizeFrameUrl(safeUrl);
+    const logicalKey = this._normalizeLogicalFrameUrl(safeUrl, info, bSession);
 
     const existing = this.swarmSessions.get(targetId);
     if (existing && !existing.session.closed) {
       const sameFrameUrl = Boolean(normFrameUrl && existing.frameUrl === normFrameUrl);
       existing.url = safeUrl;
       existing.frameUrl = normFrameUrl;
+      existing.logicalKey = logicalKey;
       existing.title = safeTitle;
       const swarmExpr = this.ensureSwarmI18nExpr(cfg);
       if (swarmExpr && (existing.codeHash !== this.swarmI18nCodeHash || !existing.scriptId)) {
@@ -314,7 +327,14 @@ export class SwarmSessionManager {
     }
 
     if (this._swarmAttaching.has(targetId)) return null;
+    if (logicalKey && this._swarmAttachingLogical.has(logicalKey)) {
+      try { await this._swarmAttachingLogical.get(logicalKey); } catch {}
+      return this.swarmSessions.get(targetId) || null;
+    }
     this._swarmAttaching.add(targetId);
+    let resolveLogical = null;
+    const logicalPromise = new Promise((r) => { resolveLogical = r; });
+    if (logicalKey) this._swarmAttachingLogical.set(logicalKey, logicalPromise);
     let sessionId = '';
     let child = null;
     try {
@@ -349,6 +369,7 @@ export class SwarmSessionManager {
         session: child,
         url: safeUrl,
         frameUrl: normFrameUrl,
+        logicalKey,
         title: safeTitle,
         scriptId: addRes && addRes.identifier ? addRes.identifier : null,
         codeHash: this.swarmI18nCodeHash,
@@ -393,6 +414,13 @@ export class SwarmSessionManager {
 
       const preMounted = this.swarmI18nCodeHash && (await this._isSwarmI18nMounted(child, this.swarmI18nCodeHash));
       const evalRes = preMounted ? { ok: true, status: 'reused' } : await child.evaluate(swarmExpr, false, 3500).catch(() => null);
+      if (logicalKey) {
+        for (const [oldTid, oldEntry] of [...this.swarmSessions.entries()]) {
+          if (oldTid !== targetId && oldEntry?.logicalKey === logicalKey) {
+            await this.detachSwarmSession(oldTid, false);
+          }
+        }
+      }
       this._log(`[✓] Attached Swarm board i18n: ${safeTitle} (${evalRes?.status || 'ok'})`);
       return entry;
     } catch {
@@ -407,6 +435,10 @@ export class SwarmSessionManager {
       return null;
     } finally {
       this._swarmAttaching.delete(targetId);
+      if (logicalKey && this._swarmAttachingLogical.get(logicalKey) === logicalPromise) {
+        this._swarmAttachingLogical.delete(logicalKey);
+      }
+      resolveLogical?.();
     }
   }
 
@@ -434,6 +466,14 @@ export class SwarmSessionManager {
       await this.attachSwarmTarget(info, cfg);
       return;
     }
+    const logicalKey = this._normalizeLogicalFrameUrl(this._redact(info.url || ''), info, this._getBrowserSession());
+    if (logicalKey) {
+      for (const [oldTid, oldPending] of [...this._pendingAttachTimers.entries()]) {
+        if (oldTid !== tid && oldPending?.logicalKey === logicalKey) {
+          this._cancelPendingAttach(oldTid);
+        }
+      }
+    }
     return new Promise((resolve) => {
       let pending = this._pendingAttachTimers.get(tid);
       if (pending) {
@@ -444,9 +484,10 @@ export class SwarmSessionManager {
         }
         pending.info = info;
         pending.cfg = cfg;
+        pending.logicalKey = logicalKey;
         pending.resolvers.push(resolve);
       } else {
-        pending = { timer: null, info, cfg, resolvers: [resolve] };
+        pending = { timer: null, info, cfg, logicalKey, resolvers: [resolve] };
         this._pendingAttachTimers.set(tid, pending);
       }
       const timer = setTimeout(() => {
@@ -490,8 +531,16 @@ export class SwarmSessionManager {
     const infos = Array.isArray(res?.targetInfos) ? res.targetInfos : [];
     const swarmInfos = infos.filter((info) => this.isSwarmTargetInfo(info));
     if (swarmInfos.length === 0) return 0;
-    await Promise.allSettled(swarmInfos.map((info) => this.attachSwarmTarget(info, cfg)));
-    return swarmInfos.length;
+    const dedupedByLogical = new Map();
+    const noKeyInfos = [];
+    for (const info of swarmInfos) {
+      const lk = this._normalizeLogicalFrameUrl(this._redact(info.url || ''), info, bs);
+      if (lk) dedupedByLogical.set(lk, info);
+      else noKeyInfos.push(info);
+    }
+    const uniqueInfos = [...dedupedByLogical.values(), ...noKeyInfos];
+    await Promise.allSettled(uniqueInfos.map((info) => this.attachSwarmTarget(info, cfg)));
+    return uniqueInfos.length;
   }
 
   async injectSwarmIntoSubFrame(entry, frameId, ctxId, cfgOverride = null) {

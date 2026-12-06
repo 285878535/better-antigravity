@@ -1598,15 +1598,18 @@ return textCount + attrCount;
 }
 var busDomUnsub = null, _onDomMut = null, _scObs = [], _scEls = new WeakSet(), _pendingScAttach = new WeakSet();
 var _SC_SEL = '[data-testid="worked-for-collapsible"],[data-testid="step-plan-chip"],[data-testid="thinking-collapsible-trigger"],[data-testid="tool-group-collapsible"],[data-testid="pane-titlebar-toolbar"],[data-testid="title-menu-bar"],[data-testid="status-loading-spinner"]';
-function _clrScChar() { while (_scObs.length) { try { _scObs.pop().disconnect(); } catch (e) {} } _scEls = new WeakSet(); _pendingScAttach = new WeakSet(); }
+function _pruneScObs(){for(var i=_scObs.length-1;i>=0;i--)if(_scObs[i].el.isConnected===false){try{_scObs[i].obs.disconnect()}catch(e){}_scEls.delete(_scObs[i].el);_scObs.splice(i,1)}}
+function _clrScChar(){while(_scObs.length){try{_scObs.pop().obs.disconnect()}catch(e){}}_scEls=new WeakSet();_pendingScAttach=new WeakSet()}
 function _attachScChar(root) {
-if (!root || !_onDomMut || state.destroyed || !state.active || state.mode === 'off' || _scObs.length >= 48) return;
+if (!_onDomMut || state.destroyed || !state.active || state.mode === 'off') return;
+_pruneScObs();
+if (!root || _scObs.length >= 48) return;
 var MO = customMutationObserver || (win && win.MutationObserver) || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
 if (!MO) return;
 var addOne = function (el) {
 if (!el || el.nodeType !== 1 || el.isConnected === false || _scEls.has(el) || _scObs.length >= 48) return;
 _scEls.add(el);
-try { var m = new MO(_onDomMut); m.observe(el, { childList: true, characterData: true, subtree: true }); _scObs.push(m); } catch (e) {}
+try { var m = new MO(_onDomMut); m.observe(el, { childList: true, characterData: true, subtree: true }); _scObs.push({ el: el, obs: m }); } catch (e) {}
 };
 if (isFn(root.matches) && root.matches(_SC_SEL)) addOne(root);
 if (hasElementChild(root) && !STREAM_PROSE_TAGS[tagOf(root)] && isFn(root.querySelectorAll)) { try { var ls = root.querySelectorAll(_SC_SEL); for (var i = 0; i < ls.length && _scObs.length < 48; i++) addOne(ls[i]); } catch (e) {} }
@@ -2368,6 +2371,7 @@ return;
 }
 _mTx.prune(1);
 _mAt.prune(1);
+_pruneScObs();
 if (_pns.length === 0) {
 _isd = false;
 if (isPaused() && !hibernating) _eHib(false);
