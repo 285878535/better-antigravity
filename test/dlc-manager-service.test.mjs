@@ -26,6 +26,7 @@ import {
   uninstallPack,
 } from '../src/daemon/dlc-manager-service.mjs';
 import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
+import { PERIODIC_3D_TRUSTED_FILES, isTrustedFileDigest } from '../src/config/dlc-trust-roots.cjs';
 import { execFileSync } from 'node:child_process';
 import {
   buildPeriodic3dZip,
@@ -616,7 +617,7 @@ test('officialTrustedReleases matches repo periodic-picker hashes & uninstall re
     assert.ok(trustedFiles && Object.keys(trustedFiles).length === 6);
     for (const [name, hashes] of Object.entries(trustedFiles)) {
       const actual = makeSha256(fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name)));
-      assert.deepEqual(hashes, [actual], `officialTrustedReleases mismatch for ${name}`);
+      assert.ok(Array.isArray(hashes) && hashes.includes(actual), `officialTrustedReleases mismatch for ${name}`);
     }
 
     // 2) Install once, then start uninstallDlcPackage with retryDelaysMs wait
@@ -1081,4 +1082,24 @@ test('periodic-keyboard-3d manifest embeds GPL-3.0 + RMvdesi/prism-periodic-cons
   );
   assert.equal(/if:\s*\$\{\{\s*vars\.SIGNPATH_ENABLED\s*==\s*'true'\s*\}\}/.test(preflightBlock), false, 'SignPath Preflight must not be gated off when SIGNPATH_ENABLED is unset');
   assert.ok(preflightBlock.includes("$enabled -ne 'true'") && preflightBlock.includes('if ($isStable)'), 'SignPath Preflight must enforce SIGNPATH_ENABLED == true on stable tags');
+});
+
+test('PERIODIC_3D_TRUSTED_FILES supports multi-version SHA-256 whitelist and rejects tampered digests', () => {
+  const V110_HASH = 'c4d7b9908f5888c1b794f7d001184936caba4bcbec2091444824b10a9a96a9f3';
+  const PART_B_HASH = '01d155d024202384da27636ad614b54bd4acb2c493f029ec3e816f246897c06e';
+  const TAMPERED_HASH = 'c4d7b9908f5888c1b794f7d001184936caba4bcbec2091444824b10a9a96a9f4';
+
+  const pickerHashes = PERIODIC_3D_TRUSTED_FILES['periodic-picker.js'];
+  assert.ok(Array.isArray(pickerHashes), 'periodic-picker.js trust entry must be an array');
+  assert.ok(pickerHashes.includes(V110_HASH), 'must keep v1.1.0 live hash');
+  assert.ok(pickerHashes.includes(PART_B_HASH), 'must include PR #311 Part B hash');
+
+  assert.equal(isTrustedFileDigest(PERIODIC_3D_TRUSTED_FILES, 'periodic-picker.js', V110_HASH), true);
+  assert.equal(isTrustedFileDigest(PERIODIC_3D_TRUSTED_FILES, 'periodic-picker.js', PART_B_HASH), true);
+  assert.equal(isTrustedFileDigest(PERIODIC_3D_TRUSTED_FILES, 'periodic-picker.js', TAMPERED_HASH), false);
+
+  // Backwards compatibility with single-string entries
+  assert.equal(isTrustedFileDigest({ 'single.js': V110_HASH }, 'single.js', V110_HASH), true);
+  assert.equal(isTrustedFileDigest({ 'single.js': V110_HASH }, 'single.js', TAMPERED_HASH), false);
+  assert.equal(isTrustedFileDigest(PERIODIC_3D_TRUSTED_FILES, 'unknown.js', V110_HASH), false);
 });

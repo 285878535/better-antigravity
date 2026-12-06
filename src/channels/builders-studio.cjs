@@ -37,6 +37,7 @@ const {
 const {
   PERIODIC_3D_MIN_VERSION,
   PERIODIC_3D_TRUSTED_FILES,
+  isTrustedFileDigest,
 } = require('../config/dlc-trust-roots.cjs');
 const { createWallpaperChannelBuilders } = require('./builders-wallpaper.cjs');
 
@@ -126,8 +127,7 @@ function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path
       const file = readFile(path.join(dir, name), remaining);
       remaining -= file.length;
       const digest = sha256(file);
-      const trustedHashes = Object.hasOwn(PERIODIC_3D_TRUSTED_FILES, name) ? PERIODIC_3D_TRUSTED_FILES[name] : null;
-      if (remaining < 0 || digest !== files[name] || !Array.isArray(trustedHashes) || !trustedHashes.includes(digest)) {
+      if (remaining < 0 || digest !== files[name] || !isTrustedFileDigest(PERIODIC_3D_TRUSTED_FILES, name, digest)) {
         return null;
       }
       contents.set(name, file);

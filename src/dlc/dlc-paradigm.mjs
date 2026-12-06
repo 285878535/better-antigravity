@@ -7,6 +7,7 @@ import {
   PERIODIC_3D_TRUSTED_FILES,
   WGC_BRIDGE_REL,
   WGC_TRUSTED_EXE_SHA256,
+  isTrustedFileDigest,
 } from '../config/dlc-trust-roots.cjs';
 import { PERIODIC_3D_ONLY_FILES } from '../channels/builders-studio.cjs';
 import { humanError } from './dlc-errors.mjs';
@@ -315,9 +316,7 @@ export function verifyTrustedUiAddonFiles(packId, files, opts = {}) {
     }
     const value = fileMap.get(rel);
     const digest = hashFn(Buffer.isBuffer(value) ? value : Buffer.from(value));
-    const accepted = trustedFiles[rel];
-    const matched = Array.isArray(accepted) ? accepted.includes(digest) : (typeof accepted === 'string' && accepted === digest);
-    if (!matched) {
+    if (!isTrustedFileDigest(trustedFiles, rel, digest)) {
       return fail('dlc_untrusted_ui_addon', { id: packId, file: rel, locale: opts.locale, reason: 'untrusted_ui_addon_hash' });
     }
   }
