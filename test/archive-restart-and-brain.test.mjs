@@ -1443,3 +1443,402 @@ test('hasSymlinkInChainSync and assertChainNoSymlinkSync exempt verified Darwin 
     /Refusing symlink in brain source:/
   );
 });
+
+test('Real fs.renameSync multi-file archive/restore does NOT self-trigger recent-conv-write and successfully relaunches with persistent agy.exe', async () => {
+  clearVerifiedRefusedHubCache();
+  const tmpRoot = mkTmp('prism-real-rename-relaunch-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const brainDir = path.join(baseDir, 'brain');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    const lockfilePath = path.join(tmpRoot, 'antigravity.lockfile');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+    fs.writeFileSync(lockfilePath, '');
+
+    const now = Date.now();
+    const oldSubTime = new Date(now - 24 * 3600_000);
+    const keepMainTime = new Date(now - 60_000);
+    const baseOldTime = new Date(now - 600_000);
+
+    const summariesDbPath = path.join(baseDir, 'conversation_summaries.db');
+    fs.writeFileSync(summariesDbPath, 'summaries-old');
+    fs.utimesSync(summariesDbPath, baseOldTime, baseOldTime);
+
+    const keepMainId = makeGuid(700);
+    const subIds = [makeGuid(701), makeGuid(702), makeGuid(703)];
+    fs.writeFileSync(path.join(convDir, `${keepMainId}.db`), 'keep-main-db');
+    fs.utimesSync(path.join(convDir, `${keepMainId}.db`), keepMainTime, keepMainTime);
+
+    const catalog = {
+      [keepMainId]: { summary: 'Keep Main', status: 'IDLE', lastModifiedTime: keepMainTime.toISOString() },
+    };
+    for (const sid of subIds) {
+      const dbPath = path.join(convDir, `${sid}.db`);
+      fs.writeFileSync(dbPath, `sub-payload-${sid}`);
+      fs.utimesSync(dbPath, oldSubTime, oldSubTime);
+      const bDir = path.join(brainDir, sid);
+      fs.mkdirSync(bDir, { recursive: true });
+      fs.writeFileSync(path.join(bDir, 'notes.md'), `brain-${sid}`);
+      catalog[sid] = {
+        summary: `Sub ${sid}`,
+        status: 'IDLE',
+        parentConversationId: keepMainId,
+        lastModifiedTime: oldSubTime.toISOString(),
+      };
+    }
+    arch.saveCatalogIndex(archiveDir, catalog);
+    fs.utimesSync(convDir, baseOldTime, baseOldTime);
+
+    const agyOnlyCsv = '"agy.exe","42680","Console","1","102,400 K","Unknown","HOST\\\\User","0:00:05","N/A"';
+    const withHostCsv = `"Antigravity.exe","5512","Console","1","220,000 K","Running","HOST\\\\User","0:00:25","Workspace - Antigravity"\r\n${agyOnlyCsv}`;
+    let hostRunning = true;
+    let launchCalls = 0;
+
+    const hooks = {
+      platform: 'win32',
+      lockfilePath,
+      killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+      probeCdpPortFn: async () => ({ status: hostRunning ? 'connected' : 'refused' }),
+      requestGracefulQuit: async () => {
+        hostRunning = false;
+        try { if (fs.existsSync(lockfilePath)) fs.unlinkSync(lockfilePath); } catch {}
+        return true;
+      },
+      launchHost: async (exe, args) => {
+        launchCalls += 1;
+        assert.equal(exe, 'C:\\Antigravity\\Antigravity.exe');
+        assert.deepEqual(args, ['--remote-debugging-port=0']);
+        return true;
+      },
+    };
+    Object.defineProperty(hooks, 'tasklistCsv', {
+      enumerable: true,
+      get: () => (hostRunning ? withHostCsv : agyOnlyCsv),
+    });
+
+    const res = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        gracefulQuit: true,
+        relaunch: true,
+        settleMs: 10,
+        recheckGapMs: 5,
+        relaunchDelayMs: 5,
+      },
+      hooks
+    );
+
+    assert.equal(res.ok, true, `Expected ok:true, got ${JSON.stringify(res)}`);
+    assert.equal(res.movedCount, 3);
+    assert.equal(res.movedBrainCount, 3);
+    assert.equal(res.relaunched, true);
+    assert.equal(launchCalls, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${keepMainId}.db`)), true);
+    assert.ok(Date.now() - fs.lstatSync(convDir).mtimeMs < 10_000, 'convDir mtimeMs must genuinely reflect real fs.renameSync');
+    for (const sid of subIds) {
+      assert.equal(fs.existsSync(path.join(convDir, `${sid}.db`)), false);
+      assert.equal(fs.existsSync(path.join(res.batchDir, `${sid}.db`)), true);
+      assert.equal(fs.existsSync(path.join(res.batchDir, 'brain', sid, 'notes.md')), true);
+    }
+
+    // Restore-and-restart in a subsequent quiet window must also bypass its own fs.renameSync convDir mtime churn and relaunch
+    fs.utimesSync(convDir, baseOldTime, baseOldTime);
+    hostRunning = true;
+    fs.writeFileSync(lockfilePath, '');
+    const restoreRes = await arch.executeArchiveTaskSequence(
+      {
+        action: 'restore-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        batchName: res.batchName,
+        hostPid: 999999,
+        cdpPort: 59999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        gracefulQuit: true,
+        relaunch: true,
+        settleMs: 10,
+        recheckGapMs: 5,
+        relaunchDelayMs: 5,
+      },
+      hooks
+    );
+    assert.equal(restoreRes.ok, true, `Expected restore ok:true, got ${JSON.stringify(restoreRes)}`);
+    assert.equal(restoreRes.restoredCount, 3);
+    assert.equal(restoreRes.restoredBrainCount, 3);
+    assert.equal(restoreRes.relaunched, true);
+    assert.equal(launchCalls, 2);
+    assert.ok(Date.now() - fs.lstatSync(convDir).mtimeMs < 10_000, 'convDir mtimeMs must genuinely reflect restore fs.renameSync');
+
+    // Direct check: ignoreFileNames skips recent-conv-write for freshly restored files while keeping symlink & other-file checks strict
+    const restoredFreshName = `${subIds[0]}.db`;
+    fs.utimesSync(path.join(convDir, restoredFreshName), new Date(), new Date());
+    assert.equal(
+      probeWindowsStorageBusySync(convDir, { ignoreConvDirSelfMtime: true }).reason,
+      'recent-conv-write'
+    );
+    assert.equal(
+      probeWindowsStorageBusySync(convDir, {
+        ignoreConvDirSelfMtime: true,
+        ignoreFileNames: [restoredFreshName],
+      }).busy,
+      false
+    );
+    const otherFreshName = `${subIds[1]}.db`;
+    fs.utimesSync(path.join(convDir, otherFreshName), new Date(), new Date());
+    assert.equal(
+      probeWindowsStorageBusySync(convDir, {
+        ignoreConvDirSelfMtime: true,
+        ignoreFileNames: [restoredFreshName],
+      }).reason,
+      'recent-conv-write'
+    );
+  } finally {
+    clearVerifiedRefusedHubCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Mid-archive external write to conversation_summaries.db-wal triggers immediate fail-closed abort (LANGUAGE_SERVER_RUNNING)', async () => {
+  clearVerifiedRefusedHubCache();
+  const tmpRoot = mkTmp('prism-mid-archive-wal-abort-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const brainDir = path.join(baseDir, 'brain');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    const missingLock = path.join(tmpRoot, 'missing.lockfile');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+
+    const now = Date.now();
+    const oldSubTime = new Date(now - 24 * 3600_000);
+    const keepMainTime = new Date(now - 60_000);
+    const baseOldTime = new Date(now - 600_000);
+
+    const summariesDbPath = path.join(baseDir, 'conversation_summaries.db');
+    fs.writeFileSync(summariesDbPath, 'summaries-old');
+    fs.utimesSync(summariesDbPath, baseOldTime, baseOldTime);
+
+    const keepMainId = makeGuid(710);
+    const subIds = [makeGuid(711), makeGuid(712), makeGuid(713)];
+    fs.writeFileSync(path.join(convDir, `${keepMainId}.db`), 'keep-main-db');
+    fs.utimesSync(path.join(convDir, `${keepMainId}.db`), keepMainTime, keepMainTime);
+
+    const catalog = {
+      [keepMainId]: { summary: 'Keep Main', status: 'IDLE', lastModifiedTime: keepMainTime.toISOString() },
+    };
+    for (const sid of subIds) {
+      const dbPath = path.join(convDir, `${sid}.db`);
+      fs.writeFileSync(dbPath, `sub-payload-${sid}`);
+      fs.utimesSync(dbPath, oldSubTime, oldSubTime);
+      fs.mkdirSync(path.join(brainDir, sid), { recursive: true });
+      fs.writeFileSync(path.join(brainDir, sid, 'notes.md'), `brain-${sid}`);
+      catalog[sid] = {
+        summary: `Sub ${sid}`,
+        status: 'IDLE',
+        parentConversationId: keepMainId,
+        lastModifiedTime: oldSubTime.toISOString(),
+      };
+    }
+    arch.saveCatalogIndex(archiveDir, catalog);
+    fs.utimesSync(convDir, baseOldTime, baseOldTime);
+
+    const agyOnlyCsv = '"agy.exe","42680","Console","1","102,400 K","Unknown","HOST\\\\User","0:00:05","N/A"';
+    const walPath = path.join(baseDir, 'conversation_summaries.db-wal');
+
+    const res = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath: missingLock,
+        tasklistCsv: agyOnlyCsv,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        archiveFn: (opts) => {
+          const realCheck = opts.checkRunning;
+          assert.equal(realCheck.__allowLoopThrottle, true);
+          let calls = 0;
+          const wrappedCheck = () => {
+            calls += 1;
+            if (calls === 2) {
+              const firstItemOk = realCheck();
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 520);
+              return firstItemOk;
+            }
+            if (calls === 3) {
+              fs.writeFileSync(walPath, 'external-mid-archive-wal-activity');
+            }
+            return realCheck();
+          };
+          wrappedCheck.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrappedCheck });
+        },
+      }
+    );
+
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(res.movedCount, 1);
+    assert.equal(res.relaunched, false);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds[1]}.db`)), true);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds[2]}.db`)), true);
+  } finally {
+    clearVerifiedRefusedHubCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Mid-archive unknown agy.exe PID 99999 triggers immediate fail-closed abort and MID_ARCHIVE_ABSENT_RELAUNCH when desktop is absent', async () => {
+  clearVerifiedRefusedHubCache();
+  const tmpRoot = mkTmp('prism-mid-archive-rogue-agy-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const brainDir = path.join(baseDir, 'brain');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    const lockfilePath = path.join(tmpRoot, 'antigravity.lockfile');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+    fs.writeFileSync(lockfilePath, '');
+
+    const now = Date.now();
+    const oldSubTime = new Date(now - 24 * 3600_000);
+    const keepMainTime = new Date(now - 60_000);
+    const baseOldTime = new Date(now - 600_000);
+
+    const summariesDbPath = path.join(baseDir, 'conversation_summaries.db');
+    fs.writeFileSync(summariesDbPath, 'summaries-old');
+    fs.utimesSync(summariesDbPath, baseOldTime, baseOldTime);
+
+    const keepMainId = makeGuid(720);
+    const subIds = [makeGuid(721), makeGuid(722), makeGuid(723)];
+    fs.writeFileSync(path.join(convDir, `${keepMainId}.db`), 'keep-main-db');
+    fs.utimesSync(path.join(convDir, `${keepMainId}.db`), keepMainTime, keepMainTime);
+
+    const catalog = {
+      [keepMainId]: { summary: 'Keep Main', status: 'IDLE', lastModifiedTime: keepMainTime.toISOString() },
+    };
+    for (const sid of subIds) {
+      const dbPath = path.join(convDir, `${sid}.db`);
+      fs.writeFileSync(dbPath, `sub-payload-${sid}`);
+      fs.utimesSync(dbPath, oldSubTime, oldSubTime);
+      fs.mkdirSync(path.join(brainDir, sid), { recursive: true });
+      fs.writeFileSync(path.join(brainDir, sid, 'notes.md'), `brain-${sid}`);
+      catalog[sid] = {
+        summary: `Sub ${sid}`,
+        status: 'IDLE',
+        parentConversationId: keepMainId,
+        lastModifiedTime: oldSubTime.toISOString(),
+      };
+    }
+    arch.saveCatalogIndex(archiveDir, catalog);
+    fs.utimesSync(convDir, baseOldTime, baseOldTime);
+
+    const agyKnownCsv = '"agy.exe","42680","Console","1","102,400 K","Unknown","HOST\\\\User","0:00:05","N/A"';
+    const withHostCsv = `"Antigravity.exe","5512","Console","1","220,000 K","Running","HOST\\\\User","0:00:25","Workspace - Antigravity"\r\n${agyKnownCsv}`;
+    const agyRogueCsv = `${agyKnownCsv}\r\n"agy.exe","99999","Console","1","100,000 K","Unknown","HOST\\\\User","0:00:01","N/A"`;
+
+    let hostRunning = true;
+    let rogueSpawned = false;
+    let launchCalls = 0;
+
+    const hooks = {
+      platform: 'win32',
+      lockfilePath,
+      killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+      probeCdpPortFn: async () => ({ status: hostRunning ? 'connected' : 'refused' }),
+      requestGracefulQuit: async () => {
+        hostRunning = false;
+        try { if (fs.existsSync(lockfilePath)) fs.unlinkSync(lockfilePath); } catch {}
+        return true;
+      },
+      launchHost: async (exe, args) => {
+        launchCalls += 1;
+        assert.equal(exe, 'C:\\Antigravity\\Antigravity.exe');
+        assert.deepEqual(args, ['--remote-debugging-port=0']);
+        return true;
+      },
+      archiveFn: (opts) => {
+        const realCheck = opts.checkRunning;
+        assert.equal(realCheck.__allowLoopThrottle, true);
+        let calls = 0;
+        const wrappedCheck = () => {
+          calls += 1;
+          if (calls === 2) {
+            const firstItemOk = realCheck();
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 520);
+            return firstItemOk;
+          }
+          if (calls === 3) {
+            rogueSpawned = true;
+          }
+          return realCheck();
+        };
+        wrappedCheck.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+        return arch.archiveConversations({ ...opts, checkRunning: wrappedCheck });
+      },
+    };
+    Object.defineProperty(hooks, 'tasklistCsv', {
+      enumerable: true,
+      get: () => {
+        if (hostRunning) return withHostCsv;
+        return rogueSpawned ? agyRogueCsv : agyKnownCsv;
+      },
+    });
+
+    const res = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        exePath: 'C:\\Antigravity\\Antigravity.exe',
+        gracefulQuit: true,
+        relaunch: true,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      hooks
+    );
+
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(res.movedCount, 1);
+    assert.equal(res.relaunched, true, 'Empty desktop with released lockfile must rescue-relaunch host after mid-archive abort');
+    assert.equal(launchCalls, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds[1]}.db`)), true);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds[2]}.db`)), true);
+
+    const traceText = fs.readFileSync(path.join(archiveDir, 'archive-trace.log'), 'utf8');
+    assert.ok(traceText.includes('MID_ARCHIVE_ABSENT_RELAUNCH'));
+    assert.ok(traceText.includes('unverified-new-agy-mid-archive'));
+  } finally {
+    clearVerifiedRefusedHubCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

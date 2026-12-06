@@ -1251,6 +1251,7 @@ export function restoreArchiveBatch({
   includeBrain = true,
   batchName = 'latest',
   checkRunning = isLanguageServerRunning,
+  onFileRestored = null,
   lang = 'en',
   lockOpts = {},
 } = {}) {
@@ -1336,6 +1337,9 @@ export function restoreArchiveBatch({
         try {
           safeMoveFileSync(src, dst, { trustedParentDirs: true });
           doneFiles.push(fn);
+          if (typeof onFileRestored === 'function') {
+            try { onFileRestored(fn, 'add'); } catch {}
+          }
         } catch (err) {
           errMsg = err?.message || String(err);
           const rollbackErrors = [];
@@ -1344,6 +1348,9 @@ export function restoreArchiveBatch({
               safeMoveFileSync(path.join(safeConvDir, bfn), path.join(chosen.batchDir, bfn), {
                 trustedParentDirs: true,
               });
+              if (typeof onFileRestored === 'function') {
+                try { onFileRestored(bfn, 'remove'); } catch {}
+              }
             } catch (rbErr) {
               rollbackErrors.push({
                 file: bfn,
@@ -1373,6 +1380,9 @@ export function restoreArchiveBatch({
           for (const bfn of [...doneFiles].reverse()) {
             try {
               safeMoveFileSync(path.join(safeConvDir, bfn), path.join(chosen.batchDir, bfn), { trustedParentDirs: true });
+              if (typeof onFileRestored === 'function') {
+                try { onFileRestored(bfn, 'remove'); } catch {}
+              }
             } catch (rbErr) {
               rollbackErrors.push({
                 file: bfn,
@@ -2397,7 +2407,10 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     };
     return lastInspect.running;
   };
-  const safeIsRunningAsync = async () => {
+  const safeIsRunningAsync = async (gateOpts = {}) => {
+    const ignoreConvDirSelfMtime = Boolean(gateOpts?.ignoreConvDirSelfMtime);
+    const ignoreFileNames = gateOpts?.ignoreFileNames ?? null;
+    const verifiedIsolatedAgyPids = gateOpts?.verifiedIsolatedAgyPids ?? null;
     try {
       if (hasCustomGate) return recordInspect(await hooks.evaluateExitGate());
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
@@ -2412,6 +2425,9 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             ownDaemonPid,
             cdpPort,
             convDir,
+            ...(ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
+            ...(ignoreFileNames ? { ignoreFileNames } : {}),
+            ...(verifiedIsolatedAgyPids !== null && verifiedIsolatedAgyPids !== undefined ? { verifiedIsolatedAgyPids } : {}),
             ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
             ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
@@ -2428,7 +2444,10 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] });
     }
   };
-  const safeIsRunningSync = () => {
+  const safeIsRunningSync = (gateOpts = {}) => {
+    const ignoreConvDirSelfMtime = Boolean(gateOpts?.ignoreConvDirSelfMtime);
+    const ignoreFileNames = gateOpts?.ignoreFileNames ?? null;
+    const verifiedIsolatedAgyPids = gateOpts?.verifiedIsolatedAgyPids ?? null;
     try {
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
       if (hasCustomCheck) {
@@ -2442,6 +2461,9 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
             ownDaemonPid,
             cdpAlreadyRefused: true,
             convDir,
+            ...(ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
+            ...(ignoreFileNames ? { ignoreFileNames } : {}),
+            ...(verifiedIsolatedAgyPids !== null && verifiedIsolatedAgyPids !== undefined ? { verifiedIsolatedAgyPids } : {}),
             ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
             ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
@@ -2708,8 +2730,37 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
 
     trace('SETTLE_PASSED', { settleMs, recheckGapMs, ignoredSidecars: lastInspect.ignoredSidecars });
 
+    const shouldEnforceVerifiedAgyPids =
+      targetPlatform === 'win32' &&
+      !hasCustomGate &&
+      !hasCustomInspect &&
+      !hasCustomCheck &&
+      typeof hooks.queryCommandLines !== 'function';
+    const verifiedIsolatedAgyPids = shouldEnforceVerifiedAgyPids
+      ? new Set(
+          (lastInspect.ignoredAcp || [])
+            .filter(
+              (x) =>
+                x &&
+                (x.isolatedNoStorageLock || x.isolatedAcp) &&
+                Number.isInteger(Number(x.pid)) &&
+                Number(x.pid) > 0
+            )
+            .map((x) => Number(x.pid))
+        )
+      : null;
+
     let opRes;
-    const syncOpCheck = hasCustomGate ? () => false : safeIsRunningSync;
+    const restoredFileNames = new Set();
+    const syncOpCheck = hasCustomGate
+      ? () => false
+      : () =>
+          safeIsRunningSync({
+            ignoreConvDirSelfMtime: true,
+            ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}),
+            verifiedIsolatedAgyPids,
+          });
+    syncOpCheck.__allowLoopThrottle = safeIsRunningSync.__allowLoopThrottle;
     if (action === 'restore-and-restart' || action === 'restore') {
       opRes = runRestore({
         convDir,
@@ -2718,6 +2769,16 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
         includeBrain: task.includeBrain !== false,
         batchName: task.batchName || 'latest',
         checkRunning: syncOpCheck,
+        ...(runRestore === restoreArchiveBatch
+          ? {
+              onFileRestored: (fn, op) => {
+                const key = String(fn || '').toLowerCase();
+                if (!key) return;
+                if (op === 'remove') restoredFileNames.delete(key);
+                else restoredFileNames.add(key);
+              },
+            }
+          : {}),
         lang: msgLang,
       });
     } else {
@@ -2750,10 +2811,36 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     });
 
     let relaunched = false;
-    if (relaunch && opRes?.code !== 'LANGUAGE_SERVER_RUNNING' && !(await safeIsRunningAsync())) {
+    const postOpGateOpts = {
+      ignoreConvDirSelfMtime: true,
+      ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}),
+      verifiedIsolatedAgyPids,
+    };
+    if (relaunch && opRes?.code !== 'LANGUAGE_SERVER_RUNNING' && !(await safeIsRunningAsync(postOpGateOpts))) {
       if (relaunchDelayMs > 0) await sleepFn(relaunchDelayMs);
-      if (!(await safeIsRunningAsync())) {
+      if (!(await safeIsRunningAsync(postOpGateOpts))) {
         relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
+      }
+    } else if (relaunch && opRes?.code === 'LANGUAGE_SERVER_RUNNING' && gracefulQuit && quitRequested) {
+      const hostAbsent = await isWindowsDesktopHostAbsentAfterTimeout({
+        targetPlatform,
+        hostPid,
+        lastInspect,
+        hooks,
+        killFn: killDaemonFn,
+        lockfilePath: gateLockfilePath,
+        probeLockfileFn: hooks.probeLockfileFn,
+      });
+      if (hostAbsent) {
+        try {
+          relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
+        } catch {
+          relaunched = false;
+        }
+        trace('MID_ARCHIVE_ABSENT_RELAUNCH', {
+          relaunched,
+          blockers: summarizeBlockersForResult(lastInspect.blockers),
+        });
       }
     }
 

@@ -79,7 +79,10 @@ function isPidAlive(pid, killFn) {
   }
 }
 
-function probeStorageFilesSync(convDir, { fsImpl, now, recentWriteWindowMs }) {
+function probeStorageFilesSync(
+  convDir,
+  { fsImpl, now, recentWriteWindowMs, ignoreConvDirSelfMtime = false, ignoreFileNames = null }
+) {
   const resolvedConvDir = path.resolve(convDir);
   const baseDir = path.dirname(resolvedConvDir);
 
@@ -117,7 +120,7 @@ function probeStorageFilesSync(convDir, { fsImpl, now, recentWriteWindowMs }) {
     }
   }
 
-  if (!Number.isFinite(convDirSt.mtimeMs) || now - convDirSt.mtimeMs < recentWriteWindowMs) {
+  if (!ignoreConvDirSelfMtime && (!Number.isFinite(convDirSt.mtimeMs) || now - convDirSt.mtimeMs < recentWriteWindowMs)) {
     return { busy: true, reason: 'recent-conv-write', file: path.basename(resolvedConvDir) };
   }
 
@@ -145,6 +148,7 @@ function probeStorageFilesSync(convDir, { fsImpl, now, recentWriteWindowMs }) {
     if (st.isSymbolicLink()) return { busy: true, reason: 'conv-db-probe-error', file: name };
     if (!st.isFile()) continue;
     if (!Number.isFinite(st.mtimeMs)) return { busy: true, reason: 'conv-db-probe-error', file: name };
+    if (ignoreFileNames?.has(name.toLowerCase())) continue;
     if (/\.db$/i.test(name)) dbFiles.push({ name, mtimeMs: st.mtimeMs });
     else walShmFiles.push({ name, mtimeMs: st.mtimeMs });
   }
@@ -357,6 +361,12 @@ function resolveProbeCtx(opts = {}) {
     ? Number(opts.hubRecentSyncMs)
     : DEFAULT_HUB_RECENT_SYNC_MS;
   const portTimeoutMs = Number.isFinite(Number(opts.portTimeoutMs)) ? Number(opts.portTimeoutMs) : DEFAULT_PORT_TIMEOUT_MS;
+  const ignoreConvDirSelfMtime = Boolean(opts.ignoreConvDirSelfMtime);
+  const ignoreFileNames = opts.ignoreFileNames instanceof Set
+    ? new Set(Array.from(opts.ignoreFileNames, (n) => String(n).toLowerCase()))
+    : Array.isArray(opts.ignoreFileNames)
+      ? new Set(opts.ignoreFileNames.map((n) => String(n).toLowerCase()))
+      : null;
   return {
     fsImpl,
     now: nowFn(),
@@ -366,6 +376,8 @@ function resolveProbeCtx(opts = {}) {
     hubRecentNoPortMs,
     hubRecentSyncMs,
     portTimeoutMs,
+    ignoreConvDirSelfMtime,
+    ignoreFileNames,
   };
 }
 
