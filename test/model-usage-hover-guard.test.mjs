@@ -450,3 +450,171 @@ test('W11-U1 regression: survives Base UI async open delay with pointer jitter, 
   agObs.stop();
   assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Teardown leaves 0 doc listeners');
 });
+
+test('Orchestrator L2 submenu guard: keeps native hover unblocked, stays open inside L2 & on click, kills drive-by ghost opens, and deterministically closes via Fiber store.setOpen on move to sibling rows/slider/outside without closing parent panel', async () => {
+  const { doc, win, body, makeNode } = createDomEnv();
+  const neonHigh = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high', value: 1532 };
+  const neonMed = { label: 'Gemini 4 Neon (Medium)', modelId: 'gemini-4-neon-medium', value: 1533 };
+  const claudeMed = { label: 'Claude Opus 5.5 (Medium)', modelId: 'claude-opus-55-med', value: 1601 };
+  const orchOpt = { label: 'Orchestrator', modelId: 'orchestrator', value: 9000 };
+  let outerClosed = 0;
+  const selectorCtx = {
+    effortIndex: new Map([
+      ['gemini-4-neon', new Map([['medium', neonMed], ['high', neonHigh]])],
+      ['claude-opus-5-5', new Map([['medium', claudeMed]])],
+    ]),
+    orchPlanners: [neonMed, neonHigh, claudeMed],
+    orchPick: { select() {} },
+    modelOptions: [orchOpt, neonMed, neonHigh, claudeMed],
+    selectedModel: orchOpt,
+    setIsOpen() { outerClosed += 1; },
+  };
+
+  const triggerBtn = makeNode('button', { attrs: { 'data-testid': 'model-selector-trigger' }, text: 'Orchestrator' });
+  body.appendChild(triggerBtn);
+
+  const shell = makeNode('div', { attrs: { role: 'menu' }, className: 'agy-overlay' });
+  const panel = makeNode('div', {
+    attrs: { 'data-testid': 'model-selector-panel', role: 'menu' },
+    className: 'agy-overlay',
+    rect: { left: 759, top: 740, right: 1110, bottom: 980, width: 351, height: 240 },
+  });
+  const orchRow = makeNode('div', {
+    attrs: { id: 'base-ui-orch-1', role: 'menuitem', 'data-testid': 'model-selector-orchestrator', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+    className: 'agy-overlay-item',
+    text: 'Orchestrator Gemini 4 Neon Extra High',
+    rect: { left: 759, top: 766, right: 1110, bottom: 796, width: 351, height: 30 },
+  });
+  const claudeRow = makeNode('div', {
+    attrs: { role: 'menuitem', 'data-testid': 'model-selector-effort-group-row' },
+    className: 'agy-overlay-item',
+    rect: { left: 759, top: 796, right: 1110, bottom: 826, width: 351, height: 30 },
+  });
+  claudeRow.appendChild(makeNode('span', { attrs: { 'data-testid': 'model-selector-effort-group', 'data-model-base': 'Claude Opus 5.5' }, text: 'Claude Opus 5.5' }));
+  panel.appendChild(orchRow);
+  panel.appendChild(claudeRow);
+  shell.appendChild(panel);
+  body.appendChild(shell);
+
+  panel.__reactFiber$test = {
+    memoizedProps: { value: selectorCtx },
+    return: { memoizedProps: { value: { setModelConfigByLabelForConversation() {} } }, return: null },
+  };
+
+  // Mirror exact live Antigravity v2.38+ L2 menu geometry (mounted inside panel, overlapping right side of Claude row)
+  const l2Pop = makeNode('div', {
+    attrs: { id: 'orch-l2-pop', role: 'menu', 'aria-labelledby': 'base-ui-orch-1', 'data-nested': '', 'data-ag-cs-orch-l2': '1' },
+    className: 'agy-overlay',
+    rect: { left: 906, top: 794, right: 1112, bottom: 898, width: 206, height: 104 },
+  });
+  const l2NeonRow = makeNode('div', {
+    attrs: { role: 'menuitem', 'data-testid': 'orchestrator-picker-row', 'data-ces-orch-row': '1', 'aria-haspopup': 'menu' },
+    className: 'agy-overlay-item',
+    text: 'Gemini 4 Neon Medium',
+    rect: { left: 910, top: 798, right: 1108, bottom: 828, width: 198, height: 30 },
+  });
+  l2Pop.appendChild(l2NeonRow);
+
+  const storeCalls = [];
+  let l2Open = false;
+  let asyncOpenTimer = null;
+  const openL2Now = () => {
+    l2Open = true;
+    orchRow.setAttribute('aria-expanded', 'true');
+    orchRow.setAttribute('aria-controls', 'orch-l2-pop');
+    orchRow.setAttribute('data-popup-open', '');
+    shell.style.pointerEvents = 'none';
+    panel.setAttribute('data-base-ui-inert', '');
+    if (!l2Pop.parentNode) {
+      l2Pop.isConnected = true;
+      panel.appendChild(l2Pop);
+    }
+  };
+  const l2Store = {
+    state: { open: false, floatingParentNodeId: ':root-menu:' },
+    setOpen(open, details) {
+      storeCalls.push({ open, reason: details?.reason });
+      l2Store.state.open = !!open;
+      if (open === false) {
+        if (asyncOpenTimer) { clearTimeout(asyncOpenTimer); asyncOpenTimer = null; }
+        l2Open = false;
+        orchRow.setAttribute('aria-expanded', 'false');
+        orchRow.removeAttribute('aria-controls');
+        orchRow.removeAttribute('data-popup-open');
+        if (l2Pop.parentNode) l2Pop.remove();
+      }
+    },
+  };
+  const sharedL2Fiber = {
+    memoizedProps: { value: { store: l2Store } },
+    return: { memoizedProps: { modelOptions: selectorCtx.modelOptions, setIsOpen: selectorCtx.setIsOpen }, return: null },
+  };
+  l2Pop.__reactFiber$l2 = sharedL2Fiber;
+  orchRow.__reactFiber$orch = sharedL2Fiber;
+
+  // Mirror real Base UI: native pointerenter arrives unblocked and opens after brief async delay,
+  // while synthetic pointerleave alone does NOT close it (simulating stuck safePolygon).
+  let nativeHoverSeen = 0;
+  orchRow.addEventListener('pointerenter', () => {
+    nativeHoverSeen += 1;
+    if (asyncOpenTimer) clearTimeout(asyncOpenTimer);
+    asyncOpenTimer = setTimeout(() => {
+      asyncOpenTimer = null;
+      l2Store.state.open = true;
+      openL2Now();
+    }, 55);
+  });
+
+  const agObs = upstreamLib.installAntigravityObserver({ document: doc, window: win, MutationObserver: win.MutationObserver });
+
+  // 1) Fast drive-by swipe off Orchestrator cancels pending Base UI open & kills delayed ghost popup
+  orchRow.dispatchEvent(new FakePointerEvent('pointerenter', { clientX: 840, clientY: 780, pointerId: 1, pointerType: 'mouse' }));
+  assert.equal(nativeHoverSeen, 1, 'Orchestrator native pointerenter must remain unblocked');
+  await new Promise((r) => setTimeout(r, 20));
+  claudeRow.dispatchEvent(new FakePointerEvent('pointermove', { bubbles: true, clientX: 820, clientY: 810 }));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(l2Open, false, 'Fast swipe off Orchestrator onto sibling row must cancel pending L2 open');
+  // Even if a stubborn delayed Base UI timer pops open right after leaving, syncOpen kills it immediately
+  openL2Now();
+  agObs.rescan();
+  assert.equal(l2Open, false, 'Delayed ghost L2 mount right after fast swipe must be killed immediately by syncOpen');
+
+  // 2) Dwelling on Orchestrator opens L2; moving into L2 & clicking L2 row keeps L2 open
+  storeCalls.length = 0;
+  orchRow.dispatchEvent(new FakePointerEvent('pointerenter', { clientX: 940, clientY: 780, pointerId: 1, pointerType: 'mouse' }));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(l2Open, true, 'Dwelling on Orchestrator must open L2 submenu');
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 960, clientY: 810, target: l2NeonRow }));
+  assert.equal(l2Open, true, 'Hovering inside L2 picker row must keep L2 open');
+  doc.dispatchEvent(new FakePointerEvent('pointerdown', { clientX: 960, clientY: 810, target: l2NeonRow }));
+  assert.equal(l2Open, true, 'Clicking inside L2 picker row must not prematurely dismiss L2');
+
+  // 3) Moving onto exposed sibling Claude effort-group row (left of L2) immediately closes L2 via Fiber store.setOpen(false)
+  claudeRow.dispatchEvent(new FakePointerEvent('pointermove', { bubbles: true, clientX: 820, clientY: 810 }));
+  await Promise.resolve();
+  assert.equal(l2Open, false, 'Moving to sibling Claude row must immediately close Orchestrator L2');
+  assert.equal(storeCalls.length, 1);
+  assert.equal(storeCalls[0].open, false);
+  assert.equal(outerClosed, 0, 'Closing Orchestrator L2 must never close parent model selector');
+  assert.equal(shell.style.pointerEvents, '', 'Parent pointer-events lock must be released');
+  assert.equal(panel.hasAttribute('data-base-ui-inert'), false, 'Parent data-base-ui-inert must be cleared');
+
+  // 4) Re-open L2 and move completely outside panel -> closes immediately & detaches doc listeners
+  orchRow.dispatchEvent(new FakePointerEvent('pointerenter', { clientX: 940, clientY: 780, pointerId: 1, pointerType: 'mouse' }));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(l2Open, true);
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 20, clientY: 20, target: body }));
+  await Promise.resolve();
+  assert.equal(l2Open, false, 'Moving outside panel to blank area must close Orchestrator L2 immediately');
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Doc listeners must detach after close');
+
+  // 5) Externally opened L2 adopted via rescan closes cleanly on window blur / mouseout
+  openL2Now();
+  agObs.rescan();
+  assert.equal(l2Open, true);
+  doc.dispatchEvent(new FakeMouseEvent('mouseout', { relatedTarget: null }));
+  assert.equal(l2Open, false, 'Leaving window must dismiss adopted Orchestrator L2');
+
+  agObs.stop();
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Teardown leaves 0 doc listeners');
+});

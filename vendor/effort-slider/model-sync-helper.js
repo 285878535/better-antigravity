@@ -337,12 +337,14 @@
     const HOVER_DELAY_MS = 150, OPEN_GRACE_MS = 700, GHOST_KILL_MS = 550;
     const USAGE_RE = /View Usage|查看用量|\bUsage\b/;
     const USAGE_HEAD_RE = /^(?:View Usage|Usage$|查看用量)/;
+    const ORCH_RE = /\bOrchestrator\b/i;
     const MODEL_RE = /Claude|Gemini|GPT/;
     const POP_TEXT_RE = /(?:\bUsage\b|用量)/;
     const POP_META_RE = /(?:limit|Reset|5h|Weekly|配额|重置)/i;
+    const L2_SELF_SEL = '[data-ag-cs-orch-l2="1"],[data-testid="orchestrator-picker-row"],[data-ces-orch-row="1"]';
     const inGraceWindow = () => openGraceUntil > Date.now();
 
-    const findUsageTrigger = (target) => {
+    const findUsageOnly = (target) => {
       if (!isFn(target?.closest)) return null;
       const byTid = target.closest('[data-testid="model-selector-view-usage"]');
       if (byTid && byTid !== panel && panel.contains(byTid)) return byTid;
@@ -355,8 +357,21 @@
       return item && item !== panel && panel.contains(item) && USAGE_RE.test((item.textContent || '').trim()) ? item : null;
     };
 
+    const findOrchOnly = (target) => {
+      if (!isFn(target?.closest) || target.closest(L2_SELF_SEL)) return null;
+      const byTid = target.closest('[data-testid="model-selector-orchestrator"]');
+      if (byTid && byTid !== panel && panel.contains(byTid)) return byTid;
+      const item = target.closest('[role^="menuitem"][aria-haspopup="menu"]');
+      if (item && item !== panel && panel.contains(item) && !isEffortGroup(item) && ORCH_RE.test((item.textContent || '').trim())) return item;
+      return null;
+    };
+
+    const findUsageTrigger = (target) => findUsageOnly(target) || findOrchOnly(target);
+    const isUsageKind = (trig) => Boolean(trig && findUsageOnly(trig));
+
     const findExpandedTrigger = () => {
-      for (const cand of panel.querySelectorAll?.('[data-testid="model-selector-view-usage"],[aria-haspopup="menu"][aria-expanded="true"]') || []) {
+      const sel = '[data-testid="model-selector-view-usage"],[data-testid="model-selector-orchestrator"],[aria-haspopup="menu"][aria-expanded="true"]';
+      for (const cand of panel.querySelectorAll?.(sel) || []) {
         if (!cand || cand === panel) continue;
         if ((getAttr(cand, 'aria-expanded') === 'true' || cand.hasAttribute?.('data-popup-open')) && findUsageTrigger(cand)) return cand;
       }
@@ -382,6 +397,13 @@
           if (valid(q)) return q;
         }
       }
+      if (trig && !isUsageKind(trig)) {
+        for (const ov of doc.querySelectorAll?.('[data-ag-cs-orch-l2="1"],[data-nested][role="menu"],.agy-overlay[data-side]') || []) {
+          if (!valid(ov)) continue;
+          if (getAttr(ov, 'data-ag-cs-orch-l2') === '1' || ov.querySelector?.('[data-testid="orchestrator-picker-row"],[data-ces-orch-row="1"]')) return ov;
+        }
+        return null;
+      }
       for (const q of doc.querySelectorAll?.('[data-testid="quota-progress-circle"]') || []) {
         const pop = q?.closest?.('.agy-overlay,[role="menu"],[role="dialog"],[data-side],[data-radix-popper-content-wrapper]');
         if (valid(pop)) return pop;
@@ -396,9 +418,10 @@
 
     const isPopupOpen = (trig, pop) => Boolean(pop || getAttr(trig, 'aria-expanded') === 'true' || trig?.hasAttribute?.('data-popup-open'));
 
-    const inUsageZone = (cx, cy, tr, pr) => {
+    const inUsageZone = (cx, cy, tr, pr, onSiblingRow) => {
       if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
       const inBox = (r, pad) => Boolean(r && r.width > 0 && r.height > 0 && cx >= r.left - pad && cx <= r.right + pad && cy >= r.top - pad && cy <= r.bottom + pad);
+      if (onSiblingRow) return inBox(pr, 4);
       if (inBox(tr, 5) || inBox(pr, 8)) return true;
       if (!tr || !pr || !(tr.width > 0 && tr.height > 0 && pr.width > 0 && pr.height > 0)) return false;
       const lx = Math.min(tr.left, pr.left) - 10, rx = Math.max(tr.right, pr.right) + 10;
@@ -414,7 +437,9 @@
 
     const isInsideUsage = (ev, trig, pop, rel) => {
       const node = rel !== undefined ? rel : ev?.target;
-      return Boolean((node && (trig.contains?.(node) || pop?.contains?.(node))) || inUsageZone(ev?.clientX, ev?.clientY, trig.getBoundingClientRect?.(), pop?.getBoundingClientRect?.()));
+      if (node && (trig.contains?.(node) || pop?.contains?.(node))) return true;
+      const onSiblingRow = Boolean(node && isEffortGroup(node));
+      return inUsageZone(ev?.clientX, ev?.clientY, trig.getBoundingClientRect?.(), pop?.getBoundingClientRect?.(), onSiblingRow);
     };
 
     const resolveActiveTrigger = () => (openEl && openEl.isConnected !== false ? openEl : findExpandedTrigger());
@@ -557,13 +582,27 @@
       if (isEffortGroup(ev.target)) { dismissIfOutside(ev); stopEv(ev); return; }
       const trig = findUsageTrigger(ev.target);
       if (!trig) { dismissIfOutside(ev); return; }
+      if (!isUsageKind(trig)) {
+        const prevOpen = resolveActiveTrigger();
+        if (prevOpen && prevOpen !== trig) closeUsage(prevOpen, ev, trig, inGraceWindow());
+        else if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; hoverEl = null; }
+        if (lateCancelTimer) { clearTimeout(lateCancelTimer); lateCancelTimer = null; }
+        ghostKillUntil = 0;
+        openEl = trig;
+        hoverReady = true;
+        if (!isPopupOpen(trig, findUsagePopup(trig))) openGraceUntil = Date.now() + OPEN_GRACE_MS;
+        setDocTrack(true);
+        return;
+      }
       if ((hoverReady || hoverTimer) && (hoverEl === trig || openEl === trig)) {
         lastX = ev.clientX; lastY = ev.clientY;
         if (!hoverReady) stopEv(ev);
         return;
       }
       stopEv(ev);
-      reset();
+      const prevOpen = resolveActiveTrigger();
+      if (prevOpen && prevOpen !== trig) closeUsage(prevOpen, ev, trig, inGraceWindow());
+      else reset();
       ghostKillUntil = 0;
       hoverEl = trig;
       lastX = ev.clientX; lastY = ev.clientY; lastPid = ev.pointerId || 1; lastPtype = ev.pointerType || 'mouse';
@@ -576,6 +615,10 @@
       if (isEffortGroup(ev.target)) { dismissIfOutside(ev); stopEv(ev); return; }
       const trig = findUsageTrigger(ev.target);
       if (!trig) { dismissIfOutside(ev); return; }
+      if (!isUsageKind(trig)) {
+        if (openEl !== trig) onEnter(ev);
+        return;
+      }
       if (!hoverReady) {
         if (!hoverTimer || hoverEl !== trig) onEnter(ev);
         else { lastX = ev.clientX; lastY = ev.clientY; stopEv(ev); }
@@ -596,7 +639,9 @@
     const onMove = (ev) => {
       if (isSynthetic) return;
       if (isEffortGroup(ev.target)) { dismissIfOutside(ev); stopEv(ev); return; }
-      if (findUsageTrigger(ev.target)) {
+      const trig = findUsageTrigger(ev.target);
+      if (trig) {
+        if (!isUsageKind(trig)) { if (openEl !== trig) onEnter(ev); return; }
         lastX = ev.clientX; lastY = ev.clientY;
         if (!hoverReady) stopEv(ev);
         return;
@@ -611,9 +656,11 @@
     const onPointerDown = (ev) => {
       const trig = findUsageTrigger(ev.target);
       if (trig && !hoverReady) {
-        if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
-        hoverEl = trig;
-        emitUsage(trig, ev.clientX, ev.clientY, ev.pointerId || 1, ev.pointerType || 'mouse');
+        if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; hoverEl = null; }
+        if (isUsageKind(trig)) {
+          hoverEl = trig;
+          emitUsage(trig, ev.clientX, ev.clientY, ev.pointerId || 1, ev.pointerType || 'mouse');
+        }
       } else {
         const activeTrig = resolveActiveTrigger();
         if (activeTrig && !trig) {
