@@ -134,3 +134,47 @@ test('process-file-lock recovers aged abandoned corrupt lock while preserving fr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('process-file-lock normal release retries transient Windows EBUSY and preserves replacement locks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-lock-release-retry-'));
+  const origUnlinkSync = fs.unlinkSync;
+  try {
+    if (process.platform === 'win32') {
+      const lock = path.join(dir, 'retry.lock');
+      const release = acquireProcessFileLock(lock);
+      assert.equal(typeof release, 'function');
+      let unlinkCalls = 0;
+      fs.unlinkSync = (p) => {
+        if (p === lock && unlinkCalls < 2) {
+          unlinkCalls += 1;
+          throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        }
+        return origUnlinkSync(p);
+      };
+      release();
+      assert.equal(unlinkCalls, 2, 'release() must retry transient Windows EBUSY on unlinkSync');
+      assert.equal(fs.existsSync(lock), false, 'lock file must be removed once transient EBUSY clears');
+
+      // If lock file was replaced before retry, release() must NOT delete the replacement lock
+      fs.unlinkSync = origUnlinkSync;
+      const lock2 = path.join(dir, 'replaced.lock');
+      const release2 = acquireProcessFileLock(lock2);
+      assert.equal(typeof release2, 'function');
+      let swapped = false;
+      fs.unlinkSync = (p) => {
+        if (p === lock2 && !swapped) {
+          swapped = true;
+          fs.writeFileSync(lock2, JSON.stringify({ pid: process.pid, token: 'foreign-owner' }), 'utf8');
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        }
+        return origUnlinkSync(p);
+      };
+      release2();
+      assert.equal(fs.existsSync(lock2), true, 'replacement lock token must never be deleted on retry');
+      origUnlinkSync(lock2);
+    }
+  } finally {
+    fs.unlinkSync = origUnlinkSync;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

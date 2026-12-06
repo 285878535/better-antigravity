@@ -298,3 +298,43 @@ test('MetricsStore.refreshQuota passes forceRefresh:true on live/expired fetches
   assert.equal(calls.length, 3, 'Already-post-reset TTL still prevents hammering');
   assert.equal(store.quota[0].windows.weekly.expired, true, 'Live TTL check must mark elapsed resetAt as expired');
 });
+
+test('MetricsStore.refreshQuota backs off on GetUserStatus failures without hammering, while allowing force=true recovery', async (t) => {
+  const { MetricsStore } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const realNow = Date.now;
+  let clock = Date.parse('2026-12-06T02:00:00.000Z');
+  Date.now = () => clock;
+  t.after(() => { Date.now = realNow; });
+
+  let statusCalls = 0;
+  let shouldFail = true;
+  const store = new MetricsStore({
+    async discover() { return { pid: 1 }; },
+    async call(method) {
+      if (method === 'GetUserStatus') {
+        statusCalls += 1;
+        if (shouldFail) throw new Error('upstream_unavailable');
+        return { userStatus: { email: 'backoff@example.test' } };
+      }
+      if (method === 'RetrieveUserQuotaSummary') {
+        return { response: { groups: [] } };
+      }
+      return {};
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => store.dispose());
+
+  await assert.rejects(() => store.refreshQuota(false), /upstream_unavailable/);
+  assert.equal(statusCalls, 1);
+
+  // Inside 5s initial backoff: non-forced calls must not hit GetUserStatus
+  clock += 2_000;
+  await assert.rejects(() => store.refreshQuota(false), /upstream_unavailable/);
+  assert.equal(statusCalls, 1, 'Non-forced refresh inside failure cooldown must not hammer GetUserStatus');
+
+  // After 5s backoff expires: non-forced call retries and recovers cleanly
+  shouldFail = false;
+  clock += 3_500;
+  await store.refreshQuota(false);
+  assert.equal(statusCalls, 2, 'After cooldown elapses, GetUserStatus must retry and recover');
+});

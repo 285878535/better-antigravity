@@ -508,6 +508,17 @@ test('8. RPC handler validates host context, disabled state, safe JSON reply and
     rpc, entry, JSON.stringify({ id: 11, action: 'drafts-hack', payload: {} }), undefined, helpers
   );
   assert.equal(unknown.ok, false);
+
+  // P2: % in URL-encoded scopeKey must work identically across upsert and load
+  const pctUpsert = await handleComposerDraftsBinding(
+    rpc, entry, JSON.stringify({ id: 81, action: 'drafts-upsert', payload: { scopeKey: 'home:proj%20alpha', text: 'pct draft', updatedAt: 42 } }), undefined, helpers
+  );
+  assert.equal(pctUpsert.ok, true);
+  const pctLoad = await handleComposerDraftsBinding(
+    rpc, entry, JSON.stringify({ id: 82, action: 'drafts-load', payload: { scopeKey: 'home:proj%20alpha' } }), undefined, helpers
+  );
+  assert.equal(pctLoad.found, true);
+  assert.equal(pctLoad.text, 'pct draft');
 });
 
 test('9. Turning composerDrafts off purges the persisted drafts file and uninstall whitelist includes it', async (t) => {
@@ -621,6 +632,30 @@ test('10. Codex P1/P2 regression: stale in-flight load aborted after route chang
   env.win.history.pushState({}, '', '/c/session-c');
   assert.equal(outerWrapperCalled, 2, 'Ch25 destroy() must preserve outer history wrapper');
   assert.notEqual(env.win.history.pushState, origPush);
+});
+
+test('11. Pre-beta5 P2 regression: ordinary DOM childList mutations do not abort in-flight drafts-load', async () => {
+  const env = createFakeEnv({ pathname: '/c/stream-chat' });
+  let domSubCb = null;
+  env.win.__agPrismDomBus = {
+    subscribe(_name, cb) {
+      domSubCb = cb;
+      return () => { domSubCb = null; };
+    },
+  };
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+  assert.equal(typeof domSubCb, 'function', 'domBus subscription must be active');
+  const firstLoad = env.takeLoad('c:stream-chat');
+  assert.ok(firstLoad, 'initial drafts-load must be issued');
+
+  // Simulate ordinary childList mutation while URL & scopeKey stay unchanged
+  domSubCb();
+  await wait(45);
+  firstLoad.resolve({ ok: true, text: 'survives dom childList', found: true });
+  await flushMicrotasks();
+
+  assert.equal(env.editor.value, 'survives dom childList', 'ordinary childList must not bump routeEpoch or drop in-flight draft load');
+  rt.destroy();
 });
 
 // ---------- fake DOM / bridge ----------

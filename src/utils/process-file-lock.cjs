@@ -99,6 +99,26 @@ function unlinkWithWinRetry(file) {
   }
 }
 
+function unlinkOwnedLockWithWinRetry(file, expectedRaw) {
+  const isWin = process.platform === 'win32';
+  const backoffs = isWin ? WIN_RETRY_BACKOFFS_MS : [];
+  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    try {
+      if (readLock(file)?.raw !== expectedRaw) return;
+      fs.unlinkSync(file);
+      return;
+    } catch (err) {
+      const code = err && err.code;
+      if (code === 'ENOENT') return;
+      if (isWin && WIN_TRANSIENT_CODES.has(code) && attempt < backoffs.length) {
+        sleepBriefSync(backoffs[attempt]);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 function readLock(file) {
   const st = fs.lstatSync(file);
   if (st.isSymbolicLink() || !st.isFile() || st.size > 4096) return null;
@@ -137,7 +157,7 @@ function publish(file) {
     if (created) { try { fs.unlinkSync(pending); } catch {} }
   }
   return () => {
-    try { if (readLock(file)?.raw === raw) fs.unlinkSync(file); } catch {}
+    try { unlinkOwnedLockWithWinRetry(file, raw); } catch {}
   };
 }
 

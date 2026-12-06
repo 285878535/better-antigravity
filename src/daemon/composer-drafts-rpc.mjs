@@ -5,14 +5,9 @@ import {
   COMPOSER_DRAFTS_ALLOWED_ACTIONS,
 } from './constants.mjs';
 import { formatJsonArgForEval, serializeJsonForEval } from './fs-atomic.mjs';
+import { normalizeScopeKey } from './composer-drafts-store.mjs';
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-
-function normalizeScopeKey(raw) {
-  const s = String(raw == null ? '' : raw).trim();
-  if (!s || s.length > 256 || /[\u0000\r\n]/.test(s) || !/^[A-Za-z0-9._:@+\/-]{1,256}$/.test(s)) return '';
-  return s;
-}
 
 export async function handleComposerDraftsBinding(
   rpc,

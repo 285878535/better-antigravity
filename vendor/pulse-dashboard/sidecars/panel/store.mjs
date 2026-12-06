@@ -183,6 +183,9 @@ export class MetricsStore {
   quota = null;
   quotaAt = 0;
   lastResetRefreshAttemptAt = 0;
+  quotaFailureCount = 0;
+  quotaRetryAfter = 0;
+  quotaLastError = null;
   quotaPending = null;
   identity = null;
   serverPid = null;
@@ -280,13 +283,31 @@ export class MetricsStore {
       this.quota = applyLiveExpiry(this.quota);
       return;
     }
+    if (!force && now < this.quotaRetryAfter) {
+      if (this.quota) this.quota = applyLiveExpiry(this.quota);
+      throw (this.quotaLastError || new Error('GetUserStatus temporarily unavailable'));
+    }
     if (this.quotaPending) return this.quotaPending;
     if (resetDue) this.lastResetRefreshAttemptAt = now;
     const forceUpstreamQuota = Boolean(force || resetDue || !this.quotaAt || (now - this.quotaAt >= 60000));
     let epoch = this.epoch;
     this.quotaPending = (async () => {
-      const user = await this.client.call('GetUserStatus');
+      let user;
+      try {
+        user = await this.client.call('GetUserStatus');
+      } catch (err) {
+        if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+        this.quotaFailureCount = Math.min((this.quotaFailureCount || 0) + 1, 5);
+        const cooldownMs = Math.min(60000, 5000 * (2 ** (this.quotaFailureCount - 1)));
+        this.quotaRetryAfter = Date.now() + cooldownMs;
+        this.quotaLastError = err;
+        if (this.quota) this.quota = applyLiveExpiry(this.quota);
+        throw err;
+      }
       if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+      this.quotaFailureCount = 0;
+      this.quotaRetryAfter = 0;
+      this.quotaLastError = null;
       const identity = quotaAccountHash(user.userStatus?.email);
       if (identity !== this.identity) {
         epoch = ++this.epoch;
@@ -297,6 +318,9 @@ export class MetricsStore {
         this.quota = null;
         this.quotaAt = 0;
         this.lastResetRefreshAttemptAt = 0;
+        this.quotaFailureCount = 0;
+        this.quotaRetryAfter = 0;
+        this.quotaLastError = null;
         this.sessions.clear();
         this.summaries = [];
         this.summariesAt = 0;
@@ -586,6 +610,9 @@ export class MetricsStore {
         this.transcripts?.reset();
         this.quota = null;
         this.quotaAt = 0;
+        this.quotaFailureCount = 0;
+        this.quotaRetryAfter = 0;
+        this.quotaLastError = null;
         this.sessions.clear();
         this.identity = null;
         this.summaries = [];
@@ -650,6 +677,9 @@ export class MetricsStore {
 
   dispose() {
     this.disposed = true;
+    this.quotaFailureCount = 0;
+    this.quotaRetryAfter = 0;
+    this.quotaLastError = null;
     this.background?.dispose();
     this.delegated.dispose();
     this.transcripts?.reset();

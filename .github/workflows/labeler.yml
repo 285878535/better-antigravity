@@ -85,6 +85,8 @@ jobs:
               } catch (err) {
                 console.warn(`pulls/${eventPrRaw} lookup failed: ${err?.message || err}`);
               }
+              writePrNumber('');
+              return;
             }
 
             if (/^[0-9a-f]{40,64}$/i.test(sha)) {

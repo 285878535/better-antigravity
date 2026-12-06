@@ -577,21 +577,24 @@
       }
     };
 
+    const armTrigger = (trig, ev, forceGrace) => {
+      const prevOpen = resolveActiveTrigger();
+      if (prevOpen && prevOpen !== trig) closeUsage(prevOpen, ev, trig, inGraceWindow());
+      else clearTimers();
+      ghostKillUntil = 0;
+      openEl = trig;
+      hoverReady = true;
+      if (forceGrace || !isPopupOpen(trig, findUsagePopup(trig))) openGraceUntil = Date.now() + OPEN_GRACE_MS;
+      setDocTrack(true);
+    };
+
     const onEnter = (ev) => {
       if (isSynthetic) return;
       if (isEffortGroup(ev.target)) { dismissIfOutside(ev); stopEv(ev); return; }
       const trig = findUsageTrigger(ev.target);
       if (!trig) { dismissIfOutside(ev); return; }
       if (!isUsageKind(trig)) {
-        const prevOpen = resolveActiveTrigger();
-        if (prevOpen && prevOpen !== trig) closeUsage(prevOpen, ev, trig, inGraceWindow());
-        else if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; hoverEl = null; }
-        if (lateCancelTimer) { clearTimeout(lateCancelTimer); lateCancelTimer = null; }
-        ghostKillUntil = 0;
-        openEl = trig;
-        hoverReady = true;
-        if (!isPopupOpen(trig, findUsagePopup(trig))) openGraceUntil = Date.now() + OPEN_GRACE_MS;
-        setDocTrack(true);
+        armTrigger(trig, ev, false);
         return;
       }
       if ((hoverReady || hoverTimer) && (hoverEl === trig || openEl === trig)) {
@@ -673,11 +676,7 @@
     const onKeyDown = (ev) => {
       const trig = findUsageTrigger(ev.target);
       if (trig && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowRight')) {
-        ghostKillUntil = 0;
-        openEl = trig;
-        hoverReady = true;
-        openGraceUntil = Date.now() + OPEN_GRACE_MS;
-        setDocTrack(true);
+        armTrigger(trig, ev, true);
       }
     };
 

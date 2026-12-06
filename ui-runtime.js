@@ -258,7 +258,6 @@ const getBaseMotLvl = () => pickOf(cfg.motionLevel, 'off|subtle|standard|ultra',
 const getMotLvl = () => (isBatterySavingActive() ? 'off' : getBaseMotLvl());
 const curPm = () => normPerfMode(cfg.performanceMode);
 const effPm = () => (isBatterySavingActive() ? 'performance' : curPm());
-const syncBlurCss = (h) => h && tA(h, 'data-ag-cs-blur-p', curPm() === 'performance' && (ha(h, BLUR_ATTR) || ha(h, 'data-ag-pp-open')));
 const syncEffBlurCss = (h) => h && tA(h, 'data-ag-cs-blur-p', effPm() === 'performance' && (ha(h, BLUR_ATTR) || ha(h, 'data-ag-pp-open')));
 const getTargetFps = () => cfg.targetFps || (curPm() === 'performance' ? '180' : 'native');
 const getMinFrameGapMs = () => {
@@ -2057,7 +2056,7 @@ return cv;
     blurTm = cT(blurTm);
     const h = de();
     if (ha(h, BLUR_ATTR)) {
-      runGuardedMut(() => { ra(h, BLUR_ATTR); syncBlurCss(h); });
+      runGuardedMut(() => { ra(h, BLUR_ATTR); syncEffBlurCss(h); });
       syncRigPwr();
       safe(() => wp('SnowEnhancer')?.syncState?.());
       safe(() => { convAuraCtl.wake?.(false); convAuraCtl.sync?.(true); getTel()?.refresh?.(); });
@@ -2099,7 +2098,7 @@ return cv;
   const onDocVisibilityChange = () => safe(() => {
     if (destroyed) return;
     const h = de();
-    runGuardedMut(() => { tA(h, 'data-ag-cs-doc-hidden', !!D.hidden); if (D.hidden) setAttrIfChanged(h, 'data-ag-cs-blur-p', '1'); else syncBlurCss(h); });
+    runGuardedMut(() => { tA(h, 'data-ag-cs-doc-hidden', !!D.hidden); if (D.hidden) setAttrIfChanged(h, 'data-ag-cs-blur-p', '1'); else syncEffBlurCss(h); });
     safe(() => wp('SnowEnhancer')?.syncState?.());
     if (D.hidden) return cPoll();
     if (hasFoc()) clearWinBlur();

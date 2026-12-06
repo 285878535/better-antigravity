@@ -337,7 +337,20 @@
 
     var destroyed = false, active = false;
     var instances = new Map();
-    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null, nextBindGen = 1, routeEpoch = 0;
+    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null, nextBindGen = 1, routeEpoch = 0, lastRouteUrl = '';
+    function readRouteUrl() {
+      var loc = safeLocation(win, doc);
+      return loc ? (loc.pathname + loc.search + loc.hash) : '';
+    }
+    function syncUrlEpoch() {
+      var curUrl = readRouteUrl();
+      if (curUrl !== lastRouteUrl) {
+        lastRouteUrl = curUrl;
+        routeEpoch += 1;
+        return true;
+      }
+      return false;
+    }
 
     var cfgOn = function (c) { return Boolean(c && (c.composerDrafts === 'on' || c.composerDrafts === true)); };
     function track(bucket, el, type, handler, capture) {
@@ -522,22 +535,31 @@
 
     function refreshTargets() {
       if (destroyed || !active) return;
+      syncUrlEpoch();
       var pairs = findComposers(doc);
       var nextMap = new Map();
       for (var i = 0; i < pairs.length; i++) {
         var sk = resolveDraftScopeKey(doc, win, pairs[i].rootEl, pairs[i].editor, pairs.length);
         if (sk) nextMap.set(pairs[i].editor, { rootEl: pairs[i].rootEl, scopeKey: sk });
       }
+      var scopeChanged = false;
       instances.forEach(function (inst, ed) {
         var next = nextMap.get(ed);
         if (!next || next.scopeKey !== inst.boundScopeKey || ed.isConnected === false) {
+          if (next && next.scopeKey !== inst.boundScopeKey) scopeChanged = true;
           unbindInstance(inst, true);
         } else {
           inst.rootEl = next.rootEl;
         }
       });
+      if (scopeChanged) routeEpoch += 1;
       nextMap.forEach(function (info, ed) {
-        if (!instances.has(ed)) mountInstance(info.rootEl, ed, info.scopeKey);
+        var existing = instances.get(ed);
+        if (!existing) {
+          mountInstance(info.rootEl, ed, info.scopeKey);
+        } else if (existing.boundScopeKey && existing.loadState === 'idle' && !existing.dirty && !existing.isApplying && isEmptyText(readEditorPlainText(ed))) {
+          loadInstanceDraft(existing);
+        }
       });
     }
 
@@ -549,13 +571,17 @@
       try { if (doc.visibilityState === 'hidden' || doc.hidden === true) flushAllDirty(); } catch {}
     }
 
-    function onRouteChange() {
-      routeEpoch += 1;
+    function scheduleDomRefresh() {
       CT(routeTimer);
       routeTimer = T(function () {
         routeTimer = 0;
         if (!destroyed && active) refreshTargets();
       }, 30);
+    }
+
+    function onRouteChange() {
+      syncUrlEpoch();
+      scheduleDomRefresh();
     }
 
     function patchHistory() {
@@ -602,7 +628,7 @@
       var bus = (win && (win.__agPrismDomBus || win.__agDomBus)) || G.__agPrismDomBus || null;
       if (bus && isFn(bus.subscribe)) {
         try {
-          domBusUnsub = bus.subscribe('composer-drafts-dom', function () { onRouteChange(); }, {
+          domBusUnsub = bus.subscribe('composer-drafts-dom', function () { scheduleDomRefresh(); }, {
             doc: doc, win: win, priority: 'low', throttleMs: 120, ignoreEditor: true,
             observeOptions: { childList: true, subtree: true },
           });
@@ -612,7 +638,7 @@
       var MO = (win && win.MutationObserver) || G.MutationObserver || null;
       if (!MO) return;
       try {
-        mo = new MO(function () { onRouteChange(); });
+        mo = new MO(function () { scheduleDomRefresh(); });
         mo.observe((doc.documentElement || doc.body), { childList: true, subtree: true });
         domBusUnsub = function () { try { mo && mo.disconnect(); } catch {}; mo = null; };
       } catch { mo = null; }
@@ -633,6 +659,7 @@
 
     function start() {
       active = true;
+      lastRouteUrl = readRouteUrl();
       track(globalCleanups, win, 'pagehide', flushAllDirty);
       track(globalCleanups, win, 'beforeunload', flushAllDirty);
       track(globalCleanups, doc, 'visibilitychange', onVisibility);

@@ -7875,7 +7875,7 @@ test('v1.0.8-beta perf-dom-bg: 3D hit-layer pointer isolation, event bubble fire
     ['home-ripple-host.js', "const PP_OPEN = 'data-ag-pp-open'"],
     ['style.css', 'html[data-ag-cs-style][data-ag-cs-blur-p="1"]'],
     ['ui-runtime.js', 'const curPm = () => normPerfMode(cfg.performanceMode);'],
-    ['ui-runtime.js', "tA(h, 'data-ag-cs-blur-p', curPm() === 'performance' && (ha(h, BLUR_ATTR) || ha(h, 'data-ag-pp-open')))"],
+    ['ui-runtime.js', "tA(h, 'data-ag-cs-blur-p', effPm() === 'performance' && (ha(h, BLUR_ATTR) || ha(h, 'data-ag-pp-open')))"],
   ];
   for (const [relFile, needle] of checkSleepFiles) {
     const content = fs.readFileSync(path.join(ROOT_DIR, relFile), 'utf8');

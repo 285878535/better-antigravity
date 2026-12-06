@@ -1260,7 +1260,7 @@ test('perf guard 20: Host Turbo alert.css dedup+restore, async img, hidden sidec
   const uiSrcPre = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
   assert.match(
     uiSrcPre,
-    /tA\(h,\s*'data-ag-cs-blur-p',\s*(?:normPerfMode\(cfg\.performanceMode\)|curPm\(\))\s*===\s*'performance'\s*&&\s*\(ha\(h,\s*BLUR_ATTR\)\s*\|\|\s*ha\(h,\s*'data-ag-pp-open'\)\)\)/,
+    /tA\(h,\s*'data-ag-cs-blur-p',\s*(?:normPerfMode\(cfg\.performanceMode\)|curPm\(\)|effPm\(\))\s*===\s*'performance'\s*&&\s*\(ha\(h,\s*BLUR_ATTR\)\s*\|\|\s*ha\(h,\s*'data-ag-pp-open'\)\)\)/,
     'ui-runtime.js must gate data-ag-cs-blur-p strictly to performance/eco modes for window-blur & pp-open so default mode stays alive'
   );
   assert.ok(
