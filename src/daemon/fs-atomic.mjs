@@ -12,6 +12,8 @@ import {
   isPathWithinRoot,
   hasSymlinkSegment,
   canonicalRealpathSync,
+  matchesDarwinSystemRootTarget,
+  isDarwinSystemRootSymlink,
 } from '../utils/fs-atomic.cjs';
 
 export {
@@ -27,4 +29,6 @@ export {
   isPathWithinRoot,
   hasSymlinkSegment,
   canonicalRealpathSync,
+  matchesDarwinSystemRootTarget,
+  isDarwinSystemRootSymlink,
 };

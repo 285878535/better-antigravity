@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.url ? path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')) : '.');
 const REPO_ROOT = path.resolve(ROOT, '..');
-const { handleSnapshotAndResetAction } = await import('../src/daemon/prism-dock-reset.mjs');
+const { handleSnapshotAndResetAction, assertExportAncestorsNoSymlink } = await import('../src/daemon/prism-dock-reset.mjs');
 
 function makeTmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -281,4 +281,75 @@ test('3. dock-tab-system UI copies clipboard + shows exportedPath toast, shows r
   assert.equal(toasts.length, 2, 'failed export must NOT push success toast');
   assert.equal(errors.length, 1);
   assert.equal(errors[0].code, 'config_write_failed');
+});
+
+test('4. assertExportAncestorsNoSymlink exempts verified Darwin /var & /tmp ancestors only on darwin while rejecting user & non-darwin symlinks', () => {
+  const makeMockFs = ({ links = new Map(), dirs = new Set() } = {}) => ({
+    lstatSync(p) {
+      if (links.has(p)) return { isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false };
+      if (dirs.has(p)) return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
+      const err = new Error(`ENOENT: ${p}`);
+      err.code = 'ENOENT';
+      throw err;
+    },
+    readlinkSync(p) {
+      if (links.has(p)) return links.get(p);
+      throw new Error(`EINVAL: ${p}`);
+    },
+  });
+
+  const macFs = makeMockFs({
+    links: new Map([
+      ['/var', 'private/var'],
+      ['/tmp', '/private/tmp'],
+      ['/var/folders/xx/Downloads', '/attacker/dl'],
+      ['/var/folders/xx/backups', '/attacker/backups'],
+    ]),
+    dirs: new Set(['/var/folders', '/var/folders/xx', '/var/folders/xx/base', '/var/folders/xx/base/backups', '/var/folders/xx/base/backups/exports', '/tmp/prism-export']),
+  });
+
+  assert.doesNotThrow(() => assertExportAncestorsNoSymlink('/var/folders/xx/base/backups/exports', { platform: 'darwin', fsImpl: macFs }));
+  assert.doesNotThrow(() => assertExportAncestorsNoSymlink('/tmp/prism-export', { platform: 'darwin', fsImpl: macFs }));
+
+  assert.throws(
+    () => assertExportAncestorsNoSymlink('/var/folders/xx/Downloads', { platform: 'darwin', fsImpl: macFs }),
+    /Refusing symbolic link export ancestor directory: \/var\/folders\/xx\/Downloads/
+  );
+  assert.throws(
+    () => assertExportAncestorsNoSymlink('/var/folders/xx/backups/exports', { platform: 'darwin', fsImpl: macFs }),
+    /Refusing symbolic link export ancestor directory: \/var\/folders\/xx\/backups/
+  );
+
+  const spoofFs = makeMockFs({
+    links: new Map([['/var', '/attacker/var']]),
+    dirs: new Set(['/var/folders', '/var/folders/xx']),
+  });
+  assert.throws(
+    () => assertExportAncestorsNoSymlink('/var/folders/xx', { platform: 'darwin', fsImpl: spoofFs }),
+    /Refusing symbolic link export ancestor directory: \/var/
+  );
+
+  assert.throws(
+    () => assertExportAncestorsNoSymlink('/var/folders/xx/base/backups/exports', { platform: 'linux', fsImpl: macFs }),
+    /Refusing symbolic link export ancestor directory: \/var/
+  );
+  assert.throws(
+    () => assertExportAncestorsNoSymlink('/tmp/prism-export', { platform: 'linux', fsImpl: macFs }),
+    /Refusing symbolic link export ancestor directory: \/tmp/
+  );
+
+  const winVarFs = makeMockFs({
+    links: new Map([
+      [path.resolve('/var'), 'private/var'],
+      [path.resolve('/tmp'), '/private/tmp'],
+    ]),
+  });
+  assert.throws(
+    () => assertExportAncestorsNoSymlink(path.resolve('/var/folders/xx/base/backups/exports'), { platform: 'win32', fsImpl: winVarFs }),
+    /Refusing symbolic link export ancestor directory:/
+  );
+  assert.throws(
+    () => assertExportAncestorsNoSymlink(path.resolve('/tmp/prism-export'), { platform: 'win32', fsImpl: winVarFs }),
+    /Refusing symbolic link export ancestor directory:/
+  );
 });

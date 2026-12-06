@@ -2501,7 +2501,8 @@ namespace AgyClaudeStyle
                     if (eNode) psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
                     Process started = Process.Start(psi); if (started == null) continue;
                     bool exitedEarly = false;
-                    for (int i = 0; i < 25; i++) {
+                    var sw = Stopwatch.StartNew();
+                    while (sw.ElapsedMilliseconds < 9000) {
                         if (IsNativeDaemonAlive(pluginDir)) { if (log != null) log(InstallerI18n.TrFormat("[✓] 已拉起原生五通道 Sidecar Daemon ({0})", "[✓] Started native 5-channel Sidecar Daemon ({0})", eNode ? "ELECTRON_RUN_AS_NODE=1" : "node")); return true; }
                         try { if (started.HasExited) { exitedEarly = true; break; } } catch { }
                         Thread.Sleep(120);

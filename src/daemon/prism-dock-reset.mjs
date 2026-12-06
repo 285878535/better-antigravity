@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { assertNotSymlinkSync, hasSymlinkSegment, writeFileAtomicSync } from './fs-atomic.mjs';
+import { assertNotSymlinkSync, hasSymlinkSegment, isDarwinSystemRootSymlink, writeFileAtomicSync } from './fs-atomic.mjs';
 import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
 
 const require = createRequire(import.meta.url);
@@ -18,6 +18,36 @@ const {
 const RESET_SNAPSHOTS = new Map();
 const SENSITIVE_KEY = /(?:key|token|secret|password|auth)/i;
 const isObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+export function assertExportAncestorsNoSymlink(targetDir, { platform = process.platform, fsImpl = fs } = {}) {
+  const raw = String(targetDir || '');
+  const pathImpl = platform !== 'win32' && process.platform === 'win32' && raw.startsWith('/') ? path.posix : path;
+  const resolved = pathImpl.resolve(raw);
+  const root = pathImpl.parse(resolved).root;
+  let cur = resolved;
+  while (cur && cur !== root) {
+    if (isDarwinSystemRootSymlink(cur, { platform, fsImpl })) {
+      const parent = pathImpl.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+      continue;
+    }
+    if (fsImpl === fs) {
+      assertNotSymlinkSync(cur, 'export ancestor directory');
+    } else {
+      try {
+        if (fsImpl.lstatSync(cur).isSymbolicLink()) {
+          throw new Error(`Refusing symbolic link export ancestor directory: ${cur}`);
+        }
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+    }
+    const parent = pathImpl.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
 
 export const validPreference = (key, value) => !SENSITIVE_KEY.test(key) && validateConfigEntry(key, value);
 
@@ -162,17 +192,7 @@ export async function handleSnapshotAndResetAction(action, payload, env, hooks =
         process.env.NODE_ENV === 'test' ||
         (Array.isArray(process.execArgv) && process.execArgv.some((a) => a === '--test' || a.startsWith('--test-')))
       );
-      const assertNoAncestorSymlink = (targetDir) => {
-        const resolved = path.resolve(targetDir);
-        const root = path.parse(resolved).root;
-        let cur = resolved;
-        while (cur && cur !== root) {
-          assertNotSymlinkSync(cur, 'export ancestor directory');
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
-        }
-      };
+      const assertNoAncestorSymlink = (targetDir) => assertExportAncestorsNoSymlink(targetDir);
       const tryAtomicExport = (dirPath, rootCheckDir, ensureDir) => {
         const resolvedDir = path.resolve(dirPath);
         assertNoAncestorSymlink(resolvedDir);

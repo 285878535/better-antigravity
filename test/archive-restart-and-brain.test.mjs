@@ -24,6 +24,7 @@ import {
 import {
   scanBrainStorageAsync,
   clearBrainScanCache,
+  assertChainNoSymlinkSync,
   safeMoveBrainDirSync,
   computeMemoryPressureReport,
 } from '../sidecars/daemon/brain-archive.mjs';
@@ -1348,4 +1349,97 @@ test('HOST_EXIT_TIMEOUT empty-desktop rescue relaunches host only when Antigravi
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('hasSymlinkInChainSync and assertChainNoSymlinkSync exempt verified Darwin /var & /tmp symlinks only on darwin', () => {
+  const { hasSymlinkInChainSync } = require('../src/platform/run-in-bg-recovery.cjs');
+  const makeMockFs = ({ links = new Map(), dirs = new Set(), files = new Set(), throwReadlink = new Set() } = {}) => ({
+    lstatSync(p) {
+      if (links.has(p)) return { isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false };
+      if (dirs.has(p)) return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
+      if (files.has(p)) return { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true };
+      const err = new Error(`ENOENT: ${p}`);
+      err.code = 'ENOENT';
+      throw err;
+    },
+    readlinkSync(p) {
+      if (throwReadlink.has(p)) throw new Error(`EINVAL: ${p}`);
+      if (links.has(p)) return links.get(p);
+      throw new Error(`EINVAL: ${p}`);
+    },
+  });
+
+  const darwinFs = makeMockFs({
+    links: new Map([
+      ['/var', 'private/var'],
+      ['/tmp', '/private/tmp'],
+      ['/var/folders/user-evil-link', '/etc'],
+      ['/tmp/user-evil-link', '/etc'],
+    ]),
+    dirs: new Set(['/var/folders', '/var/folders/xx', '/tmp/prism']),
+    files: new Set(['/var/folders/xx/app_storage.json', '/tmp/prism/.pending-restore-run-in-bg.json']),
+  });
+
+  // 1) Verified Darwin system root /var & /tmp allowed on darwin (both relative and absolute private/* targets)
+  assert.equal(hasSymlinkInChainSync('/var/folders/xx/app_storage.json', { platform: 'darwin', fsImpl: darwinFs }), false);
+  assert.equal(hasSymlinkInChainSync('/tmp/prism/.pending-restore-run-in-bg.json', { platform: 'darwin', fsImpl: darwinFs }), false);
+  assert.doesNotThrow(() => assertChainNoSymlinkSync('/var/folders/xx/brain/id1', 'brain source', { platform: 'darwin', fsImpl: darwinFs }));
+  assert.doesNotThrow(() => assertChainNoSymlinkSync('/tmp/prism/brain/id1', 'brain destination', { platform: 'darwin', fsImpl: darwinFs }));
+
+  const absVarFs = makeMockFs({
+    links: new Map([['/var', '/private/var'], ['/tmp', 'private/tmp']]),
+    dirs: new Set(['/var/folders', '/tmp/sub']),
+  });
+  assert.equal(hasSymlinkInChainSync('/var/folders/file.json', { platform: 'darwin', fsImpl: absVarFs }), false);
+  assert.equal(hasSymlinkInChainSync('/tmp/sub/file.json', { platform: 'darwin', fsImpl: absVarFs }), false);
+
+  // 2) Nested non-system user symlinks under /var/folders or /tmp MUST still be rejected on darwin
+  assert.equal(hasSymlinkInChainSync('/var/folders/user-evil-link/app_storage.json', { platform: 'darwin', fsImpl: darwinFs }), true);
+  assert.equal(hasSymlinkInChainSync('/tmp/user-evil-link/marker.json', { platform: 'darwin', fsImpl: darwinFs }), true);
+  assert.throws(
+    () => assertChainNoSymlinkSync('/var/folders/user-evil-link/id1', 'brain source', { platform: 'darwin', fsImpl: darwinFs }),
+    /Refusing symlink in brain source: \/var\/folders\/user-evil-link/
+  );
+
+  // 3) Spoofed /var or /tmp target or readlink failure MUST be rejected even on darwin
+  const spoofFs = makeMockFs({
+    links: new Map([['/var', '/attacker/var'], ['/tmp', '/attacker/tmp']]),
+    dirs: new Set(['/var/folders', '/tmp/prism']),
+  });
+  assert.equal(hasSymlinkInChainSync('/var/folders/file.json', { platform: 'darwin', fsImpl: spoofFs }), true);
+  assert.equal(hasSymlinkInChainSync('/tmp/prism/file.json', { platform: 'darwin', fsImpl: spoofFs }), true);
+  assert.throws(() => assertChainNoSymlinkSync('/var/folders/id1', 'brain source', { platform: 'darwin', fsImpl: spoofFs }), /Refusing symlink/);
+
+  const brokenReadlinkFs = makeMockFs({
+    links: new Map([['/var', 'private/var']]),
+    throwReadlink: new Set(['/var']),
+  });
+  assert.equal(hasSymlinkInChainSync('/var/folders/file.json', { platform: 'darwin', fsImpl: brokenReadlinkFs }), true);
+
+  // 4) Windows & Linux MUST NEVER exempt /var or /tmp symlinks
+  const { isDarwinSystemRootSymlink } = require('../src/utils/fs-atomic.cjs');
+  assert.equal(isDarwinSystemRootSymlink('/var', { platform: 'win32', fsImpl: darwinFs }), false);
+  assert.equal(isDarwinSystemRootSymlink('/var', { platform: 'linux', fsImpl: darwinFs }), false);
+  assert.equal(isDarwinSystemRootSymlink('/tmp', { platform: 'win32', fsImpl: darwinFs }), false);
+  assert.equal(isDarwinSystemRootSymlink('/tmp', { platform: 'linux', fsImpl: darwinFs }), false);
+
+  assert.equal(hasSymlinkInChainSync('/var/folders/xx/app_storage.json', { platform: 'linux', fsImpl: darwinFs }), true);
+  assert.equal(hasSymlinkInChainSync('/tmp/prism/.pending-restore-run-in-bg.json', { platform: 'linux', fsImpl: darwinFs }), true);
+  assert.throws(
+    () => assertChainNoSymlinkSync('/var/folders/xx/id1', 'brain source', { platform: 'linux', fsImpl: darwinFs }),
+    /Refusing symlink in brain source: \/var/
+  );
+
+  const winVarFs = makeMockFs({
+    links: new Map([
+      [path.resolve('/var'), 'private/var'],
+      [path.resolve('/tmp'), '/private/tmp'],
+    ]),
+  });
+  assert.equal(hasSymlinkInChainSync(path.resolve('/var/folders/xx/app_storage.json'), { platform: 'win32', fsImpl: winVarFs }), true);
+  assert.equal(hasSymlinkInChainSync(path.resolve('/tmp/prism/.pending-restore-run-in-bg.json'), { platform: 'win32', fsImpl: winVarFs }), true);
+  assert.throws(
+    () => assertChainNoSymlinkSync(path.resolve('/var/folders/xx/id1'), 'brain source', { platform: 'win32', fsImpl: winVarFs }),
+    /Refusing symlink in brain source:/
+  );
 });

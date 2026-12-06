@@ -72,9 +72,11 @@ function createTestTlsPair(dnsNames = ['api.github.com', 'github.com', 'objects.
       derSeq(derOid([0x55, 0x1d, 0x11]), derOctet(derSeq(...sanEntries)))
     )
   );
+  const serialBytes = crypto.randomBytes(8);
+  serialBytes[0] = (serialBytes[0] & 0x7f) || 0x01;
   const tbs = derSeq(
     derTag(0xa0, derInt(2)),
-    derInt(crypto.randomBytes(8).map((b, i) => (i === 0 ? b & 0x7f : b))),
+    derInt(serialBytes),
     algId,
     name,
     validity,

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDarwinSystemRootSymlink } from '../../src/utils/fs-atomic.cjs';
 
 const GUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -205,16 +206,19 @@ export async function scanBrainStorageAsync(brainDir, { concurrency = 8, budgetM
   return result;
 }
 
-function assertChainNoSymlinkSync(targetPath, label = 'path') {
-  const resolved = path.resolve(targetPath);
-  const parsed = path.parse(resolved);
+export function assertChainNoSymlinkSync(targetPath, label = 'path', { fsImpl = fs, platform = process.platform } = {}) {
+  const raw = String(targetPath || '');
+  const pathImpl = platform !== 'win32' && process.platform === 'win32' && raw.startsWith('/') ? path.posix : path;
+  const resolved = pathImpl.resolve(raw);
+  const parsed = pathImpl.parse(resolved);
   const parts = resolved.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
   let cur = parsed.root;
   for (const part of parts) {
-    cur = path.join(cur, part);
+    cur = pathImpl.join(cur, part);
     try {
-      const st = fs.lstatSync(cur);
+      const st = fsImpl.lstatSync(cur);
       if (st.isSymbolicLink()) {
+        if (isDarwinSystemRootSymlink(cur, { platform, fsImpl })) continue;
         throw new Error(`Refusing symlink in ${label}: ${cur}`);
       }
     } catch (err) {
@@ -254,11 +258,11 @@ function copyTreeVerifiedSync(srcDir, dstDir) {
   return { copied, count: copied.length, totalBytes };
 }
 
-export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs } = {}) {
+export function safeMoveBrainDirSync(srcDir, dstDir, { fsImpl = fs, platform = process.platform } = {}) {
   const safeSrc = path.resolve(srcDir);
   const safeDst = path.resolve(dstDir);
-  assertChainNoSymlinkSync(safeSrc, 'brain source');
-  assertChainNoSymlinkSync(safeDst, 'brain destination');
+  assertChainNoSymlinkSync(safeSrc, 'brain source', { fsImpl, platform });
+  assertChainNoSymlinkSync(safeDst, 'brain destination', { fsImpl, platform });
   const srcStat = fsImpl.lstatSync(safeSrc);
   if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) throw new Error(`Invalid brain source directory: ${safeSrc}`);
   if (fsImpl.existsSync(safeDst)) throw new Error(`Destination already exists: ${safeDst}`);

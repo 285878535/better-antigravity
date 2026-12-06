@@ -4815,3 +4815,57 @@ test('System Modules DLC install routes remote ZIP when url is present and falls
   });
   assert.deepEqual({ ...localCall?.payload }, { packId: 'wallpaper-scene-engine', localBridge: true });
 });
+
+test('dock-bridges createEl isolates non-factory children as text nodes while preserving openModal external content and showToast text rendering', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const el = bridges.createEl(doc);
+
+  // 1) Strings, Errors, and untrusted plain/fake objects passed as children must become Text nodes (nodeType=3), never mounted as elements
+  const fakeInjected = { nodeType: 1, tagName: 'SCRIPT', textContent: 'alert(1)' };
+  const errObj = new Error('<img src=x onerror=alert(1)>');
+  const trustedSpan = el('span', { class: 'safe-child', text: 'SafeText' });
+  const box = el('div', { class: 'safe-box' }, '<script>xss</script>', errObj, fakeInjected, trustedSpan);
+
+  assert.equal(box.children.length, 4);
+  assert.equal(box.children[0].nodeType, 3);
+  assert.equal(box.children[0].textContent, '<script>xss</script>');
+  assert.equal(box.children[1].nodeType, 3);
+  assert.ok(box.children[1].textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(box.children[2].nodeType, 3);
+  assert.equal(box.children[3], trustedSpan);
+  assert.equal(box.children[3].textContent, 'SafeText');
+
+  // 2) openModal mounts external o.content DOM node and safely renders title/actions via textContent
+  const modalLayer = doc.createElement('div');
+  const extContent = doc.createElement('section');
+  extContent.className = 'ext-content';
+  extContent.textContent = 'ExternalBody';
+  const modalP = bridges.openModal(modalLayer, {
+    title: '<svg onload=alert(1)>',
+    content: extContent,
+    confirmText: 'OK',
+    cancelText: 'Cancel',
+  }, { doc, win: sandbox, el, state: { lang: 'en' } });
+  const card = modalLayer.querySelector('.dock-modal-card');
+  assert.ok(card);
+  assert.equal(card.querySelector('.dock-modal-title').textContent, '<svg onload=alert(1)>');
+  assert.equal(card.querySelector('.ext-content'), extContent);
+  modalP.close();
+
+  // 3) showToast renders exception/HTML strings strictly via textContent
+  const toastLayer = doc.createElement('div');
+  const timers = new Set();
+  const toastEl = bridges.showToast(
+    toastLayer,
+    '<b>boom</b>',
+    { tone: 'error', durationMs: 2000, actions: [{ label: '<i>Retry</i>' }] },
+    { doc, win: sandbox, el, toastTimers: timers, t: bridges.createTranslator({ lang: 'en' }) }
+  );
+  assert.equal(toastEl.querySelector('.dock-toast-msg').textContent, '<b>boom</b>');
+  assert.equal(toastEl.querySelector('.dock-toast-btn').textContent, '<i>Retry</i>');
+  toastEl.dismiss();
+});

@@ -31,10 +31,19 @@ function mkTr(st,o={}){
 }
 const gT=(c,s,doc,win)=>Fn(c?.t)?c.t:mkTr(s||{},{doc,win});
 const DP=new Set('value checked disabled selected hidden type placeholder title'.split(' ')),BA=new Set('disabled hidden checked'.split(' '));
+const SAFE_EL=new WeakMap();
 function cEl(doc){
-  const ap=(p,c,d)=>{if(c==null||typeof c==='boolean')return;if(Array.isArray(c)){for(const x of c)ap(p,x,d);return;}if(typeof c==='string'||typeof c!=='object'||c instanceof Error||isEr(c)){p.appendChild(d.createTextNode(String(c)));return;}if(typeof c!=='string'&&!(c instanceof Error)&&(typeof Node==='function'?c instanceof Node:(Number.isInteger(c.nodeType)&&(c.nodeType===1||c.nodeType===3||c.nodeType===11)&&(typeof c.nodeName==='string'||typeof c.tagName==='string'))))p.appendChild(c);else p.appendChild(d.createTextNode(String(c)));};
+  const apText=(p,v,d)=>{if(Fn(d?.createTextNode))p.appendChild(d.createTextNode(String(v)));else p.textContent=(p.textContent||'')+String(v);};
+  const ap=(p,c,d)=>{
+    if(c==null||typeof c==='boolean')return;
+    if(Array.isArray(c)){for(let i=0;i<c.length;i++)ap(p,c[i],d);return;}
+    const safeNode=O(c)&&!isEr(c)?SAFE_EL.get(c):null;
+    if(safeNode){p.appendChild(safeNode);return;}
+    apText(p,c,d);
+  };
   return function el(tg,at,...ch){
     const d=dD(doc),n=d.createElement(tg);
+    if(O(n))SAFE_EL.set(n,n);
     if(O(at))for(const[k,v]of Object.entries(at)){
       if(v==null||v===false)continue;
       if(k==='class'||k==='className')n.className=String(v);
@@ -96,20 +105,22 @@ function opM(a,b,c={}){
     let card;
     if(Fn(raw)){card=e('div',{class:'dock-modal-card',role:'dialog','aria-modal':'true',tabindex:'-1'});try{raw(card,cls);}catch(er){sE(er);card.appendChild(eb);}}
     else{
-      const bd0=isDomNode(o.content)?o.content:e('div',{class:'dock-modal-body'},String(o.body||'')),ar=e('div',{class:'dock-modal-actions'});
+      const bd0=isDomNode(o.content)?o.content:e('div',{class:'dock-modal-body',text:String(o.body||'')}),ar=e('div',{class:'dock-modal-actions'});
       if(Array.isArray(o.actions)&&o.actions.length){
         const ab=[],sd=(f)=>{for(const x of ab)x.disabled=f;};
         for(const ac of o.actions)if(O(ac)){
           const v=ac.variant||ac.tone||(ac.danger?'danger':ac.primary?'primary':'');
-          const bt=e('button',{type:'button',class:v?`dock-btn is-${v}`:'dock-btn',onClick:async()=>{if(dn||bs)return;if(!Fn(ac.onClick)){const p=v==='primary'||v==='danger';fin(p,!p);return;}bs=1;sd(true);cE();try{if(await ac.onClick(cls)===false)return;}catch(er){if(!dn&&isCur())sE(er);}finally{bs=0;if(!dn)sd(false);}}},String(ac.label||''));
+          const bt=e('button',{type:'button',class:v?`dock-btn is-${v}`:'dock-btn',text:String(ac.label||''),onClick:async()=>{if(dn||bs)return;if(!Fn(ac.onClick)){const p=v==='primary'||v==='danger';fin(p,!p);return;}bs=1;sd(true);cE();try{if(await ac.onClick(cls)===false)return;}catch(er){if(!dn&&isCur())sE(er);}finally{bs=0;if(!dn)sd(false);}}});
           ab.push(bt);ar.appendChild(bt);
         }
       }else{
-        if(!o.hideCancel)ar.appendChild(e('button',{type:'button',class:'dock-btn',onClick:tryCan},o.cancelText||t('confirmCancel')));
-        const okB=e('button',{type:'button',class:o.danger?'dock-btn is-danger':'dock-btn is-primary',onClick:async()=>{if(dn||bs)return;if(!Fn(o.onConfirm))return fin(true,false);bs=1;cE();okB.disabled=true;try{const r=await o.onConfirm(cls);if(dn||!isCur())return;if(r===false){bs=0;okB.disabled=false;return;}fin(true,false);}catch(er){bs=0;if(dn||!isCur())return;okB.disabled=false;sE(er);}}},o.confirmText||t('confirmOk'));
+        if(!o.hideCancel)ar.appendChild(e('button',{type:'button',class:'dock-btn',text:o.cancelText||t('confirmCancel'),onClick:tryCan}));
+        const okB=e('button',{type:'button',class:o.danger?'dock-btn is-danger':'dock-btn is-primary',text:o.confirmText||t('confirmOk'),onClick:async()=>{if(dn||bs)return;if(!Fn(o.onConfirm))return fin(true,false);bs=1;cE();okB.disabled=true;try{const r=await o.onConfirm(cls);if(dn||!isCur())return;if(r===false){bs=0;okB.disabled=false;return;}fin(true,false);}catch(er){bs=0;if(dn||!isCur())return;okB.disabled=false;sE(er);}}});
         ar.appendChild(okB);
       }
-      card=e('div',{class:'dock-modal-card',role:'dialog','aria-modal':'true',tabindex:'-1'},o.title?e('h3',{class:'dock-modal-title'},String(o.title)):null,bd0,eb,ar);
+      card=e('div',{class:'dock-modal-card',role:'dialog','aria-modal':'true',tabindex:'-1'});
+      if(o.title)card.appendChild(e('h3',{class:'dock-modal-title',text:String(o.title)}));
+      card.appendChild(bd0);card.appendChild(eb);card.appendChild(ar);
     }
     const bd=e('div',{class:'dock-modal-backdrop',onClick:(ev)=>{if(ev.target===bd)tryCan();}},card);
     if(dn||!isCur())return;
@@ -128,9 +139,9 @@ function sTst(a,m,to='info',h={}){
   const off=()=>{if(dead)return;dead=1;cTd();try{it.remove();}catch{}};
   const arm=(ms)=>{if(dead||c.isDestroyed?.())return;cTd();st=Date.now();rem=Math.max(600,ms);tid=setTimeout(()=>{c.toastTimers?.delete?.(tid);tid=0;off();},rem);c.toastTimers?.add?.(tid);};
   const ps=()=>{if(dead||!tid)return;cTd();rem=Math.max(800,rem-(Date.now()-st));},rs=()=>{if(!dead&&!tid)arm(rem);};
-  const cl=gT(c,c.state,doc,c.win)('actClose','Close'),ks=[e('span',{class:'dock-toast-msg'},String(tx||''))];
-  if(ac.length)ks.push(e('span',{class:'dock-toast-actions'},ac.map((x)=>e('button',{type:'button',class:x.primary?'dock-toast-btn is-primary':'dock-toast-btn',onClick:async(ev)=>{ev?.stopPropagation?.();if(!Fn(x.onClick)){off();return;}ps();try{if(await x.onClick(off)!==false)off();else rs();}catch{off();}}},String(x.label||'')))));
-  ks.push(e('button',{type:'button',class:'dock-toast-close',title:cl,'aria-label':cl,'data-toast-dismiss':'1',onClick:(ev)=>{ev?.stopPropagation?.();off();}},'\u00d7'));
+  const cl=gT(c,c.state,doc,c.win)('actClose','Close'),ks=[e('span',{class:'dock-toast-msg',text:String(tx||'')})];
+  if(ac.length)ks.push(e('span',{class:'dock-toast-actions'},ac.map((x)=>e('button',{type:'button',class:x.primary?'dock-toast-btn is-primary':'dock-toast-btn',text:String(x.label||''),onClick:async(ev)=>{ev?.stopPropagation?.();if(!Fn(x.onClick)){off();return;}ps();try{if(await x.onClick(off)!==false)off();else rs();}catch{off();}}}))));
+  ks.push(e('button',{type:'button',class:'dock-toast-close',text:'\u00d7',title:cl,'aria-label':cl,'data-toast-dismiss':'1',onClick:(ev)=>{ev?.stopPropagation?.();off();}}));
   const it=e('div',{class:'dock-toast','data-tone':String(lv||'info'),role:'status',onPointerenter:ps,onPointerleave:rs,onMouseenter:ps,onMouseleave:rs},ks);
   it.dismiss=off;ly.appendChild(it);arm(dur);return it;
 }
@@ -196,7 +207,7 @@ function bGh(a,b,c,d,e){
 function rRD(x,k,dV,oR){
   const st=x?.state||{},dv=dV!==void 0?dV:x?.defaultConfig?.[k],cur=st.config?.[k],md=cur!==void 0&&dv!==void 0&&!eqVal(cur,dv);
   const el=Fn(x?.el)?x.el:cEl(x?.doc),lb=gT(x,st)('btnResetDefault');
-  return el('button',{type:'button',class:'dock-reset-dot reset-dot-btn dock-reset-btn'+(md?' is-modified':''),hidden:!md,title:`${lb}: ${String(dv??'')}`,'aria-label':`${lb} ${k}`,'data-reset-key':k,onClick:(ev)=>{ev?.stopPropagation?.();Fn(oR)?oR(dv,k):x?.patchConfig?.({[k]:dv});}},el('span',{class:'dot-icon','aria-hidden':'true'},'\u21ba'));
+  return el('button',{type:'button',class:'dock-reset-dot reset-dot-btn dock-reset-btn'+(md?' is-modified':''),hidden:!md,title:`${lb}: ${String(dv??'')}`,'aria-label':`${lb} ${k}`,'data-reset-key':k,onClick:(ev)=>{ev?.stopPropagation?.();Fn(oR)?oR(dv,k):x?.patchConfig?.({[k]:dv});}},el('span',{class:'dot-icon','aria-hidden':'true',text:'\u21ba'}));
 }
 function rHT(d){
   const h=d?.documentElement;for(const k of['data-ag-cs-theme','data-theme','data-ag-cs-theme-override']){const v=h?.getAttribute?.(k);if(v==='light'||v==='dark')return v;}

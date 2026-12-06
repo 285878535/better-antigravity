@@ -63,6 +63,22 @@ function sanitizeGitRemoteUrl(rawUrl) {
   return s.replace(/\/\/[^/\s:@]+:[^/\s@]+@/, '//');
 }
 
+function matchesDarwinSystemRootTarget(curPath, linkTarget) {
+  return (
+    (curPath === '/var' && (linkTarget === 'private/var' || linkTarget === '/private/var')) ||
+    (curPath === '/tmp' && (linkTarget === 'private/tmp' || linkTarget === '/private/tmp'))
+  );
+}
+
+function isDarwinSystemRootSymlink(curPath, { platform = process.platform, fsImpl = fs } = {}) {
+  if (platform !== 'darwin' || (curPath !== '/var' && curPath !== '/tmp')) return false;
+  try {
+    return matchesDarwinSystemRootTarget(curPath, fsImpl.readlinkSync(curPath));
+  } catch {
+    return false;
+  }
+}
+
 function assertNotSymlinkSync(targetPath, label = 'path') {
   try {
     const st = fs.lstatSync(targetPath);
@@ -227,6 +243,8 @@ module.exports = {
   serializeJsonForEval,
   formatJsonArgForEval,
   sanitizeGitRemoteUrl,
+  matchesDarwinSystemRootTarget,
+  isDarwinSystemRootSymlink,
   assertNotSymlinkSync,
   writeFileAtomicSync,
   assertNotSymlinkAsync,
