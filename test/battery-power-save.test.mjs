@@ -367,6 +367,22 @@ test('Ch1 runtime integration: batterySaver=on transients never mutate config, s
     assert.equal(env.docEl.getAttribute('data-ag-cs-perf-mode'), 'performance');
     assert.equal(env.docEl.getAttribute('data-ag-cs-motion'), 'off');
 
+    // data-ag-pp-open during batterySaver must trigger data-ag-cs-blur-p="1" via syncEffBlurCss
+    env.docEl.setAttribute('data-ag-pp-open', '1');
+    sb.__agPrism.refreshConfig(userCfg);
+    assert.equal(env.docEl.getAttribute('data-ag-cs-blur-p'), '1');
+    env.docEl.removeAttribute('data-ag-pp-open');
+
+    // Ch14 effortSlider stays strictly <= 147,456 B even with max-length custom font strings
+    const ch14Expr = cdp.buildEffortSliderChannelExpression({
+      ...cdp.DEFAULT_CONFIG,
+      chatFontCustom: 'F'.repeat(160),
+      codeFontCustom: 'C'.repeat(160),
+      uiFontCustom: 'U'.repeat(160),
+      terminalFontCustom: 'T'.repeat(160),
+    });
+    assert.ok(Buffer.byteLength(ch14Expr, 'utf8') <= 147456, `Ch14 must stay <= 147,456 B with custom fonts (got ${Buffer.byteLength(ch14Expr, 'utf8')})`);
+
     // Plug AC back in -> restores ultra & balanced cleanly
     env.setCharging(true);
     assert.equal(env.docEl.hasAttribute('data-ag-cs-battery-saving'), false);

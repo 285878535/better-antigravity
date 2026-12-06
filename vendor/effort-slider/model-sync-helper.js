@@ -365,14 +365,23 @@
 
     const findUsagePopup = (trig) => {
       if (!doc) return null;
-      const valid = (node) => Boolean(
-        node && node !== panel && !node.contains?.(panel) && (!trig || !node.contains?.(trig)) &&
-        node.isConnected !== false && node.hidden !== true &&
-        getAttr(node, 'aria-hidden') !== 'true' && getAttr(node, 'data-state') !== 'closed'
-      );
+      const valid = (node) => {
+        if (!node || node === panel || node.contains?.(panel) || (trig && node.contains?.(trig))) return false;
+        if (node.isConnected === false || node.hidden === true) return false;
+        if (getAttr(node, 'aria-hidden') === 'true' || getAttr(node, 'data-state') === 'closed') return false;
+        const ownerPanel = node.closest?.('[data-testid="model-selector-panel"]');
+        if (ownerPanel && ownerPanel !== panel) return false;
+        return true;
+      };
       const ctrl = getAttr(trig, 'aria-controls') || getAttr(trig?.querySelector?.('[aria-controls]'), 'aria-controls');
       const byId = ctrl && isFn(doc.getElementById) ? doc.getElementById(ctrl) : null;
       if (valid(byId)) return byId;
+      const trigId = getAttr(trig, 'id');
+      if (trigId) {
+        for (const q of doc.querySelectorAll?.(`[aria-labelledby="${trigId}"]`) || []) {
+          if (valid(q)) return q;
+        }
+      }
       for (const q of doc.querySelectorAll?.('[data-testid="quota-progress-circle"]') || []) {
         const pop = q?.closest?.('.agy-overlay,[role="menu"],[role="dialog"],[data-side],[data-radix-popper-content-wrapper]');
         if (valid(pop)) return pop;
@@ -410,7 +419,9 @@
 
     const resolveActiveTrigger = () => (openEl && openEl.isConnected !== false ? openEl : findExpandedTrigger());
 
+    let hoverSeq = 0;
     const clearTimers = () => {
+      hoverSeq += 1;
       if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; hoverEl = null; }
       if (lateCancelTimer) { clearTimeout(lateCancelTimer); lateCancelTimer = null; }
     };
@@ -492,7 +503,7 @@
     function onDocDown(ev) {
       if (isSynthetic) return;
       const activeTrig = resolveActiveTrigger();
-      if (!activeTrig) return;
+      if (!activeTrig || activeTrig.isConnected === false || panel.isConnected === false) return reset();
       const pop = findUsagePopup(activeTrig);
       const tg = ev?.target;
       if (!tg || (!activeTrig.contains?.(tg) && !pop?.contains?.(tg))) closeUsage(activeTrig, ev, tg, inGraceWindow());
@@ -501,6 +512,7 @@
     function onDocLeave(ev) {
       if (isSynthetic) return;
       const activeTrig = resolveActiveTrigger();
+      if (activeTrig && (activeTrig.isConnected === false || panel.isConnected === false)) return reset();
       const rel = ev?.relatedTarget;
       if (activeTrig && (!rel || rel.tagName === 'IFRAME')) closeUsage(activeTrig, ev, null, inGraceWindow());
     }
@@ -508,11 +520,12 @@
     function onWinBlur(ev) {
       if (isSynthetic) return;
       const activeTrig = resolveActiveTrigger();
+      if (activeTrig && (activeTrig.isConnected === false || panel.isConnected === false)) return reset();
       if (activeTrig) closeUsage(activeTrig, ev, null, inGraceWindow());
     }
 
     const emitUsage = (trig, cx, cy, pid, ptype) => {
-      if (!trig || !panel.contains(trig)) return;
+      if (!trig || panel.isConnected === false || trig.isConnected === false || !panel.contains(trig)) return;
       if (lateCancelTimer) { clearTimeout(lateCancelTimer); lateCancelTimer = null; }
       ghostKillUntil = 0;
       hoverReady = true;
@@ -554,7 +567,8 @@
       ghostKillUntil = 0;
       hoverEl = trig;
       lastX = ev.clientX; lastY = ev.clientY; lastPid = ev.pointerId || 1; lastPtype = ev.pointerType || 'mouse';
-      hoverTimer = setTimeout(() => { hoverTimer = null; emitUsage(trig, lastX, lastY, lastPid, lastPtype); }, HOVER_DELAY_MS);
+      const seq = ++hoverSeq;
+      hoverTimer = setTimeout(() => { hoverTimer = null; if (seq === hoverSeq) emitUsage(trig, lastX, lastY, lastPid, lastPtype); }, HOVER_DELAY_MS);
     };
 
     const onOver = (ev) => {

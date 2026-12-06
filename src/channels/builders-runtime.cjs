@@ -142,7 +142,11 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const { minRuntime, codeHash } = readCompiledEffortSliderAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
 
-    const bootCfgJson = serializeJsonForEval(cfg);
+    const ch14Cfg = {
+      effortSliderModule: cfg.effortSliderModule !== undefined ? cfg.effortSliderModule : cfg.effortSlider,
+      effortMemory: cfg.effortMemory,
+    };
+    const bootCfgJson = serializeJsonForEval(ch14Cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
     return tagChannelExpressionHash(`(() => {

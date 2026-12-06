@@ -128,3 +128,18 @@ test('hiding the window releases paused compositor effects and transient styles'
   assert.equal(f.attrs.size, 0); assert.ok(f.effects.every(a => a.cancelled));
   f.controller.destroy();
 });
+
+test('batterySaver transient motion=off / battery-saving=1 suppresses and cancels sidebar WAAPI animations', async () => {
+  const f = fixture();
+  f.doc.documentElement = { getAttribute: (k) => (k === 'data-ag-cs-battery-saving' ? '1' : null) };
+  f.click(); await f.flush();
+  assert.equal(f.effects.length, 0);
+  f.doc.documentElement = { getAttribute: () => null };
+  f.click(); await f.flush();
+  assert.ok(f.effects.length > 0);
+  f.doc.documentElement = { getAttribute: (k) => (k === 'data-ag-cs-motion' ? 'off' : null) };
+  f.windowListeners.get('ag-prism-rm-change')?.();
+  assert.equal(f.attrs.size, 0);
+  assert.ok(f.effects.every(a => a.cancelled));
+  f.controller.destroy();
+});

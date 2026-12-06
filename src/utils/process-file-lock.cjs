@@ -105,8 +105,11 @@ function readLock(file) {
   const raw = fs.readFileSync(file, 'utf8');
   try {
     const owner = JSON.parse(raw);
-    return Number.isSafeInteger(owner.pid) && owner.pid > 0 ? { raw, owner } : null;
-  } catch { return null; }
+    if (Number.isSafeInteger(owner.pid) && owner.pid > 0) {
+      return { raw, owner, corrupt: false, mtimeMs: st.mtimeMs, size: st.size };
+    }
+  } catch {}
+  return { raw, owner: null, corrupt: true, mtimeMs: st.mtimeMs, size: st.size };
 }
 
 function ownerExited(pid, isOwnerAlive) {
@@ -141,19 +144,31 @@ function publish(file) {
 // Caller must validate the parent directory. Unknown/live owners remain locked.
 // Recovery is serialized per stale generation, not by an age-based global guard.
 // If a recovering process crashes, its guard can itself be recovered safely.
+const CORRUPT_GRACE_MS = 10000;
 function acquireProcessFileLock(file, depth = 0, opts = null) {
   const isOwnerAlive = typeof opts?.isOwnerAlive === 'function' ? opts.isOwnerAlive : null;
   try { return publish(file); }
   catch (err) { if (err.code !== 'EEXIST') throw err; }
   let existing;
   try { existing = readLock(file); } catch { return null; }
-  if (!existing || !ownerExited(existing.owner.pid, isOwnerAlive) || depth >= 4) return null;
-  const generation = crypto.createHash('sha256').update(existing.raw).digest('hex').slice(0, 16);
+  if (!existing || depth >= 4) return null;
+  const nowMs = Number.isFinite(opts?.nowMs) ? opts.nowMs : Date.now();
+  const corruptGraceMs = Number.isFinite(opts?.corruptGraceMs) && opts.corruptGraceMs >= 0 ? opts.corruptGraceMs : CORRUPT_GRACE_MS;
+  const canRecoverCorrupt = existing.corrupt && (nowMs - existing.mtimeMs >= corruptGraceMs);
+  if (existing.corrupt && !canRecoverCorrupt) return null;
+  if (!existing.corrupt && !ownerExited(existing.owner.pid, isOwnerAlive)) return null;
+  const genSeed = existing.corrupt ? `corrupt:${existing.size}:${Math.round(existing.mtimeMs)}` : existing.raw;
+  const generation = crypto.createHash('sha256').update(genSeed).digest('hex').slice(0, 16);
   const releaseRecovery = acquireProcessFileLock(`${file}.recover-${generation}`, depth + 1, opts);
   if (!releaseRecovery) return null;
   try {
     const current = readLock(file);
-    if (!current || current.raw !== existing.raw || !ownerExited(current.owner.pid, isOwnerAlive)) return null;
+    if (!current) return null;
+    if (existing.corrupt) {
+      if (!current.corrupt || current.mtimeMs !== existing.mtimeMs || current.size !== existing.size) return null;
+    } else if (current.corrupt || current.raw !== existing.raw || !ownerExited(current.owner.pid, isOwnerAlive)) {
+      return null;
+    }
     unlinkWithWinRetry(file);
     try { return publish(file); }
     catch (err) { if (err.code === 'EEXIST') return null; throw err; }

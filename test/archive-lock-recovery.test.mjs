@@ -107,3 +107,30 @@ test('process-file-lock gracefully handles EXDEV/ENOTSUP and transient linkSync 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('process-file-lock recovers aged abandoned corrupt lock while preserving fresh locks, and tasklist unknown preserves live Windows lock', async () => {
+  const { isArchiveOwnerProcessAlive } = await import('../sidecars/daemon/archive-lock-guard.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-lock-corrupt-'));
+  try {
+    const lock = path.join(dir, 'corrupt.lock');
+    fs.writeFileSync(lock, '');
+    const past = new Date(Date.now() - 20000);
+    fs.utimesSync(lock, past, past);
+    const release = acquireProcessFileLock(lock);
+    assert.equal(typeof release, 'function', 'Abandoned >10s empty lock must be recovered cleanly');
+    release();
+
+    // Windows tasklist timeout/error must NOT be misclassified as exited
+    assert.equal(
+      isArchiveOwnerProcessAlive(process.pid, {
+        platform: 'win32',
+        isPidAliveFn: () => true,
+        execFn: () => { throw new Error('ETIMEDOUT'); },
+      }),
+      true,
+      'tasklist failure/timeout must conservatively treat live PID as alive'
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

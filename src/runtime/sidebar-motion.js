@@ -44,13 +44,19 @@
       if (width < Math.max(rects[2].width, rects[3].width) + 32 || rects[2].width < 1) return null;
       return { nodes, rects };
     }
+    function isMotionBlocked(cfg) {
+      const rootEl = doc?.documentElement;
+      if (cfg?.motionLevel === 'off') return true;
+      if (rootEl?.getAttribute?.('data-ag-cs-motion') === 'off' || rootEl?.getAttribute?.('data-ag-cs-battery-saving') === '1') return true;
+      if (typeof win?.__agPrismReducedMotion === 'function' && win.__agPrismReducedMotion(doc, win)) return true;
+      return !cfg?.ignoreReducedMotion && Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    }
     function onClick(event) {
       if (stopped || doc.hidden) return;
       const button = event.target?.closest?.(TOGGLE);
       if (!button) { if (active) cancel(); return; }
       const cfg = getConfig();
-      if (event.defaultPrevented || event.button > 0 || cfg.motionLevel === 'off' ||
-          (!cfg.ignoreReducedMotion && win.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) { cancel(); return; }
+      if (event.defaultPrevented || event.button > 0 || isMotionBlocked(cfg)) { cancel(); return; }
       const split = button.closest(SPLIT) || doc.querySelector(SPLIT);
       let state;
       try { state = collect(split); } catch (_) { cancel(); return; }
@@ -63,7 +69,7 @@
       const finish = () => { if (token === generation) cancel(); };
       // React's discrete-event commit runs before this second microtask, before paint.
       Promise.resolve().then(() => Promise.resolve()).then(() => {
-        if (token !== generation) return;
+        if (token !== generation || stopped || isMotionBlocked(getConfig())) { if (token === generation) cancel(); return; }
         if (!split.isConnected || state.nodes.some(node => !node.isConnected)) { cancel(); return; }
         try {
           const after = measure(state.nodes);
@@ -79,7 +85,8 @@
       });
     }
     function onPointerDown(event) { if (active && event.target?.closest?.('[data-sash-handle]')) cancel(); }
-    const events = { click: onClick, pointerdown: onPointerDown, resize: cancel, visibilitychange: cancel };
+    function onReducedMotionChange() { if (active && isMotionBlocked(getConfig())) cancel(); }
+    const events = { click: onClick, pointerdown: onPointerDown, resize: cancel, visibilitychange: cancel, 'ag-prism-rm-change': onReducedMotionChange };
     for (const name in events) win?.addEventListener?.(name, events[name], true);
     return { destroy() {
       if (stopped) return;

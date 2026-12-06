@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { isPidAlive, queryWindowsProcessImageNameSync } from '../../src/daemon/pid-lock.mjs';
+import { isPidAlive, probeWindowsProcessImageNameSync, queryWindowsProcessImageNameSync } from '../../src/daemon/pid-lock.mjs';
 import { acquireProcessFileLock } from '../../src/utils/process-file-lock.cjs';
 
 export const ARCHIVE_LOCK_TTL_MS = 20 * 60 * 1000;
@@ -20,11 +20,18 @@ export function isArchiveOwnerProcessAlive(pid, opts = {}) {
   if (!aliveFn(n)) return false;
   const targetPlatform = opts.platform || process.platform;
   if (targetPlatform === 'win32') {
-    const imgName =
-      typeof opts.queryImageNameFn === 'function'
-        ? opts.queryImageNameFn(n)
-        : queryWindowsProcessImageNameSync(n, opts.execFn || execFileSync);
-    return Boolean(imgName && WIN_ARCHIVE_OWNER_PROCESS_RE.test(String(imgName).trim()));
+    if (typeof opts.queryImageNameFn === 'function') {
+      try {
+        const imgName = opts.queryImageNameFn(n);
+        return Boolean(imgName && WIN_ARCHIVE_OWNER_PROCESS_RE.test(String(imgName).trim()));
+      } catch {
+        return true;
+      }
+    }
+    const probe = probeWindowsProcessImageNameSync(n, opts.execFn || execFileSync);
+    if (probe.status === 'unknown') return true;
+    if (probe.status === 'exited') return false;
+    return WIN_ARCHIVE_OWNER_PROCESS_RE.test(String(probe.imageName || '').trim());
   }
   if (typeof opts.queryPosixCommandFn === 'function') {
     const cmd = String(opts.queryPosixCommandFn(n) || '').trim();
