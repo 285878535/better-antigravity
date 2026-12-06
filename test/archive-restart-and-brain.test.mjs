@@ -9,7 +9,9 @@ import { createRequire } from 'node:module';
 
 import * as arch from '../sidecars/daemon/conversation-archive.mjs';
 import {
+  decodeWindowsConsoleOutput,
   evaluateWindowsHostExitGateAsync,
+  evaluateWindowsHostExitGateSync,
   probeWindowsLockfileReleasedSync,
   parseCsvFields,
   isWindowlessTasklistTitle,
@@ -53,7 +55,15 @@ test('5-signal Windows host exit gate ignores windowless sidecar_sdk Antigravity
     ]);
     assert.equal(isWindowlessTasklistTitle('N/A'), true);
     assert.equal(isWindowlessTasklistTitle('暂缺'), true);
-    assert.equal(isWindowlessTasklistTitle('OleMainThreadWndName'), false);
+    assert.equal(isWindowlessTasklistTitle('暫缺'), true);
+    assert.equal(isWindowlessTasklistTitle('該当なし'), true);
+    assert.equal(isWindowlessTasklistTitle('н/д'), true);
+    assert.equal(isWindowlessTasklistTitle('OleMainThreadWndName'), true);
+    assert.equal(isWindowlessTasklistTitle('Default IME'), true);
+    assert.equal(isWindowlessTasklistTitle('MSCTFIME UI'), true);
+    assert.equal(isWindowlessTasklistTitle('GDI+ Window'), true);
+    assert.equal(isWindowlessTasklistTitle('DWM Notification Window'), true);
+    assert.equal(isWindowlessTasklistTitle('Google design theme - obsidian-prism - Antigravity'), false);
 
     // 1) All 5 signals clean (known exited hostPid, CDP ECONNREFUSED, lockfile absent, 0 LS, windowless) -> running=false
     const missingLockfile = path.join(tmpRoot, 'missing-lockfile');
@@ -206,6 +216,64 @@ test('5-signal Windows host exit gate ignores windowless sidecar_sdk Antigravity
     if (liveServer) try { liveServer.close(); } catch {}
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('Windows exit gate decodes real GBK CP936 tasklist /V bytes ("暂缺") and tolerates hidden Windows system windows', async () => {
+  const gbkZanQue = Buffer.from([0xD4, 0xDD, 0xC8, 0xB1]); // "暂缺" in CP936 / GBK
+  assert.equal(decodeWindowsConsoleOutput(gbkZanQue), '暂缺');
+
+  const linePrefix = Buffer.from('"Antigravity.exe","52001","Console","1","112,248 K","Unknown","HOST\\User","0:00:00","', 'ascii');
+  const lineSuffix = Buffer.from('"\r\n', 'ascii');
+  const gbkRow = Buffer.concat([linePrefix, gbkZanQue, lineSuffix]);
+  const hiddenRows = Buffer.from([
+    '"Antigravity.exe","52002","Console","1","115,748 K","Unknown","HOST\\User","0:00:00","OleMainThreadWndName"',
+    '"Antigravity.exe","52003","Console","1","96,000 K","Unknown","HOST\\User","0:00:00","Default IME"',
+    '"Antigravity.exe","52004","Console","1","98,000 K","Unknown","HOST\\User","0:00:00","MSCTFIME UI"',
+    '"Antigravity.exe","52005","Console","1","99,000 K","Unknown","HOST\\User","0:00:00","GDI+ Window"',
+    '"Antigravity.exe","52006","Console","1","101,000 K","Unknown","HOST\\User","0:00:00","DWM Notification Window"',
+  ].join('\r\n'), 'ascii');
+  const rawTasklistBuf = Buffer.concat([gbkRow, hiddenRows]);
+
+  let asyncEncoding = null;
+  const asyncGate = await evaluateWindowsHostExitGateAsync({
+    hostPid: 999999,
+    cdpPort: 59999,
+    lockfilePath: path.join(os.tmpdir(), `nonexistent-lock-${process.pid}`),
+    execAsync: async (_bin, _args, opts) => {
+      asyncEncoding = opts?.encoding;
+      return rawTasklistBuf;
+    },
+    killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+    probeCdpPortFn: async () => ({ status: 'refused' }),
+    probeLockfileFn: () => ({ released: true, existed: false, status: 'absent' }),
+  });
+
+  assert.equal(asyncEncoding, 'buffer');
+  assert.equal(asyncGate.running, false);
+  assert.equal(asyncGate.blockers.length, 0);
+  assert.equal(asyncGate.ignoredSidecars.length, 6);
+  const decodedRow = asyncGate.ignoredSidecars.find((s) => s.pid === 52001);
+  assert.ok(decodedRow, 'GBK row must appear in ignoredSidecars');
+  assert.equal(decodedRow.windowTitle, '暂缺');
+
+  let syncEncoding = null;
+  const syncGate = evaluateWindowsHostExitGateSync({
+    hostPid: 999999,
+    cdpAlreadyRefused: true,
+    lockfilePath: path.join(os.tmpdir(), `nonexistent-lock-${process.pid}`),
+    exec: (_bin, _args, opts) => {
+      syncEncoding = opts?.encoding;
+      return rawTasklistBuf;
+    },
+    killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+    probeLockfileFn: () => ({ released: true, existed: false, status: 'absent' }),
+  });
+
+  assert.equal(syncEncoding, 'buffer');
+  assert.equal(syncGate.running, false);
+  assert.equal(syncGate.blockers.length, 0);
+  assert.equal(syncGate.ignoredSidecars.length, 6);
+  assert.equal(syncGate.ignoredSidecars.find((s) => s.pid === 52001)?.windowTitle, '暂缺');
 });
 
 test('daemon-loop typo fix + requestCdpBrowserClose post-send WS error/close both return true', async () => {

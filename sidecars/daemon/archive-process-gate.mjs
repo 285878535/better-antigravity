@@ -17,7 +17,7 @@ export const POSIX_ELECTRON_APP_RE = /(?:^|\/)antigravity\/resources\/app/i;
 export const POSIX_SELF_SCRIPT_RE = /(?:^|[\/\s"'])(?:conversation-archive\.mjs|archive-(?:subagents|old-main)\.(?:sh|command)|restore-(?:latest-archive|batch-[0-9T-]+(?:-[a-f0-9]{8})?)\.(?:sh|command))(?:["'\s]|$)/i;
 
 const AGY_ACP_SUBCOMMAND_RE = /(?:^|[\\/\s"'])agy(?:\.exe)?["']?\s+acp(?:\s|$)/i;
-const WINDOWLESS_TITLE_RE = /^(?:N\/A|暂缺|暂无|なし|해당 없음|nicht zutreffend|non disponible|no disponible|yok)?$/i;
+const WINDOWLESS_TITLE_RE = /^(?:N\/A|暂缺|暫缺|暂无|なし|該当なし|해당 없음|nicht zutreffend|non disponible|no disponible|yok|н\/д|OleMainThreadWndName|Default IME|MSCTFIME UI|GDI\+ Window|DWM Notification Window)?$/i;
 const WIN_AGY_CMD_CACHE_TTL_MS = 120_000;
 const _winAgyCmdCacheByResolver = new WeakMap();
 
@@ -262,6 +262,25 @@ export function parseCsvFields(line) {
   return fields;
 }
 
+export function decodeWindowsConsoleOutput(buf) {
+  if (typeof buf === 'string') return buf;
+  if (!buf || (typeof buf.byteLength !== 'number' && !Buffer.isBuffer(buf))) return String(buf ?? '');
+  const raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (raw.length === 0) return '';
+  const utf8 = raw.toString('utf8');
+  if (!utf8.includes('\uFFFD')) return utf8;
+  for (const enc of ['gb18030', 'big5', 'shift_jis', 'euc-kr']) {
+    try {
+      const decoded = new TextDecoder(enc, { fatal: false }).decode(raw);
+      if (!decoded.includes('\uFFFD')) return decoded;
+    } catch {}
+  }
+  try {
+    return new TextDecoder('gb18030', { fatal: false }).decode(raw);
+  } catch {}
+  return utf8;
+}
+
 export function isWindowlessTasklistTitle(title) {
   return WINDOWLESS_TITLE_RE.test(String(title || '').trim());
 }
@@ -277,7 +296,7 @@ export function parseWindowsTasklistCsvDetailed(
     defaultAppDataDir = '',
   } = {}
 ) {
-  const text = String(csvText || '').trim();
+  const text = decodeWindowsConsoleOutput(csvText).trim();
   if (!text) {
     return { running: true, blockers: [{ imageName: '<empty-tasklist>', pid: 0 }], ignoredAcp: [] };
   }
@@ -386,7 +405,7 @@ export function inspectLanguageServerProcesses({
       const out = exec(
         'tasklist.exe',
         ['/NH', '/FO', 'CSV'],
-        { encoding: 'utf8', windowsHide: true, timeout: 6000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
+        { encoding: 'buffer', windowsHide: true, timeout: 6000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
       );
       const injectedResolver =
         typeof queryCommandLines === 'function'
@@ -606,7 +625,8 @@ function runWinGateCheck({ csvText, selfPid, hostPid, ownDaemonPid, cdpPort = 0,
 export function evaluateWindowsHostExitGateSync(opts = {}) {
   const { hostPid = 0, ownDaemonPid = 0, cdpAlreadyRefused = false, lockfilePath = resolveWindowsAntigravityLockfilePath(), selfPid = process.pid, exec = execFileSync, killFn = process.kill, tasklistCsv = null, probeLockfileFn = probeWindowsLockfileReleasedSync, queryCommandLines = null, defaultGeminiDir = path.join(os.homedir(), '.gemini'), defaultAppDataDir = '' } = opts;
   try {
-    const csvText = typeof tasklistCsv === 'string' ? tasklistCsv : exec('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'utf8', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const rawCsv = tasklistCsv !== null && tasklistCsv !== undefined ? tasklistCsv : exec('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const csvText = decodeWindowsConsoleOutput(rawCsv);
     return runWinGateCheck({ csvText, selfPid, hostPid, ownDaemonPid, cdpAlreadyRefused, lockfilePath, killFn, probeLockfileFn, queryCommandLines, defaultGeminiDir, defaultAppDataDir });
   } catch (err) {
     return { running: true, blockers: [{ imageName: `<probe-error:${String(err?.code || 'ERR')}>`, pid: 0 }], ignoredAcp: [], ignoredSidecars: [] };
@@ -616,7 +636,8 @@ export function evaluateWindowsHostExitGateSync(opts = {}) {
 export async function evaluateWindowsHostExitGateAsync(opts = {}) {
   const { hostPid = 0, ownDaemonPid = 0, cdpPort = 0, lockfilePath = resolveWindowsAntigravityLockfilePath(), selfPid = process.pid, execAsync = defaultExecFileAsync, killFn = process.kill, tasklistCsv = null, probeCdpPortFn = null, probeLockfileFn = probeWindowsLockfileReleasedSync, queryCommandLines = null, defaultGeminiDir = path.join(os.homedir(), '.gemini'), defaultAppDataDir = '' } = opts;
   try {
-    const csvText = typeof tasklistCsv === 'string' ? tasklistCsv : await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'utf8', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 });
+    const rawCsv = tasklistCsv !== null && tasklistCsv !== undefined ? tasklistCsv : await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 });
+    const csvText = decodeWindowsConsoleOutput(rawCsv);
     const cdpRes = cdpPort > 0 ? await probeLoopbackPortStatusAsync(cdpPort, { connectFn: probeCdpPortFn }) : { unreachable: false, status: 'unknown' };
     return runWinGateCheck({ csvText, selfPid, hostPid, ownDaemonPid, cdpPort, cdpStatus: cdpRes.status, lockfilePath, killFn, probeLockfileFn, queryCommandLines, defaultGeminiDir, defaultAppDataDir });
   } catch (err) {
@@ -625,7 +646,7 @@ export async function evaluateWindowsHostExitGateAsync(opts = {}) {
 }
 
 export function parseWindowsTasklistMemoryCsv(csvText, matcher = WIN_LS_ONLY_PROCESS_RE) {
-  const text = String(csvText || '').trim();
+  const text = decodeWindowsConsoleOutput(csvText).trim();
   if (!text) return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
   let parsedRows = 0;
   let totalKb = 0;
@@ -698,6 +719,7 @@ function defaultExecFileAsync(file, args, options) {
   return new Promise((resolve, reject) => {
     execFile(file, args, options, (err, stdout) => {
       if (err) { reject(err); return; }
+      if (Buffer.isBuffer(stdout)) { resolve(stdout); return; }
       resolve(String(stdout || ''));
     });
   });
@@ -707,7 +729,7 @@ async function queryMemoryStatsInternal({ platform = process.platform, execAsync
   try {
     if (platform === 'win32') {
       const out = await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV'], {
-        encoding: 'utf8',
+        encoding: 'buffer',
         windowsHide: true,
         timeout: 5000,
         maxBuffer: 8 * 1024 * 1024,
