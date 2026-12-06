@@ -236,7 +236,7 @@
       W, D, gC: () => S.config,
       sO: (v) => { S.config.themeOverride = v; ok(() => W?.__agPrism?.sync?.({ themeOverride: v })); },
       gL: () => S.lang || S.config.language || 'en', isD: isDead,
-      mR: () => !S.config.ignoreReducedMotion && !!ok(() => W.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
+      mR: () => (W?.__agPrismReducedMotion ? !!W.__agPrismReducedMotion(D, W) : (!S.config.ignoreReducedMotion && !!ok(() => W.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches))),
       aR: () => { ctl.dom(ctl.isWpOn() ? 'dark' : (S.config.themeOverride || 'auto'), D.documentElement); ctl.syncBtn(); },
       eO: (v) => patchConfig({ themeOverride: v }, { rerender: false }),
       oT: () => ok(() => W?.__agPrism?.syncHostEnhancer?.()),

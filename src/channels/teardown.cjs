@@ -36,6 +36,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
   try { (window.__agPrismDomBus || globalThis.__agPrismDomBus)?.dispose?.(document, window); } catch {}
   try { (window.__agPrismFontCustomizer || globalThis.__agPrismFontCustomizer)?.dispose?.(document); } catch {}
   try { (window.__agPrismReducedMotionGuard || globalThis.__agPrismReducedMotionGuard)?.dispose?.(document); } catch {}
+  try { (window.__agPrismBatteryPowerGuard || globalThis.__agPrismBatteryPowerGuard)?.dispose?.(document, window); } catch {}
   try { (window.__agPrismStrictInputFocus || globalThis.__agPrismStrictInputFocus)?.dispose?.(document, window); } catch {}
   try { (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.dispose?.(document); } catch {}
   try { (window.__agPrismRippleWorker || globalThis.__agPrismRippleWorker)?.disposeAll?.(); } catch {}
@@ -58,7 +59,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
     '__agPrismRimCanvas', '__agPrismConvAura', '__agPrismSmoothCaret', '__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D',
     '__agMotionEngine', '__agAnimatedIcons', '__agCsRippleCore', '__agCsUsageCore', '__agCsI18nCore',
     '__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion',
-    '__agPrismReducedMotionGuard', '__agPrismFontCustomizer', '__agPrismStrictInputFocus', '__agPrismI18nExtBeta4',
+    '__agPrismReducedMotionGuard', '__agPrismBatteryPowerGuard', '__agPrismFontCustomizer', '__agPrismStrictInputFocus', '__agPrismI18nExtBeta4',
     '__agPrismSettingsExtBeta4', '__agPrismRippleWorker', '__agPrismThemeToggle', '__agPrismToggleTheme',
   ]) {
     try { delete window[k]; } catch {}
@@ -68,7 +69,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
   if (root) {
     [
       'data-ag-prism', 'data-ag-cs-style', 'data-ag-cs-theme', 'data-ag-cs-palette', 'data-ag-cs-light-preset',
-      'data-ag-cs-motion', 'data-ag-cs-ignore-rm', 'data-ag-cs-perf-mode', 'data-ag-perf-busy', 'data-ag-cs-stream-active',
+      'data-ag-cs-motion', 'data-ag-cs-battery-saving', 'data-ag-cs-ignore-rm', 'data-ag-cs-perf-mode', 'data-ag-perf-busy', 'data-ag-cs-stream-active',
       'data-ag-cs-target-fps', 'data-ag-cs-telemetry', 'data-ag-cs-effort-slider', 'data-ces-slider-ready',
       'data-ag-cs-thought-translate', 'data-ag-prism-thought-owner', 'data-ag-cs-home', 'data-ag-cs-composer',
       'data-ag-cs-logo-ink', 'data-ag-cs-sidebar', 'data-ag-cs-sidebar-compact', 'data-ag-cs-sidebar-collapsed',

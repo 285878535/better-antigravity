@@ -160,6 +160,9 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
   assert.equal(cdp.validateConfigEntry('strictInputFocus', 'on'), true);
   assert.equal(cdp.validateConfigEntry('strictInputFocus', 'off'), true);
   assert.equal(cdp.validateConfigEntry('strictInputFocus', 'auto'), false);
+  assert.equal(cdp.validateConfigEntry('batterySaver', 'off'), true);
+  assert.equal(cdp.validateConfigEntry('batterySaver', 'on'), true);
+  assert.equal(cdp.validateConfigEntry('batterySaver', 'auto'), false);
 
   // reconcileConfigAliases handles legacy aliases cleanly
   const reconciled = cdp.reconcileConfigAliases({
@@ -593,10 +596,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 82 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 83 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 82, 'CONFIG_SCHEMA expected 82 keys');
+  assert.equal(allSchemaKeys.length, 83, 'CONFIG_SCHEMA expected 83 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -770,7 +773,7 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
     'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
     'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
-    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus',
+    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus', 'batterySaver',
   ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching

@@ -516,6 +516,17 @@ test('4. End-to-end Dock UI roundtrip: AI translation/cache/diagnose/suggester, 
     assert.equal(dock.getState().config.ambientIntensity, '0');
     assert.equal(dock.getState().config.smoothCaret, false);
 
+    // C1b) Appearance: batterySaver binary switch defaults to 'off' and toggles 'off' <-> 'on'
+    const batteryRow = mainEl.querySelector('[data-prism-control="batterySaver"]');
+    assert.ok(batteryRow, 'Appearance tab must render batterySaver switch row');
+    const batterySw = batteryRow.querySelector('[role="switch"]');
+    assert.ok(batterySw, 'batterySaver row must contain a switch control');
+    assert.equal(batterySw.getAttribute('aria-checked'), 'false', 'batterySaver must default to off');
+    batterySw.click();
+    assert.equal(dock.getState().config.batterySaver, 'on', 'Clicking batterySaver switch must patch batterySaver=on');
+    batterySw.click();
+    assert.equal(dock.getState().config.batterySaver, 'off', 'Clicking batterySaver switch again must patch batterySaver=off');
+
     // C2) Workspace -> Models & Input -> Interaction & Reading: inlineDiff & strictInputFocus binary switches toggle 'on' <-> 'off'
     dock.switchTab('workspace', 'models');
     await new Promise((r) => setTimeout(r, 20));
@@ -549,6 +560,7 @@ test('4. End-to-end Dock UI roundtrip: AI translation/cache/diagnose/suggester, 
       ['language server', 'system', 'general'],
       ['还原归档', 'system', 'general'],
       ['场景预设', 'appearance', ''],
+      ['离电自动省电', 'appearance', ''],
       ['行内差异预览', 'workspace', 'models'],
       ['输入框防自动抢焦点', 'workspace', 'models'],
     ];

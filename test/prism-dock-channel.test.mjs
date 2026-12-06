@@ -959,7 +959,7 @@ test('7. Track B runtime alignment: store/schema 13-key parity and positional op
   for (const k of [
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom', 'terminalFont', 'terminalFontCustom',
     'promptEnhancer', 'contextGuard', 'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard',
-    'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus',
+    'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus', 'batterySaver',
   ]) {
     assert.equal(storeDef[k], schema.DEFAULT_CONFIG[k], `store.DEFAULT_CONFIG.${k} must match schema.cjs`);
   }
@@ -967,6 +967,8 @@ test('7. Track B runtime alignment: store/schema 13-key parity and positional op
   assert.equal(sandbox.__agPrismDockStore.normCfgVal('inlineDiff', true), 'on');
   assert.equal(sandbox.__agPrismDockStore.normCfgVal('strictInputFocus', false), 'off');
   assert.equal(sandbox.__agPrismDockStore.normCfgVal('strictInputFocus', true), 'on');
+  assert.equal(sandbox.__agPrismDockStore.normCfgVal('batterySaver', false), 'off');
+  assert.equal(sandbox.__agPrismDockStore.normCfgVal('batterySaver', true), 'on');
 
   dock.open('workspace', 'telemetry');
   await new Promise((r) => setImmediate(r));

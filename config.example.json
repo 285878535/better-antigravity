@@ -78,5 +78,6 @@
   "hostPerf": "on",
   "composerDrafts": "off",
   "inlineDiff": "on",
-  "strictInputFocus": "on"
+  "strictInputFocus": "on",
+  "batterySaver": "off"
 }
