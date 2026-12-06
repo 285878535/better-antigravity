@@ -277,6 +277,8 @@
     const ovSecAnimRafs = new Set();
     let scrollGlideRaf = 0, scrollGlideCleanup = null, lastAmbientSyncAt = 0, ambientThrottleTimer = 0;
     let sidebarMoreExpanded = false, sidebarMoreBtn = null;
+    const hostStyleIndex = (win?.__agPrismHostStyleIndex || G.__agPrismHostStyleIndex)?.create?.(doc) || null;
+    const sidebarMotion = (win?.__agPrismSidebarMotion || G.__agPrismSidebarMotion)?.create?.(doc, win, getConfig) || null;
 
     const clrA = (e, k) => { if (ha(e, k)) ra(e, k); };
     const togA = (e, k, on) => { if (on) setA(e, k, '1'); else clrA(e, k); };
@@ -1220,6 +1222,7 @@ const cfg = getConfig() || {};
 if (cfg.scrollBottomMotion === 'instant' || isReducedMotionNow()) return false;
 const vp = findLocalScrollViewport(btnEl);
 if (!vp) return false;
+if (qs(vp, '[data-testid="detached-window-spacer"]')) { cancelScrollGlide(); return false; }
 const maxS = Math.max(0, (vp.scrollHeight || 0) - (vp.clientHeight || 0)), start = vp.scrollTop || 0, dist = maxS - start;
 if (dist <= 24 || !win.requestAnimationFrame) { vp.scrollTop = maxS; return true; }
 cancelScrollGlide();
@@ -1492,6 +1495,7 @@ win.addEventListener('keydown', onWinKeyDown);
 // ── Public Lifecycle API ───────────────────────────────────────────────
 function sync(flags = null) {
 if (isDead()) return;
+try { hostStyleIndex?.sync?.(); } catch {}
 const hasFlags = !!(flags && typeof flags === 'object');
 const isFull = !hasFlags || !!flags.f || (!flags.g && !flags.o && !flags.s && !flags.c && !flags.t && !flags.l && !flags.b && !flags.r);
 const curLang = String(getLang() || ''), langChanged = !!(lastSyncedLang && curLang !== lastSyncedLang);
@@ -1516,6 +1520,8 @@ if (langChanged) { refreshCodeFoldLabels(); refreshOutlineLocaleTexts(); }
 function destroy() {
 if (localDestroyed) return;
 localDestroyed = true;
+try { hostStyleIndex?.destroy?.(); } catch {}
+try { sidebarMotion?.destroy?.(); } catch {}
 cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
 foldFeedbackTimer = cTO(foldFeedbackTimer);
 deferredThemeTimer = cTO(deferredThemeTimer);

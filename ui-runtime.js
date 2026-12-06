@@ -976,7 +976,9 @@ const ibC = chOf(ib);
 let stopIdx = -1;
 if (ibC) for (let i = 0, n = ibC.length; i < n; i++) if (ibC[i] === stop) { stopIdx = i; break; }
 for (let i = stopIdx - 1; i >= 0; i--) {
-const ch = ibC[i], qCard = ea && !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
+const ch = ibC[i];
+if (clHas(ch, 'hidden-if-empty') && ch.childNodes?.length === 0) { pq(ch, false); continue; }
+const qCard = ea && !low && !queuedAnchor ? findVisQueuedCard(ch, getLay(), m) : null;
 if (qCard) {
 queuedAnchor = qCard;
 if (getLay()) queuedRoofH = rd(qCard.offsetHeight || rc(qCard)?.height || 0);
@@ -1494,9 +1496,9 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
   const maxST = (v) => mx(0, (v.scrollHeight || 0) - (v.clientHeight || 0));
   const flushBlScr = (bus) => {
     const ws = [];
-    if (!destroyed) for (const [vp, [px, pt, pin, comp]] of pendBlVps) if (!isDis(vp)) {
-      const nm = maxST(vp), dl = nm - px;
-      if (pin ? (vp.scrollTop || 0) < nm - 1 : (comp !== false && dl > 0)) ws.push([vp, pin ? nm : pt + dl]);
+    if (!destroyed) for (const [vp, pt] of pendBlVps) if (pt !== null && !isDis(vp)) {
+      const nm = maxST(vp), cur = vp.scrollTop || 0;
+      if (Math.abs(cur - pt) <= 1 && cur < nm - 1) ws.push([vp, nm]);
     }
     pendBlVps.clear();
     if (!ws.length) return;
@@ -1537,23 +1539,7 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
       hosts = AF(hs);
     } else hosts = D.getElementsByClassName ? D.getElementsByClassName('md-table-host') : qaD('.md-table-host');
     if (!hosts.length && (!bleedEls.size || (isInc && !pruneOld))) { stampNoTheadTables(isInc ? roots : null); return; }
-    const isFull = !isInc || pruneOld, targets = new Set(), bleedVps = new Map(), vpRects = new Map();
-    const isTableAboveMid = (h, vp) => {
-      if (!isFn(vp?.getBoundingClientRect) || !isFn(h?.getBoundingClientRect)) return true;
-      let vr = vpRects.get(vp);
-      if (vr === undefined) {
-        try { vr = vp.getBoundingClientRect(); } catch { vr = null; }
-        vpRects.set(vp, vr || null);
-      }
-      if (!vr || !(vr.height > 0)) return true;
-      try {
-        const hr = h.getBoundingClientRect();
-        if (!hr || !(hr.height > 0)) return true;
-        return hr.top < vr.top + vr.height * 0.5;
-      } catch {
-        return true;
-      }
-    };
+    const isFull = !isInc || pruneOld, targets = new Set(), bleedVps = new Map();
     for (const h of hosts) {
       if (isDis(h)) continue;
       const vp = cl(h, S_VP);
@@ -1563,15 +1549,9 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
           if (pv === undefined) { pv = null; const ch = chOf(p); if (ch) for (let i = 1; i < ch.length; i++) if (ch[i] === c) { pv = ch[i - 1]; break; } }
           if ((vp && clHas(c, 'flex') && clHas(c, 'items-start') && (p === vp || clHas(p, 'flex-col'))) || BLEED_TRIGS.has(tidOf(pv)) || (clHas(c, 'flex') && clHas(c, 'flex-row') && clHas(p, 'flex-col'))) {
             targets.add(c);
-            if (vp && !bleedEls.has(c) && !pendBlVps.has(vp)) {
-              const aboveMid = isTableAboveMid(h, vp);
-              const existing = bleedVps.get(vp);
-              if (!existing) {
-                const px = maxST(vp), pt = vp.scrollTop || 0;
-                bleedVps.set(vp, [px, pt, !!(scCtl.isConvEntryPinActive?.(vp)) || px - pt <= 140, aboveMid]);
-              } else if (aboveMid && !existing[3]) {
-                existing[3] = true;
-              }
+            if (vp && !bleedEls.has(c) && !bleedVps.has(vp) && !pendBlVps.has(vp)) {
+              const px = maxST(vp), pt = vp.scrollTop || 0;
+              bleedVps.set(vp, scCtl.isConvEntryPinActive?.(vp) || px - pt <= 1 ? pt : null);
             }
           }
         }
@@ -1582,9 +1562,11 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
     stampNoTheadTables(isInc ? roots : null);
     if (isFull) for (const e of bleedEls) if (!targets.has(e)) { ra(e, A_BL); bleedEls.delete(e); chg = true; }
     for (const e of targets) { if (ga(e, A_BL) !== '1') { sa(e, A_BL, '1'); chg = true; } bleedEls.add(e); }
+    // Only follow the bottom. History uses the host's native overflow anchoring.
     if (!bleedVps.size) return;
-    if (!chg) { for (const [vp, [px, pt, pin]] of bleedVps) if (pin && pt < px - 1) vp.scrollTop = px; return; }
-    for (const [vp, snap] of bleedVps) if (!pendBlVps.has(vp)) pendBlVps.set(vp, snap);
+    if (!chg) { for (const [vp, pt] of bleedVps) if (pt !== null) { const nm = maxST(vp); if (Math.abs((vp.scrollTop || 0) - pt) <= 1 && pt < nm - 1) vp.scrollTop = nm; } return; }
+    for (const [vp, pt] of bleedVps) if (pt !== null && !pendBlVps.has(vp)) pendBlVps.set(vp, pt);
+    if (!pendBlVps.size) return;
     const bus = getDomBus();
     if (isFn(bus?.measure)) bus.measure('bleed-scroll', () => flushBlScr(bus));
     else if (!blRaf && !(blRaf = rAF(() => { blRaf = 0; flushBlScr(null); }))) flushBlScr(null);

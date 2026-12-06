@@ -84,6 +84,7 @@
         ov && setAttrIfChanged(ov, A_MO, '1');
         mOv = ov;
       } else {
+        if (!mOv && !h?.hasAttribute?.('data-ag-cs-model-menu')) return;
         ra(h, 'data-ag-cs-model-menu'); ra(mOv, A_MO); mOv = null;
         qa(docOf(), `[${A_MO}]`).forEach((e) => ra(e, A_MO));
       }
@@ -166,19 +167,19 @@
       const pc = ensurePanelCtl();
       if (pc) return pc.syncModelSelectorPanel(prim);
       const d = docOf();
-      let p = G.__agPrismModelSync?.findOpenPanel?.(d, '[data-testid="model-selector-panel"]') || null;
-      if (!p && d?.querySelectorAll) {
+      const one = d?.querySelector?.('[data-testid="model-selector-panel"]') || null;
+      let p = one || !d?.querySelector ? (G.__agPrismModelSync?.findOpenPanel?.(d, '[data-testid="model-selector-panel"]') || null) : null;
+      if (!p && (one || (d && !d.querySelector))) {
         const ok = (el) => el && el.isConnected !== false && !el.hidden && !el.hasAttribute?.('hidden') && !el.hasAttribute?.('inert') && el.getAttribute?.('aria-hidden') !== 'true' && el.getAttribute?.('data-state') !== 'closed';
-        for (const el of d.querySelectorAll('[data-testid="model-selector-panel"]')) {
-          if (ok(el)) { p = el; break; }
-        }
-        if (!p && d?.querySelector) {
-          const one = d.querySelector('[data-testid="model-selector-panel"]');
-          if (ok(one)) p = one;
+        if (ok(one)) p = one;
+        else if (d.querySelectorAll) {
+          for (const el of d.querySelectorAll('[data-testid="model-selector-panel"]')) {
+            if (ok(el)) { p = el; break; }
+          }
         }
       }
       syncModelMenuAttrs(p);
-      clearPanelRowGlyphs(p || docOf());
+      if (p) clearPanelRowGlyphs(p);
       if (p && (ga(getRootHtml(), 'data-ag-cs-effort-slider') === 'off' || opts?.getCfg?.()?.effortSliderModule === 'off')) qa(p, '[data-testid="orchestrator-effort-bar"]').forEach((b) => b.remove?.());
     };
 

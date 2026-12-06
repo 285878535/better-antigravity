@@ -603,6 +603,10 @@ const WORKBENCH_ENHANCER_REMOVE_EXPRESSION = `(() => {
   } catch {}
   try { delete window.__agPrismHostEnhancer; } catch {}
   try { delete globalThis.__agPrismHostEnhancer; } catch {}
+  try { delete window.__agPrismHostStyleIndex; } catch {}
+  try { delete globalThis.__agPrismHostStyleIndex; } catch {}
+  try { delete window.__agPrismSidebarMotion; } catch {}
+  try { delete globalThis.__agPrismSidebarMotion; } catch {}
   return { ok: true, status: 'off' };
 })()`;
 
