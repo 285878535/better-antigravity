@@ -135,15 +135,18 @@ test('1. Issue #107: style.css strips dark/light sharp box border/outline/box-sh
   const composerSlice = rawCss.slice(composerIdx, composerIdx + 1200);
 
   assert.ok(
-    composerSlice.includes('& [data-testid="agent-input-box"]{background:transparent!important;border:0!important;outline:none!important;box-shadow:none!important;&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:none!important;box-shadow:none!important}}'),
+    composerSlice.includes('& [data-testid="agent-input-box"]{background:0 0!important;border:0!important;outline:0!important;box-shadow:none!important;&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:0!important;box-shadow:none!important}}') ||
+      composerSlice.includes('& [data-testid="agent-input-box"]{background:transparent!important;border:0!important;outline:none!important;box-shadow:none!important;&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:none!important;box-shadow:none!important}}'),
     'Outer [data-testid="agent-input-box"] and its focus states must clear sharp border/outline/box-shadow'
   );
   assert.ok(
-    composerSlice.includes('& #antigravity\\.agentSidePanelInputBox{\nbackground:transparent!important;border:0!important;outline:none!important;box-shadow:none!important;'),
-    '#antigravity.agentSidePanelInputBox must declare outline:none!important'
+    composerSlice.includes('& #antigravity\\.agentSidePanelInputBox{\nbackground:0 0!important;border:0!important;outline:0!important;box-shadow:none!important;') ||
+      composerSlice.includes('& #antigravity\\.agentSidePanelInputBox{\nbackground:transparent!important;border:0!important;outline:none!important;box-shadow:none!important;'),
+    '#antigravity.agentSidePanelInputBox must declare outline:0/none!important'
   );
   assert.ok(
-    composerSlice.includes('&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:none!important;box-shadow:none!important}'),
+    composerSlice.includes('&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:0!important;box-shadow:none!important}') ||
+      composerSlice.includes('&:is(:focus,:focus-within,:focus-visible){border:0!important;outline:none!important;box-shadow:none!important}'),
     '#antigravity.agentSidePanelInputBox focus states must clear border/outline/box-shadow'
   );
   // Inner .surface-composer-card retains rounded prism border & :focus-within glow
