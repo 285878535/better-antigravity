@@ -1745,7 +1745,10 @@ test('[P2-2 & P2-4] ReDoS patterns complete in linear time, English sentences ar
   assert.equal(engine.translate('Timer has expired'), '定时器已到期');
   assert.equal(engine.translate('It requires Docker Desktop to be installed.'), '需要安装 Docker Desktop 才能运行。');
 
-  // ReDoS adversarial input stress test (< 50ms)
+  // ReDoS adversarial input stress test (< 50ms). The wall-clock bound only guards against catastrophic
+  // backtracking (which would take seconds/minutes), so scale it on shared CI runners where CPU contention
+  // routinely inflates linear-time scans past 100ms.
+  const redosBudgetMs = process.env.CI ? 500 : 100;
   const t0 = performance.now();
   assert.equal(engine.translate(' '.repeat(30000) + 'X'), null);
   assert.equal(engine.translate('It requires ' + 'a '.repeat(5000) + 'X'), null);
@@ -1760,7 +1763,7 @@ test('[P2-2 & P2-4] ReDoS patterns complete in linear time, English sentences ar
     re.test('It requires ' + 'a '.repeat(2000) + '!');
   }
   const elapsed = performance.now() - t0;
-  assert.ok(elapsed < 100, `ReDoS stress test took too long: ${elapsed.toFixed(2)}ms`);
+  assert.ok(elapsed < redosBudgetMs, `ReDoS stress test took too long: ${elapsed.toFixed(2)}ms (budget ${redosBudgetMs}ms)`);
 
   // __proto__ text must not crash or misbehave in Layer 2 or engine
   const env = createTestEnv();

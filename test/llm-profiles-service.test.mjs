@@ -1015,7 +1015,12 @@ function createSelfSignedTlsPair(dnsName = 'api.openai.com') {
   const exts = derTag(0xa3, derSeq(
     derSeq(derTag(0x06, Buffer.from([0x55, 0x1d, 0x11])), derTag(0x04, derSeq(derTag(0x82, Buffer.from(dnsName, 'ascii')))))
   ));
-  const tbs = derSeq(derTag(0xa0, derInt(2)), derInt(crypto.randomBytes(8).map((b, i) => (i === 0 ? b & 0x7f : b))), algId, name, validity, name, spki, exts);
+  // Serial must be a minimally-encoded positive DER INTEGER: masking the top bit can leave a leading
+  // 0x00 followed by a byte with its high bit clear, which OpenSSL rejects as ERR_OSSL_ASN1_ILLEGAL_PADDING
+  let serialBytes = crypto.randomBytes(8);
+  serialBytes[0] &= 0x7f;
+  while (serialBytes.length > 1 && serialBytes[0] === 0) serialBytes = serialBytes.subarray(1);
+  const tbs = derSeq(derTag(0xa0, derInt(2)), derInt(serialBytes), algId, name, validity, name, spki, exts);
   const derCert = derSeq(tbs, algId, derTag(0x03, Buffer.concat([Buffer.from([0]), crypto.sign('sha256', tbs, privateKey)])));
   const b64 = derCert.toString('base64').match(/.{1,64}/g).join('\n');
   return { cert: `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`, key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
