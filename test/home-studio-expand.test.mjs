@@ -202,19 +202,33 @@ function createHarness({ initialStorage = {}, quotaGroups = null, lang = 'zh-CN'
       id: 'gemini-pro',
       name: 'Gemini Pro',
       models: ['gemini-3.5-pro'],
-      fiveHour: { remainingFraction: 0.82, resetAt: Date.now() + 2 * 3600000 + 18 * 60000 },
+      windows: {
+        '5h': { remainingFraction: 0.82, resetAt: Date.now() + 2 * 3600000 + 18 * 60000 },
+        weekly: { remainingFraction: 0.68, resetAt: Date.now() + 4 * 86400000 },
+      },
     },
     {
       id: 'claude-sonnet',
       name: 'Claude',
       models: ['claude-4.5-sonnet'],
-      fiveHour: { remainingFraction: 0.28, resetAt: Date.now() + 95 * 60000 },
+      windows: {
+        '5h': { remainingFraction: 0.28, resetAt: Date.now() + 95 * 60000 },
+        weekly: { remainingFraction: 0.12, resetAt: Date.now() + 3 * 86400000 },
+      },
     },
     {
       id: 'gemini-argon',
       name: 'Gemini Flash (Argon)',
       models: ['gemini-3-flash'],
-      fiveHour: { remainingFraction: 0.11, resetAt: Date.now() + 42 * 60000 },
+      fiveHour: { remainingFraction: 0.55, resetAt: Date.now() + 42 * 60000 },
+      weekly: { available: false, remainingFraction: 0 },
+    },
+    {
+      id: 'expired-pool',
+      name: 'Other Pool',
+      windows: {
+        '5h': { remainingFraction: 0.1, resetAt: Date.now() - 5000 },
+      },
     },
   ];
 
@@ -314,20 +328,43 @@ test('Home Studio defaults to compact 520px view with 6 KPI cards + full 7-row h
     assert.equal(panel.getAttribute('data-expanded'), '1');
     assert.equal(h.home.querySelector('[data-ag-hs-expand]').getAttribute('aria-expanded'), 'true');
     assert.ok(h.home.querySelector('.ag-cs-hs-split'), 'expanded Overview must render two-column .ag-cs-hs-split');
-    assert.equal(h.home.querySelectorAll('.ag-cs-home-stat').length, 0, 'expanded Overview replaces 6-card grid with editorial layout');
+    assert.equal(h.home.querySelector('.ag-cs-hs-main').querySelectorAll('.ag-cs-home-stat').length, 6, 'expanded Overview MUST preserve all 6 KPI cards in left column for stable height');
 
     const expandedHeatCells = h.home.querySelectorAll('.ag-cs-home-heat-cell');
     assert.equal(expandedHeatCells.length, compactHeatCells.length, 'expanded Overview MUST preserve the exact full 7-row weekday heatmap');
 
-    // Verify camp kinds & warn thresholds on right-side 5h quota pools
+    // Verify camp kinds, dual 5h + weekly tracks, graceful missing-weekly degradation, and expired-window reset
     const pools = h.home.querySelectorAll('.ag-cs-hs-pool');
-    assert.equal(pools.length, 3, 'all 3 live 5h quota pools must render');
+    assert.equal(pools.length, 4, 'all 4 live quota pools must render');
+
+    // Pool 0: gemini — both 5h (82%) & weekly (68%) healthy
     assert.equal(pools[0].getAttribute('data-quota-kind'), 'gemini');
-    assert.equal(pools[0].getAttribute('data-warn'), null);
+    const p0Tracks = pools[0].querySelectorAll('.ag-cs-hs-track');
+    assert.equal(p0Tracks.length, 2, 'Gemini pool must render both 5h and weekly tracks');
+    assert.equal(p0Tracks[0].getAttribute('data-win'), '5h');
+    assert.equal(p0Tracks[0].getAttribute('data-warn'), null);
+    assert.equal(p0Tracks[1].getAttribute('data-win'), 'weekly');
+    assert.equal(p0Tracks[1].getAttribute('data-warn'), null);
+
+    // Pool 1: claude — 5h warn="1" (28%), weekly warn="2" (12%), pace="low"
     assert.equal(pools[1].getAttribute('data-quota-kind'), 'claude');
-    assert.equal(pools[1].getAttribute('data-warn'), '1', '28% remaining must trigger data-warn="1"');
+    assert.equal(pools[1].querySelector('.ag-cs-hs-pace').getAttribute('data-pace'), 'low');
+    const p1Tracks = pools[1].querySelectorAll('.ag-cs-hs-track');
+    assert.equal(p1Tracks.length, 2, 'Claude pool must render both 5h and weekly tracks');
+    assert.equal(p1Tracks[0].getAttribute('data-warn'), '1', '28% 5h remaining must trigger data-warn="1"');
+    assert.equal(p1Tracks[1].getAttribute('data-warn'), '2', '12% weekly remaining must trigger data-warn="2"');
+
+    // Pool 2: gemini-argon — weekly unavailable -> gracefully renders ONLY 5h track (zero fake weekly)
     assert.equal(pools[2].getAttribute('data-quota-kind'), 'gemini-argon');
-    assert.equal(pools[2].getAttribute('data-warn'), '2', '11% remaining must trigger data-warn="2"');
+    const p2Tracks = pools[2].querySelectorAll('.ag-cs-hs-track');
+    assert.equal(p2Tracks.length, 1, 'pool with unavailable weekly must gracefully render only the active 5h track');
+    assert.equal(p2Tracks[0].getAttribute('data-win'), '5h');
+
+    // Pool 3: expired resetAt -> real-time recalculates to 100% with no stale warning
+    const p3Tracks = pools[3].querySelectorAll('.ag-cs-hs-track');
+    assert.equal(p3Tracks.length, 1);
+    assert.equal(p3Tracks[0].getAttribute('data-warn'), null, 'expired window must reset to 100% with no stale warning');
+    assert.equal(p3Tracks[0].querySelector('.ag-cs-hs-track-pct').textContent, '100%');
 
     // Verify Inspect jumps to Quotas tab while keeping expanded mode
     const inspectBtn = h.home.querySelector('[data-ag-hs-inspect]');
@@ -366,7 +403,7 @@ test('9-locale expansion dictionary is complete and strictly 0 CJK in non-CJK lo
   for (const loc of expectedLocales) {
     const entry = homeExpand.EXPAND_I18N[loc];
     assert.ok(entry, `missing locale ${loc}`);
-    for (const key of ['expand', 'collapse', 'pools', 'sync', 'inspect', 'loading', 'empty']) {
+    for (const key of ['expand', 'collapse', 'pools', 'sync', 'inspect', 'loading', 'empty', 'fiveHour', 'weekly', 'poolCount']) {
       assert.equal(typeof entry[key], 'string', `missing ${loc}.${key}`);
       assert.ok(entry[key].trim().length > 0, `empty ${loc}.${key}`);
       if (nonCjkLocales.includes(loc)) {
@@ -483,10 +520,10 @@ test('CSS hygiene, narrow-viewport stacking, light theme rules, and Ch12 bundle 
   assert.ok(
     css.includes(':where(html[data-ag-cs-theme="light"],') &&
       css.indexOf(':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-quota-kind="gemini-argon"]') <
-        css.indexOf('.ag-cs-hs-pool[data-warn="1"] .ag-cs-hs-fill'),
+        css.indexOf('.ag-cs-hs-pool .ag-cs-hs-track[data-warn="1"] .ag-cs-hs-fill'),
     'light theme camp rules must use zero-specificity :where() and precede data-warn overrides so warn bars always win in light mode'
   );
-  assert.ok(css.includes('.ag-cs-hs-cache-lbl{font-size:11px;'), 'Cache Hit Rate label uses small unified typography');
+  assert.ok(css.includes('.ag-cs-hs-summary{'), 'right footer uses concise summary instead of duplicated cache hit rate');
 
   // Ch12 compiled bundle mounts __agPrismHomeExpand and teardown clears it cleanly
   const expr = cdp.buildHomeStudioChannelExpression({ homeLayout: 'studio' });

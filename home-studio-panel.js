@@ -618,24 +618,6 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           const swarmSub = subTok > 0 ? (isFn(ui.swarmSplitSub) ? ui.swarmSplitSub(100 - subPct, subPct) : `Main ${100 - subPct}% · ${uL[2]} ${subPct}%`) : '';
           const sT = `${data.sessions}${subSes > 0 ? ` + ${subSes} ${uL[0]}` : ''}${arSplit ? ` (${arSplit})` : ''}`;
           const sTip = arch > 0 && scL[6] ? `${sT} · ${scL[6]}` : sT;
-          const heat = dv(HC + 'heat', { ...skA, 'data-local-only': '1', 'aria-label': scL[5] }), heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
-          for (const c of data.grid.cells) {
-            const lv = c.level, tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}`;
-            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
-          }
-          if (heatFrag !== heat) ap(heat, heatFrag);
-          ap(heat, heatTipEl = markNoTr(sp(HC + 'heat-hint', { 'aria-hidden': 'true' })));
-          heat.addEventListener('mouseover', (ev) => { const t = ev.target?.closest?.('.' + HC + 'heat-cell'); if (t) showHeatTip(t, heat); });
-          heat.addEventListener('mouseleave', hideHeatTip);
-          if (isExpanded && expApi) {
-            const mSpec = dm && dm !== '—' ? resolveHomeModelColours([dm], modelColours([dm]))[dm] : null;
-            expApi.renderExpandedOverview({
-              panel, doc: d, data, heat, lang, ui, scL, uL, skeleton, liveQuotaSnap, quotaPending, usageCore, cacheVal, cacheTitle, sTip, swarmSub, dm, modelSpec: mSpec, fmtTok, fmtCnt,
-              onSyncQuota: syncQuotaNow,
-              onInspectQuotas: () => { activeTab = 'quotas'; warmQuotaSnap(); renderHomePanel(); },
-            });
-            return;
-          }
           const stats = dv(stC + 's');
           for (const [k, lb, vt, tt, stx] of [
             ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sTip, sS],
@@ -649,7 +631,25 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
             if (!skeleton) { val.title = tt; if (sEl) sEl.title = tt; }
             ap(stats, ap(cell, sp(stC + '-label', lb), val, sEl));
           }
-          ap(panel, stats, heat, data.funBook ? sp(HC + 'fun', data.funBook) : null, makeLocalNote());
+          const heat = dv(HC + 'heat', { ...skA, 'data-local-only': '1', 'aria-label': scL[5] }), heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
+          for (const c of data.grid.cells) {
+            const lv = c.level, tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}`;
+            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
+          }
+          if (heatFrag !== heat) ap(heat, heatFrag);
+          ap(heat, heatTipEl = markNoTr(sp(HC + 'heat-hint', { 'aria-hidden': 'true' })));
+          heat.addEventListener('mouseover', (ev) => { const t = ev.target?.closest?.('.' + HC + 'heat-cell'); if (t) showHeatTip(t, heat); });
+          heat.addEventListener('mouseleave', hideHeatTip);
+          const funEl = data.funBook ? sp(HC + 'fun', data.funBook) : null, noteEl = makeLocalNote();
+          if (isExpanded && expApi) {
+            expApi.renderExpandedOverview({
+              panel, doc: d, mainNodes: [stats, heat, funEl, noteEl], lang, ui, fb, liveQuotaSnap, quotaPending, usageCore,
+              onSyncQuota: syncQuotaNow,
+              onInspectQuotas: () => { activeTab = 'quotas'; warmQuotaSnap(); renderHomePanel(); },
+            });
+            return;
+          }
+          ap(panel, stats, heat, funEl, noteEl);
         } else {
           const models = data.models || [], emptyMsg = ui.noModelUsage || 'No model usage data yet';
           if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), makeLocalNote());

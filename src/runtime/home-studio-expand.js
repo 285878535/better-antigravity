@@ -13,18 +13,18 @@
   const EXPAND_I18N = Object.freeze(
     Object.fromEntries(
       [
-        'zh-CN|展开双栏视图|收起紧凑视图|5h 额度池|同步|详情|等待实时额度快照…|暂无活跃 5h 额度池',
-        'zh-TW|展開雙欄檢視|收起精簡檢視|5h 額度池|同步|詳情|等待即時額度快照…|暫無作用中 5h 額度池',
-        'en|Expand two-column view|Collapse to compact view|5h Pools|Sync|Inspect|Waiting for live quota snapshot…|No active 5h pools',
-        'ja|2カラム表示に展開|コンパクト表示に戻す|5時間枠|同期|詳細|ライブ残量を取得中…|有効な5時間枠なし',
-        'ko|2열 대시보드 펼치기|간편 보기로 접기|5시간 풀|동기화|자세히|실시간 할당량 대기 중…|활성 5시간 풀 없음',
-        'es|Expandir vista en dos columnas|Contraer a vista compacta|Cuotas 5h|Sincronizar|Detalle|Esperando cuota en vivo…|Sin cuotas 5h activas',
-        'fr|Étendre en deux colonnes|Réduire en vue compacte|Quotas 5h|Sync|Détails|En attente du quota en direct…|Aucun quota 5h actif',
-        'de|Zweispaltig erweitern|Kompaktansicht wiederherstellen|5h-Kontingent|Sync|Details|Warte auf Live-Kontingent…|Keine aktiven 5h-Pools',
-        'tr|İki sütunlu görünümü genişlet|Kompakt görünüme daralt|5s Kotalar|Yenile|İncele|Canlı kota bekleniyor…|Etkin 5s kota yok',
+        'zh-CN|展开双栏视图|收起紧凑视图|实时配额|同步|详情|等待实时额度快照…|暂无活跃配额池|5h|周|{n} 个池',
+        'zh-TW|展開雙欄檢視|收起精簡檢視|即時配額|同步|詳情|等待即時額度快照…|暫無作用中配額池|5h|週|{n} 個池',
+        'en|Expand two-column view|Collapse to compact view|Live Quotas|Sync|Inspect|Waiting for live quota snapshot…|No active quota pools|5h|Wk|{n} pools',
+        'ja|2カラム表示に展開|コンパクト表示に戻す|リアルタイム枠|同期|詳細|ライブ残量を取得中…|有効な枠なし|5h|週|{n} 枠',
+        'ko|2열 대시보드 펼치기|간편 보기로 접기|실시간 할당량|동기화|자세히|실시간 할당량 대기 중…|활성 할당량 풀 없음|5h|주|{n}개 풀',
+        'es|Expandir vista en dos columnas|Contraer a vista compacta|Cuotas en vivo|Sincronizar|Detalle|Esperando cuota en vivo…|Sin cuotas activas|5h|Sem|{n} grupos',
+        'fr|Étendre en deux colonnes|Réduire en vue compacte|Quotas en direct|Sync|Détails|En attente du quota en direct…|Aucun quota actif|5h|Sem.|{n} pools',
+        'de|Zweispaltig erweitern|Kompaktansicht wiederherstellen|Live-Kontingent|Sync|Details|Warte auf Live-Kontingent…|Keine aktiven Pools|5h|Wo.|{n} Pools',
+        'tr|İki sütunlu görünümü genişlet|Kompakt görünüme daralt|Canlı Kotalar|Yenile|İncele|Canlı kota bekleniyor…|Etkin kota havuzu yok|5s|Hf.|{n} havuz',
       ].map((row) => {
-        const [locale, expand, collapse, pools, sync, inspect, loading, empty] = row.split('|');
-        return [locale, Object.freeze({ expand, collapse, pools, sync, inspect, loading, empty })];
+        const [locale, expand, collapse, pools, sync, inspect, loading, empty, fiveHour, weekly, poolCount] = row.split('|');
+        return [locale, Object.freeze({ expand, collapse, pools, sync, inspect, loading, empty, fiveHour, weekly, poolCount })];
       })
     )
   );
@@ -49,46 +49,44 @@
     '.ag-cs-quota-wrap{gap:10px;margin-top:4px;position:relative;z-index:1}.ag-cs-quota-toolbar,.ag-cs-quota-card-head,.ag-cs-quota-win-row{display:flex;align-items:center;justify-content:space-between;gap:6px}.ag-cs-quota-toolbar{font-size:11px;color:var(--muted-foreground)}.ag-cs-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.ag-cs-quota-name,.ag-cs-quota-pace,.ag-cs-quota-win-val{font-weight:600}.ag-cs-quota-name{font-size:12px;letter-spacing:-.01em;color:var(--foreground)}.ag-cs-quota-pace{padding:1.5px 7px;font-size:10px;border:1px solid var(--_kb);color:var(--muted-foreground);background:color-mix(in srgb,currentColor 7%,#0000);box-shadow:var(--_sp);&[data-pace="ok"]{color:var(--ag-cs-accent);border-color:color-mix(in srgb,currentColor 24%,var(--_kb))}&[data-pace="tight"]{color:#FBBF24;border-color:#F59E0B47}&[data-pace="low"]{color:#F87171;border-color:#EF44444D}}.ag-cs-quota-win{gap:4px}.ag-cs-quota-win-row{align-items:baseline;font-size:11px}.ag-cs-quota-win-lbl{color:var(--muted-foreground);font-size:10.5px}.ag-cs-quota-win-val{color:var(--foreground);font-family:var(--ag-cs-mono-stack);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}.ag-cs-quota-bar{position:relative;height:5px;background:var(--_k1);box-shadow:var(--_kw);overflow:hidden}.ag-cs-qbar-solid{position:absolute;inset:0 auto 0 0;color:var(--ag-cs-accent);background:linear-gradient(90deg,currentColor,color-mix(in srgb,currentColor 72%,#FFF))}.ag-cs-quota-win[data-warn="1"] .ag-cs-qbar-solid{background:linear-gradient(90deg,#D97706,#FBBF24)}.ag-cs-quota-win[data-warn="2"] .ag-cs-qbar-solid{background:linear-gradient(90deg,#DC2626,#F87171)}' +
     '.ag-cs-home-panel-seat[data-expanded="1"]{align-items:stretch}' +
     '.ag-cs-home-panel[data-expanded="1"]{width:100%;container-type:inline-size}' +
+    '.ag-cs-home-panel[data-expanded="1"] .ag-cs-home-panel-body{padding:16px 16px 15px;gap:14px}' +
     '.ag-cs-hs-exp-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;margin:0;border:1px solid var(--_kb);border-radius:6px;background:var(--_tb);color:var(--muted-foreground);cursor:pointer;flex:none;transition:background-color .14s ease,border-color .14s ease,color .14s ease,transform .12s cubic-bezier(.22,1,.36,1)}' +
     '.ag-cs-hs-exp-btn:hover{background:var(--ag-cs-hover-wash);border-color:var(--ag-cs-border-2);color:var(--foreground)}' +
     '.ag-cs-hs-exp-btn:active{transform:scale(.94)}' +
     '.ag-cs-hs-exp-btn[aria-expanded="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 10%,#0000)}' +
     '.ag-cs-hs-exp-btn:focus-visible,.ag-cs-hs-sync:focus-visible,.ag-cs-hs-inspect:focus-visible{outline:2px solid var(--_a);outline-offset:1px}' +
     '.ag-cs-hs-exp-btn svg,.ag-cs-hs-inspect svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}' +
-    '.ag-cs-hs-split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:stretch;min-width:0}' +
-    '.ag-cs-hs-main{display:flex;flex-direction:column;justify-content:space-between;gap:11px;min-width:0}' +
-    '.ag-cs-hs-hero{display:flex;flex-direction:column;gap:8px;min-width:0}' +
-    '.ag-cs-hs-quote{margin:0;font-family:inherit;font-size:15.5px;font-weight:600;line-height:1.44;letter-spacing:-.015em;color:var(--foreground);text-wrap:pretty}' +
-    '.ag-cs-hs-metrics{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 10px;min-width:0}' +
-    '.ag-cs-hs-metric{display:inline-flex;align-items:baseline;gap:5px;min-width:0}' +
-    '.ag-cs-hs-metric[data-metric="model"]{align-items:center;max-width:210px}' +
-    '.ag-cs-hs-mval{font-family:var(--ag-cs-mono-stack);font-size:13.5px;font-weight:600;line-height:19px;letter-spacing:-.02em;color:var(--foreground);font-variant-numeric:tabular-nums;white-space:nowrap}' +
-    '.ag-cs-hs-metric[data-metric="tokens"] .ag-cs-hs-mval{font-size:16px;font-weight:700;letter-spacing:-.028em}' +
-    '.ag-cs-hs-metric[data-metric="model"] .ag-cs-hs-mval{font-family:var(--font-sans);font-size:12.5px;font-weight:500;letter-spacing:-.005em;overflow:hidden;text-overflow:ellipsis}' +
-    '.ag-cs-hs-mlbl{font-size:11px;font-weight:500;line-height:16px;color:var(--muted-foreground);opacity:.88;white-space:nowrap}' +
-    '.ag-cs-hs-mdot{width:7px;height:7px;border-radius:2px;flex:none;background-color:var(--_mc-d,var(--ag-cs-accent))}' +
-    ':is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-mdot{background-color:var(--_mc-l,var(--ag-cs-accent))}' +
-    '.ag-cs-hs-sep{color:var(--muted-foreground);opacity:.46;font-size:11px;user-select:none}' +
-    '.ag-cs-hs-heat-wrap{position:relative;min-width:0;padding:2px 0}' +
-    '.ag-cs-hs-foot{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--_kd);font-size:11px;line-height:16px;color:var(--muted-foreground)}' +
-    '.ag-cs-hs-foot-stats{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}' +
-    '.ag-cs-hs-foot-item{display:inline-flex;align-items:baseline;gap:4px}' +
-    '.ag-cs-hs-foot-num{font-family:var(--ag-cs-mono-stack);font-weight:600;color:var(--secondary-foreground,var(--foreground))}' +
-    '.ag-cs-hs-foot-note{font-size:10.5px;opacity:.84;margin-left:auto}' +
-    '.ag-cs-hs-side{display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;padding-left:20px;border-left:1px solid var(--_kd)}' +
+    '.ag-cs-hs-split{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(0,1fr);gap:18px;align-items:stretch;min-width:0}' +
+    '.ag-cs-hs-main{display:flex;flex-direction:column;gap:12px;min-width:0}' +
+    '.ag-cs-hs-main .ag-cs-home-stats{gap:7px}' +
+    '.ag-cs-hs-main .ag-cs-home-stat{padding:8px 10px}' +
+    '.ag-cs-hs-main .ag-cs-home-local-note{margin-top:auto}' +
+    '.ag-cs-hs-side{display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;padding-left:18px;border-left:1px solid var(--_kd)}' +
     '.ag-cs-hs-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}' +
-    '.ag-cs-hs-side-title{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--muted-foreground);white-space:nowrap}' +
-    '.ag-cs-hs-dot{width:6px;height:6px;border-radius:999px;background:var(--ag-cs-accent);opacity:.84;flex:none}' +
+    '.ag-cs-hs-side-title{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--muted-foreground);white-space:nowrap}' +
+    '.ag-cs-hs-dot{width:6px;height:6px;border-radius:999px;background:var(--ag-cs-accent);opacity:.86;flex:none}' +
+    '.ag-cs-hs-dot[data-pace="tight"]{background:#F59E0B}' +
+    '.ag-cs-hs-dot[data-pace="low"]{background:#EF4444}' +
     '.ag-cs-hs-sync{appearance:none;height:22px;padding:0 8px;border:1px solid var(--_kb);border-radius:6px;background:var(--_tb);box-shadow:var(--_sp);color:var(--muted-foreground);font-family:inherit;font-size:10.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,border-color .14s ease,color .14s ease}' +
     '.ag-cs-hs-sync:hover:not(:disabled){color:var(--foreground);border-color:var(--ag-cs-border-2);background:var(--ag-cs-hover-wash)}' +
     '.ag-cs-hs-sync:disabled{opacity:.55;cursor:default}' +
-    '.ag-cs-hs-pools{display:flex;flex-direction:column;gap:11px;flex:1 1 auto;justify-content:center;min-width:0}' +
-    '.ag-cs-hs-pool{display:flex;flex-direction:column;gap:5px;min-width:0}' +
-    '.ag-cs-hs-pool-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}' +
-    '.ag-cs-hs-pool-name{font-size:12px;font-weight:500;line-height:16px;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
-    '.ag-cs-hs-pool-val{flex:none;display:inline-flex;align-items:baseline;gap:4px;font-family:var(--ag-cs-mono-stack);font-size:11.5px;font-weight:600;line-height:16px;color:var(--foreground);font-variant-numeric:tabular-nums}' +
-    '.ag-cs-hs-pool-eta{font-size:10.5px;font-weight:400;color:var(--muted-foreground);opacity:.88}' +
-    '.ag-cs-hs-bar{position:relative;height:5px;border-radius:999px;background:var(--_k1);box-shadow:var(--_kw);overflow:hidden}' +
+    '.ag-cs-hs-pools{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;justify-content:flex-start;min-width:0}' +
+    '.ag-cs-hs-pool{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--ag-cs-r-md);border:1px solid var(--_kb);background:var(--_tb);box-shadow:var(--_sp);min-width:0}' +
+    '.ag-cs-hs-pool-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}' +
+    '.ag-cs-hs-pool-name{font-size:12px;font-weight:600;line-height:16px;letter-spacing:-.01em;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+    '.ag-cs-hs-pace{flex:none;padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:600;line-height:14px;border:1px solid var(--_kb);color:var(--muted-foreground);background:color-mix(in srgb,currentColor 7%,#0000)}' +
+    '.ag-cs-hs-pace[data-pace="ok"]{color:var(--ag-cs-accent);border-color:color-mix(in srgb,currentColor 26%,var(--_kb))}' +
+    '.ag-cs-hs-pace[data-pace="tight"]{color:#FBBF24;border-color:#F59E0B4D}' +
+    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pace[data-pace="tight"]{color:#B45309;border-color:#D977064D}' +
+    '.ag-cs-hs-pace[data-pace="low"]{color:#F87171;border-color:#EF444452}' +
+    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pace[data-pace="low"]{color:#DC2626;border-color:#DC26264D}' +
+    '.ag-cs-hs-tracks{display:flex;flex-direction:column;gap:7px;min-width:0}' +
+    '.ag-cs-hs-track{display:flex;flex-direction:column;gap:4px;min-width:0}' +
+    '.ag-cs-hs-track-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}' +
+    '.ag-cs-hs-track-lbl{flex:none;font-size:10.5px;font-weight:500;line-height:14px;color:var(--muted-foreground);white-space:nowrap}' +
+    '.ag-cs-hs-track-val{flex:none;display:inline-flex;align-items:baseline;gap:5px;font-family:var(--ag-cs-mono-stack);font-size:11px;font-weight:600;line-height:14px;color:var(--foreground);font-variant-numeric:tabular-nums}' +
+    '.ag-cs-hs-track-eta{font-size:10px;font-weight:400;color:var(--muted-foreground);opacity:.88}' +
+    '.ag-cs-hs-bar{position:relative;height:4.5px;border-radius:999px;background:var(--_k1);box-shadow:var(--_kw);overflow:hidden}' +
     '.ag-cs-hs-fill{position:absolute;inset:0 auto 0 0;border-radius:999px;transform-origin:0 50%;background:linear-gradient(90deg,var(--ag-cs-accent),color-mix(in srgb,var(--ag-cs-accent) 72%,#FFF))}' +
     '.ag-cs-hs-pool[data-quota-kind="gemini"] .ag-cs-hs-fill{background:linear-gradient(90deg,#3B82F6,#60A5FA)}' +
     '.ag-cs-hs-pool[data-quota-kind="claude"] .ag-cs-hs-fill{background:linear-gradient(90deg,#D97757,#F29674)}' +
@@ -98,18 +96,16 @@
     ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-quota-kind="claude"] .ag-cs-hs-fill{background:linear-gradient(90deg,#C95D3A,#E57A54)}' +
     ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-quota-kind="gemini-argon"] .ag-cs-hs-fill{background:linear-gradient(90deg,#6366F1,#8B5CF6)}' +
     ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-quota-kind="other"] .ag-cs-hs-fill{background:linear-gradient(90deg,#0D9488,#14B8A6)}' +
-    '.ag-cs-hs-pool[data-warn="1"] .ag-cs-hs-fill{background:linear-gradient(90deg,#D97706,#FBBF24)}' +
-    '.ag-cs-hs-pool[data-warn="1"] .ag-cs-hs-pool-pct{color:#FBBF24}' +
-    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-warn="1"] .ag-cs-hs-pool-pct{color:#B45309}' +
-    '.ag-cs-hs-pool[data-warn="2"] .ag-cs-hs-fill{background:linear-gradient(90deg,#DC2626,#F87171)}' +
-    '.ag-cs-hs-pool[data-warn="2"] .ag-cs-hs-pool-pct{color:#F87171}' +
-    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-warn="2"] .ag-cs-hs-pool-pct{color:#DC2626}' +
-    '.ag-cs-hs-empty{padding:14px 4px;font-size:11.5px;line-height:1.45;color:var(--muted-foreground);text-align:center;opacity:.86}' +
-    '.ag-cs-hs-side-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:9px;border-top:1px solid var(--_kd)}' +
-    '.ag-cs-hs-cache{display:inline-flex;align-items:baseline;gap:6px;min-width:0}' +
-    '.ag-cs-hs-cache-lbl{font-size:11px;font-weight:500;line-height:16px;color:var(--muted-foreground);white-space:nowrap}' +
-    '.ag-cs-hs-cache-val{font-family:var(--ag-cs-mono-stack);font-size:12.5px;font-weight:600;line-height:16px;color:var(--foreground);font-variant-numeric:tabular-nums}' +
-    '.ag-cs-hs-inspect{appearance:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ag-cs-accent);font-family:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,border-color .14s ease,color .14s ease}' +
+    '.ag-cs-hs-pool .ag-cs-hs-track[data-warn="1"] .ag-cs-hs-fill{background:linear-gradient(90deg,#D97706,#FBBF24)}' +
+    '.ag-cs-hs-pool .ag-cs-hs-track[data-warn="1"] .ag-cs-hs-track-pct{color:#FBBF24}' +
+    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool .ag-cs-hs-track[data-warn="1"] .ag-cs-hs-track-pct{color:#B45309}' +
+    '.ag-cs-hs-pool .ag-cs-hs-track[data-warn="2"] .ag-cs-hs-fill{background:linear-gradient(90deg,#DC2626,#F87171)}' +
+    '.ag-cs-hs-pool .ag-cs-hs-track[data-warn="2"] .ag-cs-hs-track-pct{color:#F87171}' +
+    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool .ag-cs-hs-track[data-warn="2"] .ag-cs-hs-track-pct{color:#DC2626}' +
+    '.ag-cs-hs-empty{padding:20px 6px;font-size:11.5px;line-height:1.45;color:var(--muted-foreground);text-align:center;opacity:.86}' +
+    '.ag-cs-hs-side-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--_kd)}' +
+    '.ag-cs-hs-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:11px;font-weight:500;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.ag-cs-hs-inspect{appearance:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ag-cs-accent);font-family:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color .14s ease,border-color .14s ease,color .14s ease}' +
     '.ag-cs-hs-inspect:hover{background:color-mix(in srgb,var(--ag-cs-accent) 11%,#0000);border-color:color-mix(in srgb,var(--ag-cs-accent) 28%,#0000)}' +
     '.ag-cs-home-panel[data-ag-hs-anim="expand"] .ag-cs-hs-side{animation:ag-hs-side-in .22s cubic-bezier(.22,1,.36,1) .055s both}' +
     '.ag-cs-home-panel[data-ag-hs-anim="expand"] .ag-cs-hs-fill{animation:ag-hs-bar-in .28s cubic-bezier(.22,1,.36,1) .09s both}' +
@@ -117,7 +113,7 @@
     '.ag-cs-home-panel[data-ag-hs-anim="collapse-in"] .ag-cs-home-stats{animation:ag-hs-compact-in .18s cubic-bezier(.22,1,.36,1) both}' +
     '@keyframes ag-hs-side-in{0%{opacity:0;transform:translate3d(12px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}' +
     '@keyframes ag-hs-bar-in{0%{transform:scaleX(0)}to{transform:scaleX(1)}}' +
-    '@keyframes ag-hs-compact-in{0%{opacity:.78;transform:translate3d(0,4px,0)}to{opacity:1;transform:translate3d(0,0,0)}}' +
+    '@keyframes ag-hs-compact-in{0%{opacity:.86;transform:translate3d(0,3px,0)}to{opacity:1;transform:translate3d(0,0,0)}}' +
     'html:is([data-ag-cs-motion="off"],[data-ag-cs-perf-mode="performance"],[data-ag-cs-battery-saving="1"]) :is(.ag-cs-hs-side,.ag-cs-hs-fill,.ag-cs-home-stats){animation:none!important;transition:none!important}' +
     '@container (max-width:680px){.ag-cs-hs-split{grid-template-columns:1fr;gap:14px}.ag-cs-hs-side{padding-left:0;border-left:0;padding-top:12px;border-top:1px solid var(--_kd)}}' +
     '@media (max-width:680px){.ag-cs-hs-split{grid-template-columns:1fr;gap:14px}.ag-cs-hs-side{padding-left:0;border-left:0;padding-top:12px;border-top:1px solid var(--_kd)}}';
@@ -351,88 +347,42 @@
     return btn;
   };
 
-  const pickFiveHourWindow = (usageCore, grp) => {
-    const wins = isFn(usageCore?.quotaWindows) ? usageCore.quotaWindows(grp) : [];
-    if (!wins.length) return null;
-    const fiveHour = wins.find(([wk]) => wk === 'fiveHour' || wk === '5h');
-    const [wk, bucket] = fiveHour || wins[0];
-    const forecast = isFn(usageCore?.quotaForecast) ? usageCore.quotaForecast(bucket, wk) : null;
-    if (!forecast) return null;
-    const rawRem = typeof forecast.remaining === 'number' && Number.isFinite(forecast.remaining) ? forecast.remaining : 0;
-    const remaining = Math.max(0, Math.min(1, rawRem));
-    return { windowKey: wk, forecast, remaining };
+  const resolvePoolTracks = (usageCore, grp, nowMs) => {
+    if (!grp || !isFn(usageCore?.quotaWindows)) return [];
+    const tracks = [];
+    for (const [windowKey, bucket] of usageCore.quotaWindows(grp)) {
+      const liveRem = isFn(usageCore.quotaRemaining) ? usageCore.quotaRemaining(bucket, nowMs) : null;
+      if (liveRem === null) continue;
+      const forecast = isFn(usageCore.quotaForecast) ? usageCore.quotaForecast(bucket, windowKey, nowMs) : null;
+      const rawRem = forecast && typeof forecast.remaining === 'number' && Number.isFinite(forecast.remaining) ? forecast.remaining : liveRem;
+      const remaining = Math.max(0, Math.min(1, rawRem));
+      const resetInMs = forecast && typeof forecast.resetInMs === 'number' && Number.isFinite(forecast.resetInMs) ? forecast.resetInMs : 0;
+      tracks.push({ windowKey, remaining, resetInMs });
+    }
+    return tracks;
+  };
+
+  const resolvePaceBadge = (minRem, ui, fb) => {
+    if (minRem > 1) return ['idle', '—'];
+    if (minRem <= 0.15) return ['low', ui.quotaLow || fb?.[5] || 'Low Quota'];
+    if (minRem <= 0.35) return ['tight', ui.quotaTight || fb?.[6] || 'Running Low'];
+    return ['ok', ui.quotaHealthy || fb?.[7] || 'Healthy'];
   };
 
   const renderExpandedOverview = (ctx) => {
     const {
-      panel, doc, data, heat, lang, ui, scL, uL, skeleton,
+      panel, doc, mainNodes, lang, ui, fb,
       liveQuotaSnap, quotaPending, usageCore,
-      cacheVal, cacheTitle, sTip, swarmSub, dm, modelSpec,
-      onSyncQuota, onInspectQuotas, fmtTok, fmtCnt,
+      onSyncQuota, onInspectQuotas,
     } = ctx;
     const strings = getExpandStrings(lang);
+    const nowMs = Date.now();
     const split = makeEl(doc, 'div', 'ag-cs-hs-split', null, { 'data-ag-hs-layout': '2col' });
 
     const mainCol = makeEl(doc, 'div', 'ag-cs-hs-main');
-    const hero = makeEl(doc, 'div', 'ag-cs-hs-hero');
-    if (data.funBook) {
-      hero.appendChild(makeEl(doc, 'p', 'ag-cs-hs-quote', data.funBook));
+    for (const node of mainNodes || []) {
+      if (node) mainCol.appendChild(node);
     }
-
-    const metrics = makeEl(doc, 'div', 'ag-cs-hs-metrics');
-    const addMetric = (key, valueText, labelText, titleText, extraNode) => {
-      const item = makeEl(doc, 'span', 'ag-cs-hs-metric', null, skeleton ? { 'data-metric': key, 'data-skeleton': '' } : { 'data-metric': key });
-      if (extraNode) item.appendChild(extraNode);
-      const valEl = makeEl(doc, 'span', 'ag-cs-hs-mval', skeleton ? '—' : valueText);
-      if (!skeleton && titleText) valEl.title = String(titleText);
-      item.appendChild(valEl);
-      if (labelText) item.appendChild(makeEl(doc, 'span', 'ag-cs-hs-mlbl', labelText));
-      metrics.appendChild(item);
-    };
-    const addDotSep = () => metrics.appendChild(makeEl(doc, 'span', 'ag-cs-hs-sep', '·', { 'aria-hidden': 'true' }));
-
-    const tokTip = `${fmtCnt(data.tokens)} ${uL[1]}${swarmSub ? ` (${swarmSub})` : ''} · ${scL[5]}`;
-    addMetric('tokens', fmtTok(data.tokens), ui.kpiTokens || uL[1], tokTip, null);
-    addDotSep();
-    addMetric('calls', fmtCnt(data.calls), ui.kpiCalls || 'Messages', String(data.calls), null);
-    addDotSep();
-    let modelDot = null;
-    if (!skeleton && dm && dm !== '—') {
-      modelDot = makeEl(doc, 'i', 'ag-cs-hs-mdot', null, { 'aria-hidden': 'true' });
-      if (modelSpec && modelDot.style) {
-        if (isFn(modelDot.style.setProperty)) {
-          modelDot.style.setProperty('--_mc-d', modelSpec.dark);
-          modelDot.style.setProperty('--_mc-l', modelSpec.light);
-        } else {
-          modelDot.style.background = modelSpec.dark;
-        }
-      }
-    }
-    addMetric('model', dm, '', dm, modelDot);
-    hero.appendChild(metrics);
-    mainCol.appendChild(hero);
-
-    const heatWrap = makeEl(doc, 'div', 'ag-cs-hs-heat-wrap');
-    if (heat) heatWrap.appendChild(heat);
-    mainCol.appendChild(heatWrap);
-
-    const foot = makeEl(doc, 'div', 'ag-cs-hs-foot');
-    const footStats = makeEl(doc, 'span', 'ag-cs-hs-foot-stats');
-    const addFootItem = (numText, lblText, tipText) => {
-      const item = makeEl(doc, 'span', 'ag-cs-hs-foot-item');
-      if (tipText) item.title = String(tipText);
-      item.appendChild(makeEl(doc, 'span', 'ag-cs-hs-foot-num', skeleton ? '—' : numText));
-      item.appendChild(makeEl(doc, 'span', '', lblText));
-      footStats.appendChild(item);
-    };
-    addFootItem(fmtCnt(data.activeDays), ui.kpiDays || 'Active days', String(data.activeDays));
-    footStats.appendChild(makeEl(doc, 'span', 'ag-cs-hs-sep', '·', { 'aria-hidden': 'true' }));
-    addFootItem(fmtCnt(data.sessions), ui.kpiSessions || 'Sessions', sTip);
-    foot.appendChild(footStats);
-    const localNote = makeEl(doc, 'span', 'ag-cs-hs-foot-note', scL[5], { 'data-local-scope-note': '1' });
-    localNote.title = scL[5];
-    foot.appendChild(localNote);
-    mainCol.appendChild(foot);
 
     const sideCol = makeEl(doc, 'aside', 'ag-cs-hs-side', null, { 'data-ag-hs-quotas': '1' });
     const sideHead = makeEl(doc, 'div', 'ag-cs-hs-side-head');
@@ -449,49 +399,78 @@
     sideCol.appendChild(sideHead);
 
     const poolsWrap = makeEl(doc, 'div', 'ag-cs-hs-pools');
-    const groups = (liveQuotaSnap?.groups || []).filter((grp) => grp && pickFiveHourWindow(usageCore, grp));
-    if (!groups.length) {
+    const resolvedPools = [];
+    let overallMinRem = 2;
+    for (const grp of liveQuotaSnap?.groups || []) {
+      const tracks = resolvePoolTracks(usageCore, grp, nowMs);
+      if (!tracks.length) continue;
+      let poolMin = 2;
+      for (const tr of tracks) {
+        if (tr.remaining < poolMin) poolMin = tr.remaining;
+        if (tr.remaining < overallMinRem) overallMinRem = tr.remaining;
+      }
+      resolvedPools.push({ grp, tracks, poolMin });
+    }
+
+    if (!resolvedPools.length) {
       poolsWrap.appendChild(makeEl(doc, 'div', 'ag-cs-hs-empty', quotaPending ? strings.loading : strings.empty));
     } else {
-      for (const grp of groups) {
-        const picked = pickFiveHourWindow(usageCore, grp);
-        if (!picked) continue;
+      for (const { grp, tracks, poolMin } of resolvedPools) {
         const kind = isFn(usageCore?.quotaGroupKind) ? usageCore.quotaGroupKind(grp) : 'other';
-        const warnAttr = picked.remaining <= 0.15 ? '2' : picked.remaining <= 0.35 ? '1' : null;
-        const rowAttrs = { 'data-quota-kind': kind };
-        if (warnAttr) rowAttrs['data-warn'] = warnAttr;
-        const poolEl = makeEl(doc, 'div', 'ag-cs-hs-pool', null, rowAttrs);
+        const [paceKey, paceText] = resolvePaceBadge(poolMin, ui, fb);
+        const poolEl = makeEl(doc, 'div', 'ag-cs-hs-pool', null, { 'data-quota-kind': kind });
 
-        const rowTop = makeEl(doc, 'div', 'ag-cs-hs-pool-row');
+        const poolHead = makeEl(doc, 'div', 'ag-cs-hs-pool-head');
         const label = isFn(usageCore?.quotaGroupLabel) ? usageCore.quotaGroupLabel(grp, lang) : (grp.name || grp.id || '');
         const nameEl = makeEl(doc, 'span', 'ag-cs-hs-pool-name', label);
         nameEl.title = label;
-        rowTop.appendChild(nameEl);
+        poolHead.appendChild(nameEl);
+        poolHead.appendChild(makeEl(doc, 'span', 'ag-cs-hs-pace', paceText, { 'data-pace': paceKey }));
+        poolEl.appendChild(poolHead);
 
-        const valWrap = makeEl(doc, 'span', 'ag-cs-hs-pool-val');
-        valWrap.appendChild(makeEl(doc, 'span', 'ag-cs-hs-pool-pct', `${Math.round(picked.remaining * 100)}%`));
-        if (picked.forecast.resetInMs > 0 && isFn(usageCore?.shortEta)) {
-          valWrap.appendChild(makeEl(doc, 'span', 'ag-cs-hs-pool-eta', usageCore.shortEta(picked.forecast.resetInMs, lang)));
+        const tracksEl = makeEl(doc, 'div', 'ag-cs-hs-tracks');
+        for (const tr of tracks) {
+          const isWeekly = tr.windowKey === 'weekly';
+          const warnAttr = tr.remaining <= 0.15 ? '2' : tr.remaining <= 0.35 ? '1' : null;
+          const trackAttrs = { 'data-win': isWeekly ? 'weekly' : '5h' };
+          if (warnAttr) trackAttrs['data-warn'] = warnAttr;
+          const trackEl = makeEl(doc, 'div', 'ag-cs-hs-track', null, trackAttrs);
+
+          const trackRow = makeEl(doc, 'div', 'ag-cs-hs-track-row');
+          trackRow.appendChild(makeEl(doc, 'span', 'ag-cs-hs-track-lbl', isWeekly ? strings.weekly : strings.fiveHour));
+
+          const valWrap = makeEl(doc, 'span', 'ag-cs-hs-track-val');
+          valWrap.appendChild(makeEl(doc, 'span', 'ag-cs-hs-track-pct', `${Math.round(tr.remaining * 100)}%`));
+          if (tr.resetInMs > 0 && isFn(usageCore?.shortEta)) {
+            valWrap.appendChild(makeEl(doc, 'span', 'ag-cs-hs-track-eta', usageCore.shortEta(tr.resetInMs, lang)));
+          }
+          trackRow.appendChild(valWrap);
+          trackEl.appendChild(trackRow);
+
+          const barTrack = makeEl(doc, 'div', 'ag-cs-hs-bar');
+          const barFill = makeEl(doc, 'i', 'ag-cs-hs-fill');
+          barFill.style.width = `${(tr.remaining * 100).toFixed(1)}%`;
+          barTrack.appendChild(barFill);
+          trackEl.appendChild(barTrack);
+          tracksEl.appendChild(trackEl);
         }
-        rowTop.appendChild(valWrap);
-        poolEl.appendChild(rowTop);
-
-        const barTrack = makeEl(doc, 'div', 'ag-cs-hs-bar');
-        const barFill = makeEl(doc, 'i', 'ag-cs-hs-fill');
-        barFill.style.width = `${(picked.remaining * 100).toFixed(1)}%`;
-        barTrack.appendChild(barFill);
-        poolEl.appendChild(barTrack);
+        poolEl.appendChild(tracksEl);
         poolsWrap.appendChild(poolEl);
       }
     }
     sideCol.appendChild(poolsWrap);
 
     const sideFoot = makeEl(doc, 'div', 'ag-cs-hs-side-foot');
-    const cacheBox = makeEl(doc, 'span', 'ag-cs-hs-cache');
-    cacheBox.title = cacheTitle !== '—' ? `${cacheTitle} · ${scL[5]}` : scL[5];
-    cacheBox.appendChild(makeEl(doc, 'span', 'ag-cs-hs-cache-lbl', ui.kpiCacheHit || 'Cache Hit Rate'));
-    cacheBox.appendChild(makeEl(doc, 'span', 'ag-cs-hs-cache-val', skeleton ? '—' : cacheVal));
-    sideFoot.appendChild(cacheBox);
+    const summaryEl = makeEl(doc, 'span', 'ag-cs-hs-summary');
+    const [overallPaceKey, overallPaceText] = resolvePaceBadge(overallMinRem, ui, fb);
+    if (resolvedPools.length) {
+      summaryEl.appendChild(makeEl(doc, 'i', 'ag-cs-hs-dot', null, { 'data-pace': overallPaceKey, 'aria-hidden': 'true' }));
+      const countText = strings.poolCount.replace('{n}', String(resolvedPools.length));
+      summaryEl.appendChild(makeEl(doc, 'span', '', `${countText} · ${overallPaceText}`));
+    } else {
+      summaryEl.appendChild(makeEl(doc, 'span', '', strings.pools));
+    }
+    sideFoot.appendChild(summaryEl);
 
     const inspectBtn = makeEl(doc, 'button', 'ag-cs-hs-inspect', null, { 'data-ag-hs-inspect': '1' });
     inspectBtn.type = 'button';
@@ -520,6 +499,7 @@
     cancelPanelAnim,
     animatePanelToggle,
     createExpandToggleButton,
+    resolvePoolTracks,
     renderExpandedOverview,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
