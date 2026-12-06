@@ -16,7 +16,6 @@
   var BINDING_NAME = '__agPrismComposerDraftsRpc';
   var RPC_TIMEOUT_MS = 6000, DEBOUNCE_MS = 250, DELETE_RETRY_MS = 150, USER_INTENT_WINDOW_MS = 1500;
   var CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-  var HISTORY_METHODS = ['pushState', 'replaceState'];
   // @host-compat composerEditor
   var SEND_SEL = '[data-testid="input-send-button"],[data-testid="send-button"],button[aria-label*="Send" i],button[type="submit"]';
 
@@ -104,7 +103,7 @@
 
     var destroyed = false, active = false;
     var instances = new Map(), scopeQueues = new Map(), retryTimers = new Set();
-    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null;
+    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, unsubHistory = null;
     var nextBindGen = 1, routeEpoch = 0, lastRouteUrl = '';
 
     function getScopeQueue(scopeKey) {
@@ -477,36 +476,40 @@
       scheduleDomRefresh();
     }
 
-    function patchHistory() {
-      if (patchedHistory) return;
-      var H = (win && win.history) || null;
-      if (!H) return;
-      var orig = {}, wrapped = {}, rec = { history: H, orig: orig, wrapped: wrapped, active: true };
-      HISTORY_METHODS.forEach(function (name) {
-        var fn = H[name];
-        if (!isFn(fn)) return;
-        orig[name] = fn;
-        var wrappedFn = function () {
-          var ret = fn.apply(H, arguments);
-          if (rec.active && !destroyed && active) onRouteChange();
-          return ret;
-        };
-        try { H[name] = wrappedFn; if (H[name] === wrappedFn) wrapped[name] = wrappedFn; } catch {}
-      });
-      patchedHistory = rec;
-    }
+    function onHistNav() { if (!destroyed && active) onRouteChange(); }
 
-    function restoreHistory() {
-      try {
-        if (patchedHistory && patchedHistory.history) {
-          patchedHistory.active = false;
-          var H = patchedHistory.history;
-          HISTORY_METHODS.forEach(function (name) {
-            if (patchedHistory.wrapped[name] && H[name] === patchedHistory.wrapped[name]) H[name] = patchedHistory.orig[name];
-          });
+    function patchHistory() {
+      var H = win && win.history, sym = Symbol.for('agPrism.historyHook');
+      if (unsubHistory || !H) return;
+      var pFn = H.pushState, rFn = H.replaceState, pOk = isFn(pFn), rOk = isFn(rFn);
+      if (!pOk && !rOk) return;
+      var hook = win[sym];
+      if (!hook || ((!pOk || pFn !== hook.wrapPush) && (!rOk || rFn !== hook.wrapReplace))) {
+        hook = { origPush: pOk ? pFn : null, origReplace: rOk ? rFn : null, wrapPush: null, wrapReplace: null, listeners: new Set() };
+        var wrap = function (orig) {
+          return orig ? function () {
+            var res = orig.apply(this, arguments);
+            Array.from(hook.listeners).forEach(function (fn) { try { fn(); } catch {} });
+            return res;
+          } : null;
+        };
+        try {
+          if ((hook.wrapPush = wrap(hook.origPush))) H.pushState = hook.wrapPush;
+          if ((hook.wrapReplace = wrap(hook.origReplace))) H.replaceState = hook.wrapReplace;
+        } catch { return; }
+        win[sym] = hook;
+      }
+      hook.listeners.add(onHistNav);
+      unsubHistory = function () {
+        hook.listeners.delete(onHistNav);
+        if (!hook.listeners.size) {
+          try {
+            if (hook.origPush && H.pushState === hook.wrapPush) H.pushState = hook.origPush;
+            if (hook.origReplace && H.replaceState === hook.wrapReplace) H.replaceState = hook.origReplace;
+          } catch {}
+          if (win[sym] === hook) delete win[sym];
         }
-      } catch {}
-      patchedHistory = null;
+      };
     }
 
     function subscribeDom() {
@@ -540,9 +543,11 @@
 
     function start() {
       active = true; lastRouteUrl = readRouteUrl();
-      ['pagehide', 'beforeunload'].forEach(function (evName) { track(globalCleanups, win, evName, flushAllDirty); });
+      track(globalCleanups, win, 'pagehide', flushAllDirty);
+      track(globalCleanups, win, 'beforeunload', flushAllDirty);
       track(globalCleanups, doc, 'visibilitychange', onVisibility);
-      ['popstate', 'hashchange'].forEach(function (evName) { track(globalCleanups, win, evName, onRouteChange); });
+      track(globalCleanups, win, 'popstate', onRouteChange);
+      track(globalCleanups, win, 'hashchange', onRouteChange);
       subscribeDom(); patchHistory(); refreshTargets();
     }
 
@@ -552,7 +557,8 @@
       clearRetryTimers(); flushCleanups(globalCleanups);
       if (domBusUnsub) { try { domBusUnsub(); } catch {} domBusUnsub = null; }
       if (mo) { try { mo.disconnect(); } catch {} mo = null; }
-      CT(routeTimer); routeTimer = 0; restoreHistory();
+      CT(routeTimer); routeTimer = 0;
+      if (unsubHistory) { try { unsubHistory(); } catch {} unsubHistory = null; }
     }
 
     function sync(nextCfg) {

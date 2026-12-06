@@ -16,6 +16,7 @@ import { normalizeRendererTrajectory } from '../vendor/pulse-dashboard/sidecars/
 import { taskRecords, aggregateTaskUsage, safeTaskUsage } from '../vendor/pulse-dashboard/sidecars/panel/task-usage.mjs';
 import { usageRecords } from '../vendor/pulse-dashboard/sidecars/panel/usage.mjs';
 import { computeMetricsSnapshotSig } from '../src/daemon/metrics-delta.mjs';
+import { contextMetrics, modelContextCapacity, modelContextReference, safeContext } from '../vendor/pulse-dashboard/sidecars/panel/context.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -584,4 +585,213 @@ test('trajectoryMetrics tolerates tool steps with null/undefined metadata when s
   });
   assert.equal(m.steps, 3);
   assert.equal(m.toolSeconds, 0);
+});
+
+test('B7-4: context.mjs model capacities + host-first fallback & metrics.mjs same-step cwu / stale checkpoint hardening', () => {
+  // 1) Modern models resolve 1M / 400K / 200K / 128K cleanly, while host maxContextTokens always takes precedence
+  assert.equal(modelContextCapacity('gemini-4-neon-xhigh'), 1048576);
+  assert.equal(modelContextCapacity('gemini-4-pro-high'), 1048576);
+  assert.equal(modelContextCapacity('gemini-3.5-pro'), 1048576);
+  assert.equal(modelContextCapacity('claude-opus-5.5'), 1000000);
+  assert.equal(modelContextCapacity('claude-sonnet-4.5'), 200000);
+  assert.equal(modelContextCapacity('claude-sonnet-4.5[1m]'), 1000000);
+  assert.equal(modelContextCapacity('gpt-5-codex'), 400000);
+  assert.equal(modelContextCapacity('gpt-4o'), 128000);
+  assert.equal(modelContextCapacity('gpt-oss-120b'), 131072);
+  assert.equal(modelContextReference('unknown-custom-model'), null);
+
+  const hostReported = contextMetrics({ estimatedTokensUsed: 120000, maxContextTokens: 512000 }, { model: 'gemini-4-neon-xhigh' });
+  assert.equal(hostReported.maxTokens, 512000);
+  assert.equal(hostReported.capacitySource, 'host-reported');
+  assert.equal(hostReported.providerMaxTokens, 1048576);
+
+  const modelFallback = contextMetrics({ estimatedTokensUsed: 104858, maxContextTokens: null }, { model: 'gemini-4-neon-xhigh' });
+  assert.equal(modelFallback.maxTokens, 1048576);
+  assert.equal(modelFallback.capacitySource, 'model-reference');
+  assert.ok(Math.abs(modelFallback.usedFraction - 104858 / 1048576) < 1e-6);
+
+  const unknownCap = contextMetrics({ estimatedTokensUsed: 15000, maxContextTokens: null }, { model: 'unknown-custom-model' });
+  assert.equal(unknownCap.maxTokens, null);
+  assert.equal(unknownCap.usedFraction, null);
+
+  // 2) Live cwu on the EXACT same step index (cwuLastStepIdx === anchorStepIndex) updates context occupancy
+  const sameStepCwu = trajectoryMetrics({
+    contextWindowUsage: {
+      estimatedTokensUsed: 210000,
+      maxContextTokens: 512000,
+      lastStepIndex: 1,
+      generatorMetadataIndex: 0,
+      estimatedAfterCompaction: false,
+    },
+    trajectory: {
+      cascadeId: '66666666-7777-4888-9999-aaaaaaaaaaaa',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-02T00:00:00.000Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-02T00:00:05.000Z' } },
+      ],
+      generatorMetadata: [
+        makeGen({ stepIndices: [1], inputTokens: 100000, cacheReadTokens: 20000, responseId: 'same-step-1' }),
+      ],
+    },
+  });
+  assert.equal(sameStepCwu.context.usedTokens, 210000, 'Same-step live cwu growth must update instead of skipping');
+
+  // 3) Stale pre-compaction cwu (lastStepIndex < latestCompaction.stepIndex, estimatedAfterCompaction=false) + checkpoint generator must NOT inflate post-compact metrics
+  const stalePreCompactCwu = trajectoryMetrics({
+    contextWindowUsage: {
+      estimatedTokensUsed: 465000,
+      maxContextTokens: 512000,
+      lastStepIndex: 1,
+      generatorMetadataIndex: 0,
+      estimatedAfterCompaction: false,
+    },
+    trajectory: {
+      cascadeId: '66666666-7777-4888-9999-bbbbbbbbbbbb',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-02T00:00:00.000Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-02T00:00:05.000Z' } },
+        {
+          type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-02T00:01:00.000Z', completedAt: '2026-12-02T00:01:02.000Z' },
+          checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 4200 },
+        },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Neon (High)',
+            chatStartMetadata: { createdAt: '2026-12-02T00:00:01.000Z', contextWindowMetadata: { estimatedTokensUsed: 465000, maxContextTokens: 512000 } },
+            usage: { inputTokens: 465000, cacheReadTokens: 0, outputTokens: 300, apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'main-turn' },
+          },
+        },
+        {
+          stepIndices: [2],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Hydrogen (High)',
+            chatStartMetadata: { createdAt: '2026-12-02T00:01:00.000Z' },
+            usage: { inputTokens: 50000, cacheReadTokens: 0, outputTokens: 4200, apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'cp-summ' },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(stalePreCompactCwu.context.compacted, true);
+  assert.ok(stalePreCompactCwu.context.usedTokens < 50000, `Expected low post-compact estimate instead of stale 465k cwu, got ${stalePreCompactCwu.context.usedTokens}`);
+  assert.equal(stalePreCompactCwu.model, 'Gemini 4 Neon (High)');
+});
+
+test('P1-5: model capacity resolution prioritizes host rawMax > explicit [200K]/[1M]/[512K]/[128K]/[100K] tag > family default and preserves capacitySource', () => {
+  // 1) Explicit model capacity tags take precedence over broader family defaults (e.g. Claude 1M)
+  for (const [label, expectedTokens, expectedSource] of [
+    ['Claude Sonnet 4.6 [200K]', 200000, 'model-explicit'],
+    ['Claude Sonnet 4.6 (Thinking) [200k-context]', 200000, 'model-explicit'],
+    ['claude-sonnet-4-6-200k', 200000, 'model-explicit'],
+    ['Claude Sonnet 4.6 [1M]', 1000000, 'model-explicit'],
+    ['Claude Sonnet 4.6', 1000000, 'model-reference'],
+    ['custom [512K]', 512000, 'model-explicit'],
+    ['custom [128K]', 128000, 'model-explicit'],
+    ['custom [100K]', 100000, 'model-explicit'],
+  ]) {
+    const ref = modelContextReference(label);
+    assert.equal(ref.tokens, expectedTokens, `${label} must resolve to ${expectedTokens}`);
+    assert.equal(ref.capacitySource, expectedSource, `${label} capacitySource must be ${expectedSource}`);
+  }
+  assert.equal(modelContextCapacity('custom [512K]'), 512000);
+  assert.equal(canonicalModelBase('Claude Sonnet 4.6 [512K]'), 'claude sonnet 4 6');
+
+  // 2) Host raw maxContextTokens > 0 always wins and reports 'host-reported'; omitting host max preserves explicit/reference source
+  const explicitNoHost = contextMetrics({ estimatedTokensUsed: 180000 }, { model: 'Claude Sonnet 4.6 [200K]' });
+  assert.equal(explicitNoHost.maxTokens, 200000);
+  assert.equal(explicitNoHost.capacitySource, 'model-explicit');
+  assert.equal(explicitNoHost.usedFraction, 0.9);
+  assert.equal(explicitNoHost.providerMaxTokens, 200000);
+
+  const hostWins = contextMetrics({ estimatedTokensUsed: 180000, maxContextTokens: 1000000 }, { model: 'Claude Sonnet 4.6 [200K]' });
+  assert.equal(hostWins.maxTokens, 1000000);
+  assert.equal(hostWins.capacitySource, 'host-reported');
+  assert.equal(hostWins.usedFraction, 0.18);
+
+  // 3) End-to-end trajectoryMetrics (through context-resolver.mjs) must NEVER mislabel model reference/fallback as 'host-reported'
+  const explicitTraj = trajectoryMetrics({
+    trajectory: {
+      cascadeId: '77777777-8888-4999-8aaa-bbbbbbbbbbbb',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-03T00:00:00.000Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-03T00:00:02.000Z' } },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Claude Sonnet 4.6 [200K]',
+            chatStartMetadata: { createdAt: '2026-12-03T00:00:01.000Z', contextWindowMetadata: { estimatedTokensUsed: 180000 } },
+            usage: { inputTokens: 180000, cacheReadTokens: 0, outputTokens: 0, apiProvider: 'API_PROVIDER_ANTHROPIC', responseId: 'explicit-200k' },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(explicitTraj.context.maxTokens, 200000);
+  assert.equal(explicitTraj.context.usedFraction, 0.9);
+  assert.equal(explicitTraj.context.capacitySource, 'model-explicit');
+
+  const refTraj = trajectoryMetrics({
+    trajectory: {
+      cascadeId: '77777777-8888-4999-8aaa-cccccccccccc',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-03T00:00:00.000Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-03T00:00:02.000Z' } },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Claude Sonnet 4.6',
+            chatStartMetadata: { createdAt: '2026-12-03T00:00:01.000Z', contextWindowMetadata: { estimatedTokensUsed: 250000 } },
+            usage: { inputTokens: 250000, cacheReadTokens: 0, outputTokens: 0, apiProvider: 'API_PROVIDER_ANTHROPIC', responseId: 'ref-1m' },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(refTraj.context.maxTokens, 1000000);
+  assert.equal(refTraj.context.usedFraction, 0.25);
+  assert.equal(refTraj.context.capacitySource, 'model-reference');
+
+  const compactNoHostMax = trajectoryMetrics({
+    trajectory: {
+      cascadeId: '77777777-8888-4999-8aaa-dddddddddddd',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-03T00:00:00.000Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-12-03T00:00:02.000Z' } },
+        {
+          type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-03T00:00:10.000Z', completedAt: '2026-12-03T00:00:11.000Z' },
+          checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 3200 },
+        },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [1],
+          chatModel: {
+            modelDisplayName: 'Totally Unknown Model',
+            chatStartMetadata: { createdAt: '2026-12-03T00:00:01.000Z' },
+            usage: { inputTokens: 120000, cacheReadTokens: 0, outputTokens: 200, apiProvider: 'API_PROVIDER_UNKNOWN', responseId: 'u-1' },
+          },
+        },
+      ],
+    },
+  });
+  assert.notEqual(compactNoHostMax.context.capacitySource, 'host-reported', 'Post-compaction estimate without host max must not claim host-reported');
+  assert.equal(compactNoHostMax.context.capacitySource, null);
+
+  // 4) safeContext round-trip idempotence & source preservation
+  assert.deepEqual(safeContext(explicitTraj.context), explicitTraj.context);
+  assert.deepEqual(safeContext(refTraj.context), refTraj.context);
+  assert.deepEqual(safeContext(compactNoHostMax.context), compactNoHostMax.context);
+  assert.equal(safeContext({ usedTokens: 1000, maxTokens: 512000, capacitySource: 'host-reported' }).capacitySource, 'host-reported');
+  assert.equal(safeContext({ usedTokens: 1000, maxTokens: 200000, capacitySource: 'default-fallback' }).capacitySource, 'default-fallback');
 });

@@ -12,37 +12,92 @@ export class TrajectoryReader {
  constructor(client,{budgetBytes=4*1024*1024,idleRecheckMs=30000,maxSummaryEntries=512,maxPages=4096,includeSubtrajectories=false}={}){this.client=client;this.budgetBytes=budgetBytes;this.idleRecheckMs=idleRecheckMs;this.maxSummaryEntries=maxSummaryEntries;this.maxPages=maxPages;this.includeSubtrajectories=Boolean(includeSubtrajectories);}
  failures=new Map();
  entries=new Map();epoch=0;endpoint=null;summaryBuckets=new Map();summaries=null;summaryAt=-Infinity;summaryPending=null;cachedBytes=0;
- reset(){this.epoch++;this.entries.clear();this.failures.clear();this.summaryBuckets.clear();this.summaries=null;this.summaryAt=-Infinity;this.summaryPending=null;this.cachedBytes=0;}
+ reset(){this.epoch++;this.entries.clear();this.failures.clear();this.summaryBuckets.clear();this.subOnlyIds?.clear();this.summaries=null;this.summaryAt=-Infinity;this.summaryPending=null;this.cachedBytes=0;}
  trim(keep){for(const [key,e]of this.entries){if(this.cachedBytes<=this.budgetBytes)break;if(key===keep||e.pending)continue;this.cachedBytes-=e.bytes;this.entries.delete(key);}}
- _summaryBucket(wantSub){
+ _summaryBucketKey(wantSub){
   const epKey=this.endpoint?`${this.endpoint.pid||''}:${this.endpoint.port||''}:${this.endpoint.csrf||''}`:'default';
-  const k=`${epKey}::${wantSub?'sub':'nosub'}`;
+  return `${epKey}::${wantSub?'sub':'nosub'}`;
+ }
+ _summaryBucket(wantSub){
+  const k=this._summaryBucketKey(wantSub);
   let b=this.summaryBuckets.get(k);
-  if(!b){b={summaries:null,summaryAt:-Infinity,summaryPending:null};this.summaryBuckets.set(k,b);}
+  if(!b){b={summaries:null,rawKeys:null,summaryAt:-Infinity,summaryPending:null,requestedIds:new Set()};this.summaryBuckets.set(k,b);}
   return b;
+ }
+ _peekSubSummary(id){
+  const subB=this.summaryBuckets.get(this._summaryBucketKey(true));
+  if(!subB?.summaries||!Object.hasOwn(subB.summaries,id))return null;
+  if(this.client.now()-subB.summaryAt<6000)return subB.summaries[id];
+  return null;
  }
  async summary(id,provided,force,freshContext=false,includeSubtrajectories=undefined){
   if(provided)return provided;
   const wantSub=includeSubtrajectories!==undefined?Boolean(includeSubtrajectories):this.includeSubtrajectories;
+  const now=this.client.now();
+  if(!wantSub&&!force&&!freshContext&&this.subOnlyIds?.has(id)){
+   const cachedSub=this._peekSubSummary(id);
+   if(cachedSub)return cachedSub;
+  }
   const b=this._summaryBucket(wantSub);
-  const wantFreshSummary=Boolean(freshContext&&(!b.summaries||this.client.now()-b.summaryAt>=400));
-  if(force&&!wantFreshSummary&&b.summaries&&this.client.now()-b.summaryAt<30000)force=false;
-  if(force||wantFreshSummary||!b.summaries||this.client.now()-b.summaryAt>=6000){
+  const missingFromCache=Boolean(b.summaries&&!Object.hasOwn(b.summaries,id));
+  const wantFreshSummary=Boolean((freshContext||missingFromCache)&&(!b.summaries||b.summaryPending||b.rawKeys?.has(id)||now-b.summaryAt>=400));
+  if(force&&!wantFreshSummary&&!missingFromCache&&b.summaries&&now-b.summaryAt<30000)force=false;
+  if(force||wantFreshSummary||!b.summaries||now-b.summaryAt>=6000){
+   if(!b.requestedIds)b.requestedIds=new Set();
+   b.requestedIds.add(id);
    if(!b.summaryPending){const epoch=this.epoch;
     const pending=this.client.call('GetAllCascadeTrajectories',{excludeSubtrajectories:!wantSub}).then(r=>{
      if(epoch!==this.epoch)throw unavailable();
      const all=r.trajectorySummaries||{},entries=Object.entries(all);
-     // Keep the requested conversation even when the host returns more than
-     // the retained summary budget; ordinary entries are capped deterministically.
-     const kept=entries.slice(0,this.maxSummaryEntries);
-     if(all[id]&&!Object.hasOwn(Object.fromEntries(kept),id))kept.splice(Math.max(0,this.maxSummaryEntries-1),1,[id,all[id]]);
+     const rawKeys=new Set(Object.keys(all));
+     // Prioritize concurrently requested conversations in long-term cache up to maxSummaryEntries,
+     // while resolving all in-flight callers from the raw un-truncated response below.
+     const kept=[];
+     const keptKeys=new Set();
+     for(const reqId of b.requestedIds){
+      if(Object.hasOwn(all,reqId)&&!keptKeys.has(reqId)){
+       if(kept.length>=this.maxSummaryEntries)break;
+       kept.push([reqId,all[reqId]]);
+       keptKeys.add(reqId);
+      }
+     }
+     for(const [k,v]of entries){
+      if(kept.length>=this.maxSummaryEntries)break;
+      if(!keptKeys.has(k)){
+       kept.push([k,v]);
+       keptKeys.add(k);
+      }
+     }
+     b.rawKeys=rawKeys;
      b.summaries=Object.fromEntries(kept);b.summaryAt=this.client.now();
      this.summaries=b.summaries;this.summaryAt=b.summaryAt;
-    }).finally(()=>{if(b.summaryPending===pending)b.summaryPending=null;if(this.summaryPending===pending)this.summaryPending=null;});b.summaryPending=pending;this.summaryPending=pending;
+     if(wantSub){
+      if(!this.subOnlyIds)this.subOnlyIds=new Set();
+      const nosubB=this.summaryBuckets.get(this._summaryBucketKey(false));
+      if(nosubB?.rawKeys){
+       for(const k of rawKeys){
+        if(!nosubB.rawKeys.has(k))this.subOnlyIds.add(k);
+        else this.subOnlyIds.delete(k);
+       }
+      }
+     }else if(this.subOnlyIds?.size){
+      for(const k of rawKeys)this.subOnlyIds.delete(k);
+     }
+     return all;
+    }).finally(()=>{b.requestedIds?.clear();if(b.summaryPending===pending)b.summaryPending=null;if(this.summaryPending===pending)this.summaryPending=null;});b.summaryPending=pending;this.summaryPending=pending;
    }
-   await b.summaryPending;
+   const rawSummaries=await b.summaryPending;
+   if(rawSummaries&&Object.hasOwn(rawSummaries,id))return rawSummaries[id];
   }
-  const s=b.summaries[id];if(!s)throw new Error('会话暂时没有可用统计');return s;
+  const s=b.summaries?.[id];
+  if(!s){
+   if(!wantSub){
+    const cachedSub=this._peekSubSummary(id);
+    if(cachedSub)return cachedSub;
+   }
+   throw new Error('会话暂时没有可用统计');
+  }
+  return s;
  }
  async read(id,{summary:provided,force=false,freshContext=false,isCurrent=()=>true,includeSubtrajectories=undefined}={}){
   if(!isCurrent())throw unavailable();
@@ -58,12 +113,17 @@ export class TrajectoryReader {
    const failure=this.failures.get(id),now=this.client.now();
    if(failure&&now<(failure.mark===null&&!force?failure.retryAt:failure.at+10000))throw failure.error;
    attempted=true;
+   const knownSub=includeSubtrajectories===undefined&&!this.includeSubtrajectories&&this.subOnlyIds?.has(id);
    let summary;
    try {
-    summary=await this.summary(id,provided,force,freshContext,includeSubtrajectories);
+    summary=await this.summary(id,provided,force,freshContext,knownSub?true:includeSubtrajectories);
    } catch (err) {
-    if(!provided&&includeSubtrajectories===undefined&&!this.includeSubtrajectories&&err?.message==='会话暂时没有可用统计'&&current()){
+    if(!provided&&includeSubtrajectories===undefined&&!this.includeSubtrajectories&&!knownSub&&err?.message==='会话暂时没有可用统计'&&current()){
+     const nosubB=this.summaryBuckets.get(this._summaryBucketKey(false));
+     if(nosubB?.rawKeys?.has(id))throw err;
      summary=await this.summary(id,null,force,freshContext,true);
+     if(!this.subOnlyIds)this.subOnlyIds=new Set();
+     if(!nosubB?.rawKeys?.has(id))this.subOnlyIds.add(id);
     } else throw err;
    }
    assertCurrent();

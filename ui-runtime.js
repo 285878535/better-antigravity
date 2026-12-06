@@ -1025,7 +1025,7 @@ for (const [el, a, on, g] of p.ops) setClr(el, a, on, g);
 if (p.og) tA(de(), A_TKO, p.tko);
 };
 
-let actPane = null, activeConvView = null, lastNotifiedPaneCard = null, lastNotifiedConvView = null;
+let actPane = null, activeConvView = null, lastNotifiedPaneCard = null, lastNotifiedConvView = null, lastNotifiedCid = '';
 const lastModelByCard = new WeakMap();
 const isLmCard = (c) => !isDis(c) && !cl(c, S_SUB) && !c.hidden && c.style?.display !== 'none';
 const isLiveMainConv = (v) => isLmCard(v) && !cl(v, S_HM) && !qs(v, S_HM);
@@ -1053,14 +1053,23 @@ const canHopFocus = (target, targetCard, currentCard, cards) => { const fn = get
 const setPbHost = (h) => safe(() => (pbInst || W.__agCsPulseBridgeInst)?.setActiveHost?.(h));
 const notifyActivePaneModules = (card, cv, force = false) => {
 const nc = isLmCard(card) ? card : null, nv = isLiveMainConv(cv) ? cv : findConvForTarget(nc, nc);
-if (!force && nc === lastNotifiedPaneCard && nv === lastNotifiedConvView) return;
-lastNotifiedPaneCard = nc; lastNotifiedConvView = nv;
+const nextCid = (nv && (ga(nv, K_CID) || resolveCascadeId(nv))) || (nc && resolveCascadeId(nc)) || '';
+const cidChanged = nextCid !== lastNotifiedCid;
+if (!force && !cidChanged && nc === lastNotifiedPaneCard && nv === lastNotifiedConvView) return;
+lastNotifiedPaneCard = nc; lastNotifiedConvView = nv; lastNotifiedCid = nextCid;
 const anc = nv || nc;
 if (nv) safe(() => convAuraCtl.setActiveView?.(nv));
 if (anc && getTelemetryMode() !== 'off') {
-const bar = safe(() => { const tel = getTel(); return tel?.setActiveBar?.(anc) || tel?.getBarForView?.(anc) || null; }) || null;
+const bar = safe(() => {
+const tel = getTel();
+if (!tel) return null;
+const hit = tel.setActiveBar?.(anc) || tel.getBarForView?.(anc) || null;
+if (force || cidChanged) tel.refresh?.({ immediate: true, ...(nextCid ? { cascadeId: nextCid } : {}) });
+return hit;
+}) || null;
 setPbHost(bar || anc);
 }
+if ((force || cidChanged) && pbInst && isFn(pbInst.sync)) safe(() => void pbInst.sync());
 };
 const trackActivePaneFromTarget = (t, sched = true) => {
 if (destroyed || !t?.closest || cl(t, S_IGN_DLG)) return false;
@@ -1845,13 +1854,14 @@ if (hb) dirtyAddedRoots.add(el);
   const measureSyncPhase = (flags, isFullSync = false) => {
     const inHome = !!(qsD(S_HM)), ih = inHome && !!(qsD(`${S_HM} ${S_HG}`)), sc = scCtl, hs = sc.heroState;
     const formalConv = !inHome ? (isLiveMainConv(activeConvView) ? activeConvView : sc.findFormalConvView?.()) : null;
-    const ci = formalConv ? ga(formalConv, K_CID) || resolveCascadeId(null) || '' : '';
+    const ci = formalConv ? ga(formalConv, K_CID) || resolveCascadeId(qs(formalConv, S_IB) || formalConv) || '' : '';
     const prevDetached = !!(lastFmCv && lastFmCv[K_IC] === false);
     const sw = !!(
       formalConv &&
       ((lastFmCv && formalConv !== lastFmCv && prevDetached) ||
         (ci && lastFormalCascadeId && ci !== lastFormalCascadeId && (!lastFmCv || formalConv === lastFmCv || prevDetached)))
     );
+    const cidSwitched = !!(formalConv && ci !== lastFormalCascadeId && (ci || lastFormalCascadeId));
     const ae = !isFullSync && !inHome && !!formalConv && (!hs.wasInFormalConv || sw);
     const homeComposerSampled = inHome && (flags.f || flags.r || flags.c) ? (sc.sampleHomeComposerRect?.(), true) : false;
     const convInputRect = hs.routeInitialized && hs.wasInHome && !inHome && formalConv && isMotionUltra() && !sc.isEntryMotionSuppressed?.() ? rc(qs(formalConv, S_IB) || qsD(S_IB)) : null;
@@ -1864,7 +1874,7 @@ if (hb) dirtyAddedRoots.add(el);
     const mc = !!(flags.o) && (!!mp || hadModelPanelOpen);
     const cp = isFullSync || flags.c ? measureCrabClearanceAll(sw) : null;
     if (flags.f || flags.r || flags.c || flags.t) convAuraCtl.prime?.();
-    return { inHome, ih, formalConv, ci, sw, ae, homeComposerSampled, convInputRect, sidebarSnap, visibleChangedHeaders, lo, cl: clList, mp, mc, cp, checkCaustics: isMotionStandardOrUltra() && !ae && !!(flags.f || flags.cf || flags.r) };
+    return { inHome, ih, formalConv, ci, sw, cidSwitched, ae, homeComposerSampled, convInputRect, sidebarSnap, visibleChangedHeaders, lo, cl: clList, mp, mc, cp, checkCaustics: isMotionStandardOrUltra() && !ae && !!(flags.f || flags.cf || flags.r) };
   };
 
   let enhSyncT = 0, enhancerSyncRaf = 0, lastEnhancerSyncAt = 0, enhConv = null;
@@ -1914,11 +1924,11 @@ const runSync = (forceFull = false) => {
     dirtyTableRemoved = false;
     clrS(); setAllDirty(false);
     const prevWasInHome = sc.heroState.wasInHome, prevWasInConv = sc.heroState.wasInFormalConv, effectiveFull = !!(forceFull || flags.f);
-    const measured = measureSyncPhase(flags, effectiveFull), { inHome, ih, formalConv: fc, ci, sw, ae: deferHeavyConvWork, mp, mc, sidebarSnap, visibleChangedHeaders: vh, lo } = measured;
+    const measured = measureSyncPhase(flags, effectiveFull), { inHome, ih, formalConv: fc, ci, sw, cidSwitched, ae: deferHeavyConvWork, mp, mc, sidebarSnap, visibleChangedHeaders: vh, lo } = measured;
     if (inHome) { lastFmCv = null; lastFormalCascadeId = ''; }
-    else if (fc) { lastFmCv = fc; if (ci) lastFormalCascadeId = ci; }
-    if (sw || (inHome && prevWasInConv)) { sc.cancelDeferredHydration(); getDomBus()?.cancelGroup?.('conv:'); }
-    const actualRouteJump = sw || inHome !== prevWasInHome || !!fc !== prevWasInConv, routeJumped = effectiveFull || actualRouteJump;
+    else if (fc) { lastFmCv = fc; lastFormalCascadeId = ci; }
+    if (sw || cidSwitched || (inHome && prevWasInConv)) { sc.cancelDeferredHydration?.(); getDomBus()?.cancelGroup?.('conv:'); }
+    const actualRouteJump = sw || cidSwitched || inHome !== prevWasInHome || !!fc !== prevWasInConv, routeJumped = effectiveFull || actualRouteJump;
     const deferRoutePostSync = !effectiveFull && routeJumped && !deferHeavyConvWork && perfStats.syncCount > 0 && isFn(getDomBus()?.scheduleTask);
     const { f, r, c, l, o, t, s, g, a, b, m, tk, cf } = flags, frc = !!(f || r || c);
     runGuardedMut(() => {
@@ -1950,6 +1960,7 @@ const runSync = (forceFull = false) => {
         if (!deferHeavyConvWork && tk) sc.syncThinkingSparks?.(latestPrimaryModelInfo, latestPaneModelMap);
         if (flags.mp) modelGlyphCtl.syncModelSelectorPanel(latestPrimaryModelInfo);
         else if (mc) syncMP(latestPrimaryModelInfo);
+        if (actualRouteJump && fc) notifyActivePaneModules(actPane, fc, true);
       }
       if (frc) sc.syncHeroRouteChoreography?.(measured);
       else {
@@ -2001,7 +2012,7 @@ return cv;
         if (f || l || routeJumped || ((flags.s || flags.g || flags.o) && W.__agPrismThought?.getTranslateTitles?.())) scanTh();
       }
       if (f || g) ensureSettingsSection();
-      if (frc || t) ensurePulseBridge(!!(f || t));
+      if (frc || t || actualRouteJump) ensurePulseBridge(!!(f || t || actualRouteJump));
       if (!deferRoutePostSync && (effectiveFull || s || c || o || r)) syncOffscreenRunningIo();
     });
     if (effectiveFull || c || r || routeJumped) safe(() => wp('PeriodicPicker')?.onHostTriggerChanged?.());
@@ -2366,6 +2377,7 @@ else if (an === 'style') maybeBumpAuxResize();
 continue;
 }
 if (an === A_QA) { if (!isThoughtIsolatedNode(tgt) && !isHoverCardNode(tgt)) dirtyFlags.c = anyRelevant = true; continue; }
+if (an === 'data-cascade-id') { if (!isOwnPluginNode(tgt)) dirtyFlags.r = dirtyFlags.c = convMount = anyRelevant = true; continue; }
 const tid = tidOf(tgt);
 const isClrWrap = (an === 'class' || an === 'hidden') && (ha(tgt, A_TK) || ha(tgt, A_Q) || ha(tgt, A_TT) || seenClrWraps.has(tgt) || clHas(tgt, 'agy-takeover-frame'));
 if (!ATTR_OBSERVED_TIDS.has(tid) && !isClrWrap) continue;
@@ -2479,7 +2491,7 @@ if (coreTornDown) return;
 coreTornDown = destroyed = true;
 for (const e of wPd.values()) cT(e.t); wPd.clear();
 safe(() => { if (W[K_SR] === onWRes) { if (pWR) W[K_SR] = pWR; else delete W[K_SR]; } });
-actPane = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
+actPane = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; lastNotifiedCid = ''; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
 cancelScheduledSync(); scCtl.clearTransientTimers?.();
 blRaf = cAF(blRaf); pendBlVps.clear(); clrS(bleedEls); dirtyTableRemoved = false;
 clearWinBlur(); finishResizing(false); unmountCrab();

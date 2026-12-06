@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   GUID_RE,
+  RPC_ROUTE_STORAGE,
   USAGE_CACHE_MAX_BYTES,
   USAGE_CACHE_MAX_PER_SCOPE,
   USAGE_CACHE_MAX_SCOPES,
@@ -28,6 +29,21 @@ export function isTelemetryDisabled(tel, cfgOverride = null) {
   }
 }
 
+const ACTIVE_WINDOW_TELEMETRY_GRACE_MS = 300_000;
+
+function hasRecentlyVisitedOpenWindow(tel, now) {
+  const sessions = tel._getSessions?.();
+  if (!sessions || typeof sessions.values !== 'function') return false;
+  for (const entry of sessions.values()) {
+    if (!entry || entry.session?.closed) continue;
+    const touchedAt = entry._lastTelemetryTouchAt || 0;
+    if (touchedAt > 0 && now - touchedAt < ACTIVE_WINDOW_TELEMETRY_GRACE_MS) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function releaseIdleTelemetry(tel, force = false) {
   const hasAny =
     tel._entryStores.size ||
@@ -50,10 +66,22 @@ export function releaseIdleTelemetry(tel, force = false) {
     return false;
   }
   if (!force) {
-    const idleMs = Date.now() - (tel._lastTelemetryActivityAt || 0);
+    const now = Date.now();
+    const idleMs = now - (tel._lastTelemetryActivityAt || 0);
     if (idleMs < 60000 || tel._usageCacheFlushPromise) return false;
+    // Prune closed or genuinely expired (>5m) window stores first while keeping recently visited open windows warm.
+    for (const [entry, slot] of [...tel._entryStores.entries()]) {
+      const closed = Boolean(entry?.session?.closed);
+      const lastUsedAt = slot?.lastUsedAt || entry?._lastTelemetryTouchAt || 0;
+      if (closed || !lastUsedAt || now - lastUsedAt >= ACTIVE_WINDOW_TELEMETRY_GRACE_MS) {
+        disposeEntryMetrics(tel, entry);
+      }
+    }
+    if (tel._entryStores.size > 0 || hasRecentlyVisitedOpenWindow(tel, now)) {
+      return false;
+    }
   }
-  for (const entry of tel._entryStores.keys()) disposeEntryMetrics(tel, entry);
+  for (const entry of [...tel._entryStores.keys()]) disposeEntryMetrics(tel, entry);
   const storeClient = tel._lazyStore?.client || null;
   const lsClient = tel._lazyLsClient && tel._lazyLsClient !== storeClient ? tel._lazyLsClient : null;
   const targets = [tel._lazyUsage, tel._lazyStore, lsClient];
@@ -153,10 +181,14 @@ export function disposeEntryMetrics(tel, entry) {
 }
 
 export async function ensureMetricsCollector(tel, entry = null) {
+  const now = Date.now();
+  tel._lastTelemetryActivityAt = now;
+  if (entry) entry._lastTelemetryTouchAt = now;
   if (tel._customMetricsProvider) return tel._customMetricsProvider;
   const scopeKey = entry && tel.resolveEntryScopeKey(entry);
   const isolated = entry && (scopeKey !== 'local' || entry._usageScopeVerified !== true);
   let store;
+  let isolatedSlot = null;
   if (isolated) {
     const documentGeneration = entry.sidebarDocument;
     let slot = tel._entryStores.get(entry);
@@ -172,9 +204,12 @@ export async function ensureMetricsCollector(tel, entry = null) {
           history: createRendererHistory(),
         });
       });
-      slot = { documentGeneration, scopeKey, storePromise };
+      slot = { documentGeneration, scopeKey, storePromise, lastUsedAt: now };
       tel._entryStores.set(entry, slot);
+    } else {
+      slot.lastUsedAt = now;
     }
+    isolatedSlot = slot;
     store = await slot.storePromise;
   } else {
     if (entry) disposeEntryMetrics(tel, entry);
@@ -183,7 +218,13 @@ export async function ensureMetricsCollector(tel, entry = null) {
       const activePort = discoverActivePort(tel._overridePort, tel._portFile);
       tel._lazyStore ??= new MetricsStore({
         dataDir: resolveTelemetryDataDir(tel),
-        rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: 'local' }),
+        rendererRpc: (m, b) => {
+          const ctx = RPC_ROUTE_STORAGE.getStore();
+          const routeOpts = ctx && ctx.owner === tel
+            ? { ...ctx, scopeKey: ctx.scopeKey || 'local' }
+            : { scopeKey: 'local' };
+          return tel.invokeRendererLsRpc(m, b, routeOpts);
+        },
         quotaGuard: tel._quotaForceRefreshGuard,
         ...(activePort ? { cdpPort: activePort } : {}),
       });
@@ -191,16 +232,23 @@ export async function ensureMetricsCollector(tel, entry = null) {
     store = tel._lazyStore;
   }
   return async (input) => {
+    const callNow = Date.now();
+    tel._lastTelemetryActivityAt = callNow;
+    if (entry) entry._lastTelemetryTouchAt = callNow;
+    if (isolatedSlot) isolatedSlot.lastUsedAt = callNow;
     if (!isolated) syncClientCdpPort(tel, store);
     const safeId = input?.conversationId && GUID_RE.test(input.conversationId) ? input.conversationId : null;
-    const base = await store.snapshot({
+    const snapParams = {
       conversationId: safeId,
       force: Boolean(input?.force),
       freshContext: Boolean(input?.freshContext),
       quotaRefresh: Boolean(input?.quotaRefresh),
       selectLatest: input?.selectLatest === false ? false : true,
       includeConversations: input?.includeConversations !== false,
-    });
+    };
+    const base = !isolated && entry
+      ? await RPC_ROUTE_STORAGE.run({ owner: tel, preferredEntry: entry, scopeKey: 'local' }, () => store.snapshot(snapParams))
+      : await store.snapshot(snapParams);
     if (isolated && !store.owned()) throw new Error('renderer_document_replaced');
     let usageSnap = null;
     if (!isolated && input?.includeUsage === true) {
