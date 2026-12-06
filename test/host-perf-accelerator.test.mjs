@@ -710,3 +710,83 @@ test('Ch26 handles node remove/re-insert observedSet lifecycle, destroy->sync re
 
   ctrl.destroy();
 });
+
+test('Optimization 3: viewMo coalesces burst mutations per frame via rAF (and 16ms fallback) and cancels pending work on destroy/detach', () => {
+  const { doc, html, body, makeEl, MockIntersectionObserver, MockMutationObserver, observerRecords } = createMockHostDom();
+  const rafs = new Map();
+  let nextRafId = 1;
+  const cancelledRafs = [];
+  let qsaConvCalls = 0;
+  const origQsa = doc.querySelector.bind(doc);
+  doc.querySelector = (sel) => {
+    if (sel === '[data-testid="conversation-view"]') qsaConvCalls += 1;
+    return origQsa(sel);
+  };
+
+  const win = {
+    document: doc,
+    IntersectionObserver: MockIntersectionObserver,
+    MutationObserver: MockMutationObserver,
+    requestAnimationFrame: (fn) => { const id = nextRafId++; rafs.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => { cancelledRafs.push(id); rafs.delete(id); },
+    setTimeout,
+    clearTimeout,
+  };
+
+  const convView = makeEl('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  for (let i = 0; i < 4; i += 1) {
+    const t = makeEl('div');
+    t.setAttribute('data-turn-idx', String(i));
+    convView.appendChild(t);
+  }
+  body.appendChild(convView);
+  html.setAttribute('data-ag-cs-stream-active', '1');
+
+  const ctrl = hostPerf.mountHostPerfAccelerator({ doc, root: win, config: cdp.DEFAULT_CONFIG });
+  const viewMo = observerRecords.moInstances.find((m) => m.target === convView);
+  assert.ok(viewMo, 'viewMo must observe streaming turn container');
+
+  // Append a new streaming turn and trigger 20 synchronous viewMo bursts in 1 frame
+  const newTurn = makeEl('div');
+  newTurn.setAttribute('data-turn-idx', '4');
+  convView.appendChild(newTurn);
+
+  qsaConvCalls = 0;
+  for (let i = 0; i < 20; i += 1) viewMo.trigger([{ type: 'childList', target: convView }]);
+  assert.equal(qsaConvCalls, 0, 'Burst viewMo mutations must not scan turns synchronously');
+  assert.equal(rafs.size, 1, '20 burst viewMo callbacks must coalesce into 1 rAF');
+
+  // Flush the single queued rAF -> runs turn scan ONCE and updates history turns
+  for (const [id, fn] of [...rafs.entries()]) { rafs.delete(id); fn(); }
+  assert.equal(qsaConvCalls, 1, 'Coalesced rAF must scan turn container once');
+  assert.equal(ctrl.getStatus().histTurnsCount, 3, 'Offloaded history turn count must reflect new turn after rAF');
+
+  // Queue another viewMo burst then destroy() -> pending rAF is canceled cleanly & 0 post-destroy scans run
+  viewMo.trigger([{ type: 'childList', target: convView }]);
+  assert.equal(rafs.size, 1);
+  ctrl.destroy();
+  assert.equal(rafs.size, 0, 'destroy() must cancel pending viewMo rAF');
+  assert.equal(cancelledRafs.length, 1);
+
+  // Fallback without requestAnimationFrame uses setTimeout(..., 16) and cancels cleanly on destroy
+  const timers = new Map();
+  let nextTid = 1;
+  const clearedTimers = [];
+  const winNoRaf = {
+    document: doc,
+    IntersectionObserver: MockIntersectionObserver,
+    MutationObserver: MockMutationObserver,
+    setTimeout: (fn, ms) => { const id = nextTid++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { clearedTimers.push(id); timers.delete(id); },
+  };
+  const ctrl2 = hostPerf.mountHostPerfAccelerator({ doc, root: winNoRaf, config: cdp.DEFAULT_CONFIG });
+  const viewMo2 = observerRecords.moInstances.at(-1);
+  viewMo2.trigger([]);
+  viewMo2.trigger([]);
+  assert.equal(timers.size, 1, 'Without rAF, burst viewMo must coalesce onto 1 fallback timer');
+  assert.equal([...timers.values()][0].ms, 16);
+  ctrl2.destroy();
+  assert.equal(timers.size, 0, 'destroy() must clear fallback viewMo timer');
+  assert.ok(clearedTimers.length >= 1);
+});

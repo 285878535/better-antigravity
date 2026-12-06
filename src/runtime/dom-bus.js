@@ -31,7 +31,7 @@
   const CD_SKIP_CLS_RE = /(?:^|\s)(?:monaco-editor|prose|markdown-body|rendered-markdown)(?:\s|$)/;
   const CD_CTL_TID_RE = /^(?:worked-for-collapsible|step-plan-chip|tool-group-collapsible|(?:thinking-collapsible|permissions-selector)-trigger|plan-command-fyi-alert|changed-files-card-header)$/;
   const CD_SKIP_ATTRS = ['data-prism-i18n', 'data-ag-owned', 'data-ag-no-i18n', 'data-markdown-root'];
-  const ED_CTL_RE = /^(?:BUTTON|STYLE|IFRAME)$/;
+  const ED_CTL_RE = /^(?:BUTTON|STYLE|IFRAME|IMG)$/;
   const SCROLL_CLS_RE = /(?:^|\s)overflow-y-(?:auto|scroll)(?:\s|$)/;
   const isF = (v) => typeof v === 'function', isS = (v) => typeof v === 'string', isN = (v) => typeof v === 'number';
   const isO = (v) => !!(v && typeof v === 'object'), isA = Array.isArray, isFin = Number.isFinite;

@@ -27,14 +27,7 @@
   const normTh = (raw) => { const s = String(raw ?? '80').trim().toLowerCase(); return THRESHOLDS.includes(s) ? s : '80'; };
   const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const BUBBLE_SEL = '[data-testid="user-message-bubble"], [data-testid="planner-response-text"], [data-testid="agent-response"]';
-  const DIFF_SKIP_SEL = shieldApi()?.DIFF_SKIP_SEL || '[data-testid="changed-files-card"], .monaco-diff-editor';
-  const APPROVAL_CONTAINER_SEL = shieldApi()?.APPROVAL_CONTAINER_SEL || '';
-  const APPROVAL_BTN_SEL = shieldApi()?.APPROVAL_BTN_SEL || '';
-  const DIALOG_SKIP_SEL = shieldApi()?.DIALOG_SKIP_SEL || '[role="dialog"], .agy-overlay, [data-testid="overview-panel"]';
-  const STREAM_INDICATOR_SEL = shieldApi()?.STREAM_INDICATOR_SEL || '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-is-streaming="true"], [data-streaming="true"], [aria-busy="true"]';
   const PULSE_BAR_SEL = shieldApi()?.PULSE_BAR_SEL || '#ag-prism-pulse-bar, [data-ag-prism-pulse-bar="true"], #ag-pulse-status-bar, [data-ag-pulse-bar="true"]';
-  const inSidePanel = (n) => Boolean(shieldApi()?.inSidePanel?.(n));
-  const isNodeVisible = (el) => Boolean(shieldApi()?.isNodeVisible?.(el));
   const isClickable = (b) => Boolean(shieldApi()?.isClickable?.(b));
 
   function createContextGuardController(options = {}) {
@@ -52,7 +45,9 @@
     const slashTimers = new Set(), listeners = [], sessionState = new Map(), canceledSessions = new Set(), snoozedSessions = new Map();
     let activeShield = null, lastUserScrollAtMs = 0, lastSnapshot = null, blockedReason = '', lastObservedCid = '', lastRouteUrl = '';
     let domBusUnsub = null;
-    const uiState = { cardSectionEl: null, cardStyleEl: null, activeCardRoot: null, bannerEl: null, bannerMsgEl: null, bannerStyleEl: null };
+    const uiState = { cardSectionEl: null, cardStyleEl: null, activeCardRoot: null, cardSig: '', bannerEl: null, bannerMsgEl: null, bannerStyleEl: null };
+    const domCache = { cv: null, ph: null, ed: null, fiber: { dirty: true, cv: null, route: '', domNode: null, propKey: '', cid: '' } };
+    const invDom = () => { domCache.cv = domCache.ph = domCache.ed = null; domCache.fiber.dirty = true; };
     const readRouteUrl = () => { const l = win?.location; return l ? `${l.pathname || ''}|${l.search || ''}|${l.hash || ''}` : ''; };
     lastRouteUrl = readRouteUrl();
 
@@ -77,68 +72,28 @@
     };
 
     const isHibernated = () => Boolean(blurred || doc?.hidden || ga(doc?.documentElement, 'data-ag-cs-win-blur') === '1');
-    const findConvView = () => q(doc, '[data-testid="conversation-view"][data-active="true"], [data-testid="conversation-view"][data-focused="true"]') || q(doc, '[data-testid="conversation-view"]');
+    const findConvView = (fresh = false) => {
+      if (!fresh && domCache.cv && domCache.cv.isConnected !== false && ga(domCache.cv, 'data-testid') === 'conversation-view') return domCache.cv;
+      return (domCache.cv = q(doc, '[data-testid="conversation-view"][data-active="true"], [data-testid="conversation-view"][data-focused="true"]') || q(doc, '[data-testid="conversation-view"]'));
+    };
     const getPulseHost = (scope = null) => {
+      if (!scope && domCache.ph && domCache.ph.isConnected !== false) return domCache.ph;
       const cv = scope || findConvView();
       if (cv) {
         const scoped = q(cv, PULSE_BAR_SEL);
-        if (scoped) return scoped;
+        if (scoped) return (domCache.ph = scoped);
       }
-      return doc?.getElementById?.('ag-prism-pulse-bar') || q(doc, PULSE_BAR_SEL);
+      return (domCache.ph = doc?.getElementById?.('ag-prism-pulse-bar') || q(doc, PULSE_BAR_SEL));
     };
     const countConvBubbles = () => qa(findConvView() || doc, BUBBLE_SEL).length;
-    const detectCascadeId = () => shieldApi()?.detectCascadeIdHelper?.(findConvView, win) || 'default-session';
+    const detectCascadeId = (cv = null, fresh = false) => shieldApi()?.detectCascadeIdHelper?.(cv ? () => cv : () => findConvView(fresh), win, domCache.fiber, fresh) || 'default-session';
 
-    const isStreaming = () => {
-      if (ga(doc?.documentElement, 'data-ag-cs-stream-active') === '1') return true;
-      const convScope = findConvView();
-      const candidates = convScope
-        ? (convScope.matches?.(STREAM_INDICATOR_SEL) ? [convScope, ...qa(convScope, STREAM_INDICATOR_SEL)] : qa(convScope, STREAM_INDICATOR_SEL))
-        : qa(doc, STREAM_INDICATOR_SEL);
-      for (const el of candidates) {
-        if (!el || el.disabled === true || el.hasAttribute?.('disabled') || ga(el, 'aria-disabled') === 'true') continue;
-        if (inSidePanel(el) || el.closest?.(DIALOG_SKIP_SEL) || !isNodeVisible(el)) continue;
-        return true;
-      }
-      return false;
-    };
+    const isStreaming = (cvArg = null) => Boolean(shieldApi()?.isStreamingHelper?.(doc, cvArg || findConvView()));
+    const hasPendingApproval = (snap = null, cvArg = null) => snap?.pendingApproval === true || Boolean(options.hasPendingApproval?.()) || Boolean(shieldApi()?.hasPendingApprovalHelper?.(doc, cvArg || findConvView()));
+    const findComposer = (cvArg = null, fresh = false) => shieldApi()?.findComposerHelper?.(doc, cvArg || findConvView(fresh), domCache, fresh) || null;
 
-    const hasPendingApproval = (snap = null) => {
-      if (snap?.pendingApproval === true) return true;
-      if (typeof options.hasPendingApproval === 'function' && options.hasPendingApproval()) return true;
-      const scopes = [];
-      const cv = findConvView();
-      if (cv) scopes.push(cv);
-      if (doc && doc !== cv) scopes.push(doc);
-      for (const scope of scopes) {
-        for (const el of qa(scope, APPROVAL_CONTAINER_SEL)) {
-          if (!el || inSidePanel(el) || !isNodeVisible(el)) continue;
-          if (el.closest?.('[data-testid="ask-question-entry-readonly"], ' + DIFF_SKIP_SEL)) continue;
-          if (ga(el, 'data-testid') === 'ask-question-option' && ga(el, 'aria-disabled') === 'true') continue;
-          return true;
-        }
-        for (const btn of qa(scope, APPROVAL_BTN_SEL)) {
-          if (!btn || inSidePanel(btn) || !isNodeVisible(btn)) continue;
-          if (btn.disabled || ga(btn, 'aria-disabled') === 'true') continue;
-          if (btn.closest?.(DIFF_SKIP_SEL + ', [data-testid="agent-input-box"]')) continue;
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const findComposer = () => {
-      const edSel = '[data-lexical-editor="true"], [contenteditable="true"], textarea';
-      for (const box of qa(doc, '[data-testid="agent-input-box"], .surface-composer-card')) {
-        if (!box || inSidePanel(box) || !isNodeVisible(box)) continue;
-        const ed = qa(box, edSel).find((el) => el && !inSidePanel(el) && isNodeVisible(el));
-        if (ed) return ed;
-      }
-      return qa(findConvView() || doc, edSel).find((el) => el && !inSidePanel(el) && isNodeVisible(el) && Boolean(el.closest?.('[data-testid="agent-input-box"], .surface-composer-card, [data-testid="composer-editor"]'))) || null;
-    };
-
-    const readDraft = () => {
-      const ed = findComposer();
+    const readDraft = (cvArg = null, fresh = false) => {
+      const ed = findComposer(cvArg, fresh);
       if (!ed) return '';
       const tag = String(ed.tagName || '').toUpperCase();
       return String((tag === 'TEXTAREA' || tag === 'INPUT' ? ed.value : ed.textContent) || '').replace(/\u200B/g, '').trim();
@@ -171,7 +126,7 @@
       });
     };
 
-    const writeComposer = (text, opts) => shieldApi()?.writeComposer?.({ doc, win, readDraft, findComposer }, text, opts) || { ok: false, reason: 'shield-missing' };
+    const writeComposer = (text, opts, cvArg = null, fresh = false) => shieldApi()?.writeComposer?.({ doc, win, readDraft: () => readDraft(cvArg, fresh), findComposer: () => findComposer(cvArg, fresh) }, text, opts) || { ok: false, reason: 'shield-missing' };
     const findSlashCompactTarget = () => shieldApi()?.findSlashCompactTarget?.(doc) || null;
     const clickSendBtn = (ed) => Boolean(shieldApi()?.clickSendBtn?.(ed, isClickable));
 
@@ -204,14 +159,15 @@
       if (destroyed || !cfg.enabled) return { ok: false, reason: 'disabled' };
       syncNavEpoch();
       if (txOpts.expectedEpoch !== undefined && navEpoch !== txOpts.expectedEpoch) return { ok: false, reason: 'nav-epoch-changed' };
-      const startCid = detectCascadeId();
+      const liveCv = findConvView(true), txCv = txOpts.expectedCv || liveCv;
+      if (txOpts.expectedCv && (txOpts.expectedCv.isConnected === false || (liveCv && liveCv !== txOpts.expectedCv))) return { ok: false, reason: 'pane-changed' };
+      const startCid = detectCascadeId(txCv, true);
       if (expectedCid && startCid !== expectedCid) return { ok: false, reason: 'session-changed' };
-      const txEpoch = navEpoch, txCv = txOpts.expectedCv || findConvView();
-      if (txOpts.expectedCv && (txOpts.expectedCv.isConnected === false || (txCv && txCv !== txOpts.expectedCv))) return { ok: false, reason: 'pane-changed' };
+      const txEpoch = navEpoch;
       const blocker = getSafetyBlocker();
       if (blocker) { blockedReason = blocker; return { ok: false, reason: blocker }; }
       cancelActiveCompactTx(true);
-      const edPrev = findComposer(), prevAct = doc?.activeElement || null;
+      const edPrev = findComposer(txCv, true), prevAct = doc?.activeElement || null;
       if (txCv && edPrev && !txCv.contains?.(edPrev)) return { ok: false, reason: 'editor-pane-mismatch' };
       const inEd = Boolean(prevAct && edPrev && (prevAct === edPrev || edPrev.contains?.(prevAct)));
       const restoreFocus = (ed) => {
@@ -219,7 +175,7 @@
         safe(() => ed?.blur?.());
         if (prevAct && prevAct !== doc?.body && prevAct !== doc?.documentElement && prevAct.isConnected !== false) safe(() => prevAct.focus?.({ preventScroll: true }));
       };
-      const shield = engageScrollShield(), wr = writeComposer(COMPACT_CMD, { allowEmptyOnly: true });
+      const shield = engageScrollShield(), wr = writeComposer(COMPACT_CMD, { allowEmptyOnly: true }, txCv, true);
       if (!wr.ok) { shield.release(); return wr; }
       const tx = { id: ++compactTxSeq, cid: startCid, editor: wr.editor, shield, cancelled: false, done: false };
       activeCompactTx = tx;
@@ -231,7 +187,7 @@
         sess.lastAutoSentAtMs = nowFn();
       };
       const abortTx = (reason) => {
-        const curDraft = readDraft();
+        const curDraft = readDraft(txCv, true);
         const shouldRollback = curDraft === COMPACT_CMD;
         cancelActiveCompactTx(shouldRollback);
         restoreFocus(wr.editor);
@@ -241,10 +197,10 @@
         if (tx.cancelled || tx.done || destroyed || !cfg.enabled) return false;
         if (syncNavEpoch() || navEpoch !== txEpoch) return false;
         if (wr.editor?.isConnected === false) return false;
-        const curCv = findConvView();
+        const curCv = findConvView(true);
         if (txCv && (txCv.isConnected === false || (curCv && curCv !== txCv) || !txCv.contains?.(wr.editor))) return false;
-        if (detectCascadeId() !== startCid) return false;
-        if (hasPendingApproval() || isStreaming()) return false;
+        if (detectCascadeId(curCv || txCv, true) !== startCid) return false;
+        if (hasPendingApproval(null, curCv || txCv) || isStreaming(curCv || txCv)) return false;
         const tag = String(wr.editor.tagName || '').toUpperCase();
         const cur = String((tag === 'TEXTAREA' || tag === 'INPUT' ? wr.editor.value : wr.editor.textContent) || '').replace(/\u200B/g, '').trim();
         return cur === COMPACT_CMD;
@@ -328,15 +284,15 @@
       if (destroyed || !cfg.enabled || isHibernated()) return { ok: false, reason: 'disabled' };
       if (syncNavEpoch()) return { ok: false, reason: 'nav-epoch-changed' };
       if (expectedEpoch !== undefined && expectedEpoch !== null && navEpoch !== expectedEpoch) return { ok: false, reason: 'nav-epoch-changed' };
-      const curCid = detectCascadeId();
+      const curCv = findConvView(true);
+      if (expectedCv && (expectedCv.isConnected === false || (curCv && curCv !== expectedCv))) return { ok: false, reason: 'pane-changed' };
+      const paneCv = expectedCv || curCv, curCid = detectCascadeId(paneCv, true);
       if (!curCid || !expectedCid || curCid !== expectedCid) return { ok: false, reason: 'session-changed' };
       if (snapObj !== null) {
         if (!snapObj || snapObj.verifiedCid !== true || !snapObj.cascadeId || snapObj.cascadeId !== curCid) return { ok: false, reason: 'unverified-cid' };
         if (snapObj.navEpoch !== undefined && snapObj.navEpoch !== navEpoch) return { ok: false, reason: 'nav-epoch-changed' };
       }
-      const curCv = findConvView();
-      if (expectedCv && (expectedCv.isConnected === false || (curCv && curCv !== expectedCv))) return { ok: false, reason: 'pane-changed' };
-      const paneCv = expectedCv || curCv, ed = findComposer();
+      const ed = findComposer(paneCv, true);
       if (paneCv && ed && !paneCv.contains?.(ed)) return { ok: false, reason: 'editor-pane-mismatch' };
       return { ok: true, cid: curCid, epoch: navEpoch, cv: paneCv };
     };
@@ -450,11 +406,11 @@
         const p = JSON.parse(raw);
         if (expectedTxId && p?.txId !== expectedTxId) return false;
         if (!p?.prompt || nowFn() - Number(p.at || 0) > 30000) { storage.removeItem(PENDING_CLEAR_KEY); return false; }
-        const curCid = detectCascadeId();
+        const curCv = findConvView(true), curCid = detectCascadeId(curCv, true);
         if (p.fromCid && p.fromCid !== 'default-session' && curCid === p.fromCid) return false;
         if (p.hadBubbles && curCid === 'default-session' && countConvBubbles() > 0) return false;
-        if (!findComposer() || readDraft().length > 0) return false;
-        if (writeComposer(p.prompt, { allowEmptyOnly: true }).ok) { storage.removeItem(PENDING_CLEAR_KEY); return true; }
+        if (!findComposer(curCv, true) || readDraft(curCv, true).length > 0) return false;
+        if (writeComposer(p.prompt, { allowEmptyOnly: true }, curCv, true).ok) { storage.removeItem(PENDING_CLEAR_KEY); return true; }
         return false;
       }));
     };
@@ -463,7 +419,7 @@
       if (destroyed || !cfg.enabled) return { ok: false };
       clearPendingBrief();
       const txId = ++clearTxSeq;
-      const fromCid = detectCascadeId(), hadBubbles = countConvBubbles() > 0;
+      const fromCid = detectCascadeId(findConvView(true), true), hadBubbles = countConvBubbles() > 0;
       const prompt = mode === 'blank' ? '' : buildCleanBrief(focus);
       if (typeof options.onNavigateNewConversation === 'function') options.onNavigateNewConversation({ fromCid, hadBubbles, mode, prompt });
       else {
@@ -487,7 +443,7 @@
       return { ok: true, mode, prompt };
     };
 
-    const detachCardSection = () => { safe(() => uiState.cardSectionEl?.remove?.()); safe(() => uiState.cardStyleEl?.remove?.()); uiState.cardSectionEl = uiState.cardStyleEl = uiState.activeCardRoot = null; };
+    const detachCardSection = () => { safe(() => uiState.cardSectionEl?.remove?.()); safe(() => uiState.cardStyleEl?.remove?.()); uiState.cardSectionEl = uiState.cardStyleEl = uiState.activeCardRoot = null; uiState.cardSig = ''; };
 
     const persistThreshold = (nextVal) => {
       const norm = normTh(nextVal);
@@ -496,8 +452,8 @@
       if (cid) { canceledSessions.delete(cid); snoozedSessions.delete(cid); }
       safe(() => win?.__agPrismSetting?.(JSON.stringify({ key: 'compactThreshold', value: norm })));
       safe(() => { const st = (win?.__agPrism || G?.__agPrism)?.getState?.(); if (st?.cfg) st.cfg.compactThreshold = norm; });
-      renderCardSection();
-      void evaluateNow();
+      if (destroyed || !cfg.enabled || isHibernated()) renderCardSection();
+      else void evaluateNow();
     };
 
     const renderCardSection = () => {
@@ -511,10 +467,11 @@
 
     const readPanePulseBarPct = (cid, cv) => shieldApi()?.readPanePulseBarPct?.(cid, cv, win) ?? null;
 
-    const sampleSnapshot = async () => {
+    const sampleSnapshot = async (pre = null) => {
       syncNavEpoch();
-      const snapEpoch = navEpoch, convView = findConvView();
-      const cid = detectCascadeId(), streaming = isStreaming(), draft = readDraft(), pendingApproval = hasPendingApproval();
+      const snapEpoch = navEpoch, convView = pre ? pre.convView : findConvView();
+      const cid = pre ? pre.cid : detectCascadeId(convView), streaming = pre ? pre.streaming : isStreaming(convView);
+      const draft = pre ? pre.draft : readDraft(), pendingApproval = pre ? pre.pendingApproval : hasPendingApproval(null, convView);
       const unverified = () => ({ cascadeId: '', verifiedCid: false, usedFraction: null, usedPct: null, compactedCount: 0, streaming, draft, pendingApproval, navEpoch: snapEpoch, convView });
       if (typeof options.getContextSnapshot === 'function') {
         const c = await options.getContextSnapshot({ cascadeId: cid });
@@ -562,6 +519,7 @@
     const handleCidChange = (nextCid) => {
       if (lastObservedCid && nextCid !== lastObservedCid) {
         navEpoch += 1;
+        invDom();
         clearPendingState();
       }
       lastObservedCid = nextCid;
@@ -570,18 +528,21 @@
     const evaluateNow = async () => {
       if (destroyed || !cfg.enabled || isHibernated()) return lastSnapshot;
       syncNavEpoch();
-      const curCid = detectCascadeId();
+      const convView = findConvView(true), curCid = detectCascadeId(convView);
+      const streaming = isStreaming(convView), pendingApproval = hasPendingApproval(null, convView);
+      let draft = readDraft(convView);
       handleCidChange(curCid);
-      renderCardSection(); consumePendingBrief();
+      renderCardSection();
+      if (consumePendingBrief()) draft = readDraft(findConvView(true));
       const mySeq = ++sampleSeq;
-      const snap = await sampleSnapshot();
+      const snap = await sampleSnapshot({ convView, cid: curCid, streaming, draft, pendingApproval });
       if (mySeq !== sampleSeq || destroyed || !cfg.enabled || isHibernated()) return lastSnapshot;
       if (syncNavEpoch()) return null;
-      const postCid = detectCascadeId();
+      const postCv = findConvView(true), postCid = detectCascadeId(postCv, true);
       if (!snap || snap.verifiedCid !== true || !Number.isFinite(snap.usedPct)) {
         lastSnapshot = null; blockedReason = ''; stopCountdown(); return snap;
       }
-      if (!snap.cascadeId || !postCid || snap.cascadeId !== postCid || snap.navEpoch !== navEpoch) {
+      if (!snap.cascadeId || !postCid || snap.cascadeId !== postCid || (convView && postCv && postCv !== convView) || snap.navEpoch !== navEpoch) {
         lastSnapshot = null; blockedReason = ''; stopCountdown(); return null;
       }
       const prevCid = lastSnapshot?.cascadeId || '';
@@ -641,8 +602,9 @@
 
     const onRouteChange = () => {
       if (destroyed || !cfg.enabled || isHibernated()) return;
+      invDom();
       const urlChanged = syncNavEpoch();
-      const nextCid = detectCascadeId();
+      const nextCid = detectCascadeId(findConvView(true), true);
       if (urlChanged || nextCid !== lastObservedCid || !lastSnapshot) {
         handleCidChange(nextCid);
         void evaluateNow();
@@ -668,19 +630,21 @@
       if (!bus || typeof bus.subscribe !== 'function') return;
       domBusUnsub = bus.subscribe('context-guard', (recs) => {
         if (destroyed || !cfg.enabled || isHibernated()) return;
-        const cidMut = Array.isArray(recs) && recs.some((m) => m?.type === 'attributes' && m?.attributeName === 'data-cascade-id');
-        if (cidMut) {
+        invDom();
+        const attrMut = Array.isArray(recs) && recs.some((m) => m?.type === 'attributes' && (m?.attributeName === 'data-cascade-id' || m?.attributeName === 'data-active' || m?.attributeName === 'data-focused'));
+        if (attrMut) {
           onRouteChange();
           return;
         }
+        const blocker = cdState ? getSafetyBlocker() : '';
         renderCardSection();
-        if (cdState && getSafetyBlocker()) { blockedReason = getSafetyBlocker(); stopCountdown(); }
+        if (blocker) { blockedReason = blocker; stopCountdown(); }
       }, {
         doc, win, priority: 'low', throttleMs: 120, ignoreEditor: true,
-        observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] },
+        observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id', 'data-active', 'data-focused'] },
         filter: (m) => {
           if (destroyed || !cfg.enabled || isHibernated()) return false;
-          if (m?.type === 'attributes' && m?.attributeName === 'data-cascade-id') return true;
+          if (m?.type === 'attributes' && (m?.attributeName === 'data-cascade-id' || m?.attributeName === 'data-active' || m?.attributeName === 'data-focused')) return true;
           if (m?.type !== 'childList') return false;
           if (!cdState && uiState.cardSectionEl && uiState.cardSectionEl.isConnected !== false) return false;
           const tg = m.target;

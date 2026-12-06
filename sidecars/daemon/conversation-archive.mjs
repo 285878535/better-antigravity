@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import runInBgRecovery from '../../src/platform/run-in-bg-recovery.cjs';
+import _fa from '../../src/utils/fs-atomic.cjs';
 import _sl from '../../src/utils/service-locale.cjs';
 import _sm from '../../src/utils/service-messages-storage.cjs';
 import {
@@ -80,6 +81,7 @@ export {
   scanBrainStorageSync,
   scanBrainStorageAsync,
 };
+const { writeFileAtomicAsync } = _fa;
 const { resolveServiceLocale, detectSystemServiceLocale } = _sl;
 const { getStorageMessage: sMsg, sanitizeBatchEchoText } = _sm;
 
@@ -132,16 +134,19 @@ function splitPathChain(targetPath) {
   return { root: parsed.root, parts: resolved.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean) };
 }
 
+const isDarwinRootCandidate = (curPath) => process.platform === 'darwin' && (curPath === '/var' || curPath === '/tmp');
 function isDarwinSystemRootSymlink(curPath) {
-  if (process.platform !== 'darwin' || (curPath !== '/var' && curPath !== '/tmp')) return false;
+  if (!isDarwinRootCandidate(curPath)) return false;
   try { return matchesDarwinSystemRootTarget(curPath, fs.readlinkSync(curPath)); } catch { return false; }
 }
-
 async function isDarwinSystemRootSymlinkAsync(curPath) {
-  if (process.platform !== 'darwin' || (curPath !== '/var' && curPath !== '/tmp')) return false;
+  if (!isDarwinRootCandidate(curPath)) return false;
   try { return matchesDarwinSystemRootTarget(curPath, await fs.promises.readlink(curPath)); } catch { return false; }
 }
 
+function checkDirStat(resolved, st) {
+  if (!st || !st.isDirectory()) throw new Error(`Expected directory but found non-directory: ${resolved}`);
+}
 async function assertPathChainNoSymlinksAsync(targetPath, label = 'path') {
   const { root, parts } = splitPathChain(targetPath);
   let cur = root, lastStat = null;
@@ -154,14 +159,10 @@ async function assertPathChainNoSymlinksAsync(targetPath, label = 'path') {
         throw new Error(`Refusing symbolic link in ${label} chain: ${cur}`);
       }
       lastStat = st;
-    } catch (err) {
-      if (err && err.code === 'ENOENT') { lastStat = null; break; }
-      throw err;
-    }
+    } catch (err) { if (err?.code === 'ENOENT') { lastStat = null; break; } throw err; }
   }
   return lastStat;
 }
-
 function assertPathChainNoSymlinks(targetPath, label = 'path') {
   const { root, parts } = splitPathChain(targetPath);
   let cur = root, lastStat = null;
@@ -174,26 +175,26 @@ function assertPathChainNoSymlinks(targetPath, label = 'path') {
         throw new Error(`Refusing symbolic link in ${label} chain: ${cur}`);
       }
       lastStat = st;
-    } catch (err) {
-      if (err && err.code === 'ENOENT') { lastStat = null; break; }
-      throw err;
-    }
+    } catch (err) { if (err?.code === 'ENOENT') { lastStat = null; break; } throw err; }
   }
   return lastStat;
 }
-
 function ensureSafeDir(dirPath) {
-  const resolved = path.resolve(dirPath);
-  const st = assertPathChainNoSymlinks(resolved, 'directory');
+  const resolved = path.resolve(dirPath), st = assertPathChainNoSymlinks(resolved, 'directory');
   if (!st) {
     fs.mkdirSync(resolved, { recursive: true, mode: 0o700 });
     const after = assertPathChainNoSymlinks(resolved, 'directory');
-    if (!after || !after.isDirectory()) {
-      throw new Error(`Failed to create safe directory: ${resolved}`);
-    }
-  } else if (!st.isDirectory()) {
-    throw new Error(`Expected directory but found non-directory: ${resolved}`);
-  }
+    if (!after || !after.isDirectory()) throw new Error(`Failed to create safe directory: ${resolved}`);
+  } else checkDirStat(resolved, st);
+  return resolved;
+}
+async function ensureSafeDirAsync(dirPath) {
+  const resolved = path.resolve(dirPath), st = await assertPathChainNoSymlinksAsync(resolved, 'directory');
+  if (!st) {
+    await fs.promises.mkdir(resolved, { recursive: true, mode: 0o700 });
+    const after = await assertPathChainNoSymlinksAsync(resolved, 'directory');
+    if (!after || !after.isDirectory()) throw new Error(`Failed to create safe directory: ${resolved}`);
+  } else checkDirStat(resolved, st);
   return resolved;
 }
 
@@ -327,18 +328,12 @@ export function appendArchiveTrace(archiveDir, event, detail = {}) {
 
 function parseSummaryTimeMs(raw) {
   if (raw === null || raw === undefined || raw === '') return 0;
-  if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw <= 0) return 0;
-    return raw < 1e11 ? Math.floor(raw * 1000) : Math.floor(raw);
-  }
+  const toMs = (n) => (!Number.isFinite(n) || n <= 0 ? 0 : Math.floor(n < 1e11 ? n * 1000 : n));
+  if (typeof raw === 'number') return toMs(raw);
   if (typeof raw === 'string') {
     const s = raw.trim();
     if (!s) return 0;
-    if (/^\d+(?:\.\d+)?$/.test(s)) {
-      const n = Number(s);
-      if (!Number.isFinite(n) || n <= 0) return 0;
-      return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
-    }
+    if (/^\d+(?:\.\d+)?$/.test(s)) return toMs(Number(s));
     const parsed = Date.parse(s);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
@@ -352,26 +347,21 @@ function parseSummaryTimeMs(raw) {
   return 0;
 }
 
+function parseGuidSet(src) {
+  const out = new Set();
+  if (!src) return out;
+  const iter = src instanceof Set || Array.isArray(src) ? src : Object.keys(src);
+  for (const raw of iter) {
+    const id = String(raw || '').trim().toLowerCase();
+    if (GUID_RE.test(id)) out.add(id);
+  }
+  return out;
+}
+
 export function extractCatalogIndexFromSummaries(rawSummaries, extraSignals = null) {
   const map = {};
-  const protectedMainIds = new Set();
-  if (extraSignals && extraSignals.protectedMainIds) {
-    const src = extraSignals.protectedMainIds;
-    const iter = src instanceof Set || Array.isArray(src) ? src : Object.keys(src);
-    for (const raw of iter) {
-      const id = String(raw || '').trim().toLowerCase();
-      if (GUID_RE.test(id)) protectedMainIds.add(id);
-    }
-  }
-  const chapterTitleIds = new Set();
-  if (extraSignals && extraSignals.chapterTitleIds) {
-    const src = extraSignals.chapterTitleIds;
-    const iter = src instanceof Set || Array.isArray(src) ? src : Object.keys(src);
-    for (const raw of iter) {
-      const id = String(raw || '').trim().toLowerCase();
-      if (GUID_RE.test(id)) chapterTitleIds.add(id);
-    }
-  }
+  const protectedMainIds = parseGuidSet(extraSignals?.protectedMainIds);
+  const chapterTitleIds = parseGuidSet(extraSignals?.chapterTitleIds);
   const discoveredSubs = new Map();
   if (extraSignals && extraSignals.discoveredSubagents) {
     const rawDisc = extraSignals.discoveredSubagents;
@@ -401,53 +391,20 @@ export function extractCatalogIndexFromSummaries(rawSummaries, extraSignals = nu
     const id = String(rawId || s?.id || s?.cascadeId || '').trim().toLowerCase();
     if (!GUID_RE.test(id) || !s || typeof s !== 'object') continue;
     const meta = s.trajectoryMetadata && typeof s.trajectoryMetadata === 'object' ? s.trajectoryMetadata : {};
-    const rawParentId = String(
-      s.parentConversationId ||
-        meta.parentConversationId ||
-        s.parentId ||
-        s.parentCascadeId ||
-        meta.parentCascadeId ||
-        s.parentTrajectoryId ||
-        meta.parentTrajectoryId ||
-        ''
-    ).trim().toLowerCase();
+    const rawParentId = String(s.parentConversationId || meta.parentConversationId || s.parentId || s.parentCascadeId || meta.parentCascadeId || s.parentTrajectoryId || meta.parentTrajectoryId || '').trim().toLowerCase();
     const parentId = rawParentId && rawParentId !== id ? rawParentId : '';
-    const rawRootId = String(
-      s.rootConversationId ||
-        meta.rootConversationId ||
-        s.rootId ||
-        s.rootCascadeId ||
-        meta.rootCascadeId ||
-        ''
-    ).trim().toLowerCase();
+    const rawRootId = String(s.rootConversationId || meta.rootConversationId || s.rootId || s.rootCascadeId || meta.rootCascadeId || '').trim().toLowerCase();
     const rootId = rawRootId && rawRootId !== id ? rawRootId : '';
     const swarmId = String(s.swarmId || meta.swarmId || '').trim();
     const subagentName = String(s.subagentName || meta.subagentName || '').trim();
     const selfPoison = Boolean((rawParentId && rawParentId === id) || (!parentId && rawRootId && rawRootId === id));
-    const explicitSubagent = Boolean(
-      (s.subagent === true && !selfPoison) ||
-        Boolean(parentId) ||
-        Boolean(rootId) ||
-        Number(meta.nestingDepth || s.nestingDepth || 0) > 0 ||
-        s.isSubagent === true ||
-        meta.isSubagent === true ||
-        Boolean(subagentName) ||
-        Boolean(swarmId)
-    );
+    const explicitSubagent = Boolean((s.subagent === true && !selfPoison) || parentId || rootId || Number(meta.nestingDepth || s.nestingDepth || 0) > 0 || s.isSubagent === true || meta.isSubagent === true || subagentName || swarmId);
     const discInfo = discoveredSubs.get(id) || null;
     const isProtectedMain = protectedMainIds.has(id) && !explicitSubagent;
     const subagent = !isProtectedMain && (explicitSubagent || Boolean(discInfo && !chapterTitleIds.has(id)));
-    const discParent =
-      discInfo?.parentId && String(discInfo.parentId).trim().toLowerCase() !== id
-        ? String(discInfo.parentId).trim().toLowerCase()
-        : '';
+    const discParent = discInfo?.parentId && String(discInfo.parentId).trim().toLowerCase() !== id ? String(discInfo.parentId).trim().toLowerCase() : '';
     const resolvedParentId = parentId || discParent || '';
-    const lastModifiedMs =
-      parseSummaryTimeMs(s.lastModifiedTime) ||
-      parseSummaryTimeMs(s.modifiedAt) ||
-      parseSummaryTimeMs(s.updatedAt) ||
-      parseSummaryTimeMs(s.createdTime) ||
-      (discInfo?.lastModifiedMs || 0);
+    const lastModifiedMs = parseSummaryTimeMs(s.lastModifiedTime) || parseSummaryTimeMs(s.modifiedAt) || parseSummaryTimeMs(s.updatedAt) || parseSummaryTimeMs(s.createdTime) || (discInfo?.lastModifiedMs || 0);
     map[id] = {
       subagent,
       ...(isProtectedMain ? { protectedMain: true } : {}),
@@ -490,95 +447,158 @@ export function extractCatalogIndexFromSummaries(rawSummaries, extraSignals = nu
   return map;
 }
 
-export function saveCatalogIndex(archiveDir, rawSummaries, opts = {}) {
-  const safeArchive = ensureSafeDir(archiveDir);
-  const mergeExisting = opts?.mergeExisting !== false;
-  const maxEntries = Number.isInteger(opts?.maxEntries) && opts.maxEntries > 0 ? opts.maxEntries : MAX_CATALOG_ENTRIES;
-  const fresh = extractCatalogIndexFromSummaries(rawSummaries, opts?.extraSignals || null);
+const CATALOG_WRITE_QUEUES = new Map();
+const CATALOG_INFLIGHT_GUARDS = new Map();
+const CATALOG_SYNC_EPOCHS = new Map();
+const normalizeArchiveKey = (dir) => {
+  const r = path.resolve(String(dir || ''));
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+};
 
+function mergeCatalogEntry(prev, next) {
+  if (!prev) return next;
+  if (prev.subagent === true && !next.subagent && !next.protectedMain) {
+    return {
+      ...prev,
+      ...(next.title && !prev.title ? { title: next.title } : {}),
+      ...(next.status ? { status: next.status } : {}),
+      ...(Number(next.stepCount) > Number(prev.stepCount || 0) ? { stepCount: next.stepCount } : {}),
+      ...(Number(next.lastModifiedMs) > Number(prev.lastModifiedMs || 0) ? { lastModifiedMs: next.lastModifiedMs } : {}),
+    };
+  }
+  const prevMs = Number(prev.lastModifiedMs || 0);
+  if (prev.protectedMain === true && (!next.subagent || next.source === 'discovered')) {
+    const base = next.subagent ? prev : next;
+    const nextMs = Number(base.lastModifiedMs || 0);
+    const keepRun = isRunningTrajectoryStatus(prev.status) && !isRunningTrajectoryStatus(base.status) && (!base.status || (prevMs > 0 && prevMs > nextMs));
+    return {
+      ...base,
+      subagent: false,
+      protectedMain: true,
+      ...(keepRun ? { status: prev.status } : {}),
+      ...(prevMs > nextMs ? { lastModifiedMs: prevMs } : {}),
+      ...(!base.title && prev.title ? { title: prev.title } : {}),
+    };
+  }
+  const nextMs = Number(next.lastModifiedMs || 0);
+  const keepRun = isRunningTrajectoryStatus(prev.status) && !isRunningTrajectoryStatus(next.status) && (!next.status || (prevMs > 0 && prevMs > nextMs));
+  if (keepRun) {
+    return {
+      ...next,
+      status: prev.status,
+      ...(prevMs > nextMs ? { lastModifiedMs: prevMs } : {}),
+      ...(Number(prev.stepCount || 0) > Number(next.stepCount || 0) ? { stepCount: prev.stepCount } : {}),
+    };
+  }
+  return prevMs > nextMs ? { ...next, lastModifiedMs: prevMs } : next;
+}
+
+function overlayGuardEntries(existing, guardSet) {
+  if (!guardSet || guardSet.size === 0) return existing;
+  let entries = { ...(existing?.entries || {}) };
+  for (const batch of guardSet) {
+    if (!batch.mergeExisting) entries = { ...batch.fresh };
+    else for (const [id, ent] of Object.entries(batch.fresh)) entries[id] = mergeCatalogEntry(entries[id], ent);
+  }
+  return { ...(existing || { schema: 1 }), entries };
+}
+
+function buildMergedCatalogPayload(fresh, existing, mergeExisting, maxEntries) {
   let merged = fresh;
-  if (mergeExisting) {
-    const existing = loadCatalogIndex(safeArchive);
-    if (existing && existing.entries && typeof existing.entries === 'object') {
-      merged = Object.create(null);
-      for (const [rawId, prev] of Object.entries(existing.entries)) {
-        const id = String(rawId || '').trim().toLowerCase();
-        if (!GUID_RE.test(id) || !prev || typeof prev !== 'object') continue;
-        merged[id] = prev;
-      }
-      for (const [id, next] of Object.entries(fresh)) {
-        const prev = merged[id];
-        if (prev && prev.subagent === true && !next.subagent && !next.protectedMain) {
-          // 防止 v2.34+ 剥离了父字段的 Redux / searchConversations 条目冲掉已权威确认的子代理分类
-          merged[id] = {
-            ...prev,
-            ...(next.title && !prev.title ? { title: next.title } : {}),
-            ...(next.status ? { status: next.status } : {}),
-            ...(Number(next.stepCount) > Number(prev.stepCount || 0) ? { stepCount: next.stepCount } : {}),
-            ...(Number(next.lastModifiedMs) > Number(prev.lastModifiedMs || 0) ? { lastModifiedMs: next.lastModifiedMs } : {}),
-          };
-        } else if (prev && prev.protectedMain === true && (!next.subagent || next.source === 'discovered')) {
-          // 保留先前确认的侧栏可见主对话白名单标记，防后续无 DOM 摘要刷新或启发式 DOM 发现覆盖主对话保护
-          merged[id] = next.subagent
-            ? { ...prev, subagent: false, protectedMain: true }
-            : { ...next, subagent: false, protectedMain: true };
-        } else {
-          merged[id] = next;
-        }
-      }
-      const keys = Object.keys(merged);
-      if (keys.length > maxEntries) {
-        keys.sort((a, b) => (Number(merged[b]?.lastModifiedMs) || 0) - (Number(merged[a]?.lastModifiedMs) || 0));
-        const trimmed = Object.create(null);
-        for (let i = 0; i < maxEntries; i += 1) {
-          trimmed[keys[i]] = merged[keys[i]];
-        }
-        merged = trimmed;
-      }
+  if (mergeExisting && existing && existing.entries && typeof existing.entries === 'object') {
+    merged = Object.create(null);
+    for (const [rawId, prev] of Object.entries(existing.entries)) {
+      const id = String(rawId || '').trim().toLowerCase();
+      if (GUID_RE.test(id) && prev && typeof prev === 'object') merged[id] = prev;
+    }
+    for (const [id, next] of Object.entries(fresh)) merged[id] = mergeCatalogEntry(merged[id], next);
+    const keys = Object.keys(merged);
+    if (keys.length > maxEntries) {
+      keys.sort((a, b) => (Number(merged[b]?.lastModifiedMs) || 0) - (Number(merged[a]?.lastModifiedMs) || 0));
+      const trimmed = Object.create(null);
+      for (let i = 0; i < maxEntries; i += 1) trimmed[keys[i]] = merged[keys[i]];
+      merged = trimmed;
     }
   }
-
   const plainEntries = {};
   for (const [k, v] of Object.entries(merged)) plainEntries[k] = v;
-  const payload = {
-    schema: 1,
-    updatedAt: new Date().toISOString(),
-    count: Object.keys(plainEntries).length,
-    entries: plainEntries,
+  return { schema: 1, updatedAt: new Date().toISOString(), count: Object.keys(plainEntries).length, entries: plainEntries };
+}
+
+function prepareCatalogSave(rawSummaries, opts) {
+  return {
+    mergeExisting: opts?.mergeExisting !== false,
+    maxEntries: Number.isInteger(opts?.maxEntries) && opts.maxEntries > 0 ? opts.maxEntries : MAX_CATALOG_ENTRIES,
+    fresh: extractCatalogIndexFromSummaries(rawSummaries, opts?.extraSignals || null),
   };
+}
+
+export async function awaitCatalogIndexQueueAsync(archiveDir = getDefaultArchiveDir()) {
+  const key = normalizeArchiveKey(archiveDir);
+  while (CATALOG_WRITE_QUEUES.has(key)) await CATALOG_WRITE_QUEUES.get(key);
+}
+
+export function saveCatalogIndex(archiveDir, rawSummaries, opts = {}) {
+  const safeArchive = ensureSafeDir(archiveDir);
+  const key = normalizeArchiveKey(safeArchive);
+  CATALOG_SYNC_EPOCHS.set(key, (CATALOG_SYNC_EPOCHS.get(key) || 0) + 1);
+  const { mergeExisting, maxEntries, fresh } = prepareCatalogSave(rawSummaries, opts);
+  const guardSet = CATALOG_INFLIGHT_GUARDS.get(key);
+  const existing = mergeExisting ? overlayGuardEntries(loadCatalogIndex(safeArchive), guardSet) : null;
+  if (!mergeExisting && guardSet) guardSet.clear();
+  const payload = buildMergedCatalogPayload(fresh, existing, mergeExisting, maxEntries);
   const indexPath = path.join(safeArchive, INDEX_FILENAME);
   atomicWriteJsonSync(indexPath, payload);
-  return { indexPath, count: payload.count, entries: plainEntries };
+  return { indexPath, count: payload.count, entries: payload.entries };
 }
 
-export function loadCatalogIndex(archiveDir) {
-  try {
-    const indexPath = path.join(path.resolve(archiveDir), INDEX_FILENAME);
-    const st = assertPathChainNoSymlinks(indexPath, 'catalog index');
-    if (!st || !st.isFile()) return null;
-    const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-    if (!parsed || parsed.schema !== 1 || !parsed.entries || typeof parsed.entries !== 'object') {
-      return null;
+export function saveCatalogIndexAsync(archiveDir, rawSummaries, opts = {}) {
+  const key = normalizeArchiveKey(archiveDir);
+  const { mergeExisting, maxEntries, fresh } = prepareCatalogSave(rawSummaries, opts);
+  let guardSet = CATALOG_INFLIGHT_GUARDS.get(key);
+  if (!guardSet) { guardSet = new Set(); CATALOG_INFLIGHT_GUARDS.set(key, guardSet); }
+  const batch = { fresh, mergeExisting };
+  guardSet.add(batch);
+  const tail = CATALOG_WRITE_QUEUES.get(key) || Promise.resolve();
+  const job = tail.catch(() => {}).then(async () => {
+    const safeArchive = await ensureSafeDirAsync(archiveDir);
+    const build = async () => {
+      const existing = mergeExisting ? overlayGuardEntries(await loadCatalogIndexAsync(safeArchive), guardSet) : null;
+      return buildMergedCatalogPayload(fresh, existing, mergeExisting, maxEntries);
+    };
+    let epochAtBuild = CATALOG_SYNC_EPOCHS.get(key) || 0;
+    let payload = await build();
+    const indexPath = path.join(safeArchive, INDEX_FILENAME);
+    await assertPathChainNoSymlinksAsync(indexPath, 'target file');
+    if ((CATALOG_SYNC_EPOCHS.get(key) || 0) !== epochAtBuild) {
+      epochAtBuild = CATALOG_SYNC_EPOCHS.get(key) || 0;
+      payload = await build();
     }
-    return parsed;
-  } catch {
-    return null;
-  }
+    await writeFileAtomicAsync(indexPath, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+    return { indexPath, count: payload.count, entries: payload.entries };
+  });
+  const tracked = job.catch(() => {}).then(() => {
+    guardSet.delete(batch);
+    if (guardSet.size === 0 && CATALOG_INFLIGHT_GUARDS.get(key) === guardSet) CATALOG_INFLIGHT_GUARDS.delete(key);
+    if (CATALOG_WRITE_QUEUES.get(key) === tracked) CATALOG_WRITE_QUEUES.delete(key);
+  });
+  CATALOG_WRITE_QUEUES.set(key, tracked);
+  return job;
 }
 
+function isValidCatalog(p) { return Boolean(p && p.schema === 1 && p.entries && typeof p.entries === 'object'); }
+export function loadCatalogIndex(archiveDir) {
+  const parsed = readSafeJsonObjectSync(archiveDir, INDEX_FILENAME, 'catalog index', 64 * 1024 * 1024);
+  return isValidCatalog(parsed) ? parsed : null;
+}
 export async function loadCatalogIndexAsync(archiveDir) {
   try {
     const indexPath = path.join(path.resolve(archiveDir), INDEX_FILENAME);
     const st = await assertPathChainNoSymlinksAsync(indexPath, 'catalog index');
     if (!st || !st.isFile()) return null;
     const parsed = JSON.parse(await fs.promises.readFile(indexPath, 'utf8'));
-    if (!parsed || parsed.schema !== 1 || !parsed.entries || typeof parsed.entries !== 'object') {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
+    return isValidCatalog(parsed) ? parsed : null;
+  } catch { return null; }
 }
 
 function normalizeNonNegativeThreshold(value, fallback, { integer = false } = {}) {
@@ -591,48 +611,23 @@ function normalizeNonNegativeThreshold(value, fallback, { integer = false } = {}
 
 const ASYNC_SCAN_LSTAT_CONCURRENCY = 24;
 const TOP_CONSUMERS_LIMIT = 5;
-
-// 与 main.mjs sanitizeSecretText 对齐并补全 rk-/pk-/ak-/AKIA 及控制字符脱敏
 const REPORT_URL_CREDENTIALS_RE = /https?:\/\/[^/\s:@]+:[^/\s@]+@/gi;
 const REPORT_URL_SECRET_QUERY_RE = /([?&](?:token|auth|signature|key|secret)=)[^&\s#"']+/gi;
 const REPORT_BEARER_RE = /\bBearer\s+[A-Za-z0-9._\-]{8,}\b/gi;
-const REPORT_SECRET_TOKEN_RE =
-  /(?:(?:sk|rk|pk|ak)[_-][A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{12,}|xai-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})/gi;
+const REPORT_SECRET_TOKEN_RE = /(?:(?:sk|rk|pk|ak)[_-][A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{12,}|xai-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})/gi;
 
 export function sanitizeTitleForReport(raw) {
-  return String(raw || '')
-    .replace(/[\x00-\x1f\x7f]/g, ' ')
-    .replace(REPORT_URL_CREDENTIALS_RE, 'https://***@')
-    .replace(REPORT_URL_SECRET_QUERY_RE, '$1[REDACTED]')
-    .replace(REPORT_BEARER_RE, 'Bearer [REDACTED]')
-    .replace(REPORT_SECRET_TOKEN_RE, '[REDACTED]')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 72);
+  return String(raw || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(REPORT_URL_CREDENTIALS_RE, 'https://***@').replace(REPORT_URL_SECRET_QUERY_RE, '$1[REDACTED]').replace(REPORT_BEARER_RE, 'Bearer [REDACTED]').replace(REPORT_SECRET_TOKEN_RE, '[REDACTED]').replace(/\s+/g, ' ').trim().slice(0, 72);
 }
 
 function buildStorageScanReport({
-  safeConvDir,
-  safeArchiveDir,
-  catalogEntries,
-  catalogUpdatedAt,
-  groups,
-  totalBytes,
-  walBytes,
-  fileCount,
-  subagentMaxAgeHours,
-  mainMaxAgeDays,
-  keepRecentMain,
-  excluded,
-  lsMemoryMb = null,
-  now,
+  safeConvDir, safeArchiveDir, catalogEntries, catalogUpdatedAt, groups, totalBytes, walBytes, fileCount,
+  subagentMaxAgeHours, mainMaxAgeDays, keepRecentMain, excluded, lsMemoryMb = null, now,
 }) {
   const items = [];
   for (const g of groups.values()) {
     const info = catalogEntries ? catalogEntries[g.id] || null : null;
     const kind = info ? (info.subagent ? 'subagent' : 'main') : 'unknown';
-    // 判龄严格免疫 .db-shm（Antigravity 重启会刷新全部 .db-shm 时间戳）及 0 字节空 .db-wal：
-    // 优先使用宿主权威 RPC lastModifiedMs，缺失时以主 .db 与非空 .db-wal 的最新 mtime 兜底。
     const fileMtimeMs = Math.max(g.dbMtimeMs || 0, g.walNonEmptyMtimeMs || 0) || g.mtimeMs || 0;
     const rpcMs = info && Number(info.lastModifiedMs) > 0 ? Number(info.lastModifiedMs) : 0;
     const activityMs = rpcMs > 0 ? rpcMs : fileMtimeMs;
@@ -713,10 +708,8 @@ function buildStorageScanReport({
       title: sanitizeTitleForReport(it.title),
     }));
 
-  const totalMb = Number((totalBytes / 1048576).toFixed(1));
-  const subagentMb = Number((subagentBytes / 1048576).toFixed(1));
-  const mainMb = Number((mainBytes / 1048576).toFixed(1));
-  const unknownMb = Number((unknownBytes / 1048576).toFixed(1));
+  const mb1 = (b) => Number((b / 1048576).toFixed(1));
+  const totalMb = mb1(totalBytes), subagentMb = mb1(subagentBytes), mainMb = mb1(mainBytes), unknownMb = mb1(unknownBytes);
   const archivableSubagentBytes = archivableSubagents.reduce((s, x) => s + x.bytes, 0);
   const archivableOldMainBytes = archivableOldMain.reduce((s, x) => s + x.bytes, 0);
   const validLsMemMb = Number.isFinite(Number(lsMemoryMb)) && Number(lsMemoryMb) > 0 ? Number(Number(lsMemoryMb).toFixed(1)) : null;
@@ -727,33 +720,15 @@ function buildStorageScanReport({
   if (validLsMemMb !== null && validLsMemMb >= WARN_LS_MEMORY_MB) warnReasons.push('ls-memory');
 
   return {
-    ok: true,
-    convDir: safeConvDir,
-    archiveDir: safeArchiveDir,
-    hasCatalogIndex: Boolean(catalogEntries && Object.keys(catalogEntries).length > 0),
-    catalogUpdatedAt,
-    fileCount,
-    conversationCount: items.length,
-    totalBytes,
-    totalMb,
-    walMb: Number((walBytes / 1048576).toFixed(1)),
-    mainCount,
-    mainMb,
-    subagentCount,
-    subagentMb,
-    unknownCount,
-    unknownMb,
-    archivableSubagentCount: archivableSubagents.length,
-    archivableSubagentMb: Number((archivableSubagentBytes / 1048576).toFixed(1)),
-    archivableOldMainCount: archivableOldMain.length,
-    archivableOldMainMb: Number((archivableOldMainBytes / 1048576).toFixed(1)),
-    lsMemoryMb: validLsMemMb,
-    warn: warnReasons.length > 0,
-    warnReasons,
+    ok: true, convDir: safeConvDir, archiveDir: safeArchiveDir,
+    hasCatalogIndex: Boolean(catalogEntries && Object.keys(catalogEntries).length > 0), catalogUpdatedAt,
+    fileCount, conversationCount: items.length, totalBytes, totalMb, walMb: mb1(walBytes),
+    mainCount, mainMb, subagentCount, subagentMb, unknownCount, unknownMb,
+    archivableSubagentCount: archivableSubagents.length, archivableSubagentMb: mb1(archivableSubagentBytes),
+    archivableOldMainCount: archivableOldMain.length, archivableOldMainMb: mb1(archivableOldMainBytes),
+    lsMemoryMb: validLsMemMb, warn: warnReasons.length > 0, warnReasons,
     warnThresholds: { totalMb: WARN_TOTAL_MB, subagentMb: WARN_SUBAGENT_MB, lsMemoryMb: WARN_LS_MEMORY_MB },
-    topConsumers,
-    archivableSubagents,
-    archivableOldMain,
+    topConsumers, archivableSubagents, archivableOldMain,
   };
 }
 
@@ -796,7 +771,7 @@ export function scanConversationStorage({
     catalogEntries = extractCatalogIndexFromSummaries(summaries, extraSignals);
     catalogUpdatedAt = new Date(now).toISOString();
   } else {
-    const loaded = loadCatalogIndex(safeArchiveDir);
+    const loaded = overlayGuardEntries(loadCatalogIndex(safeArchiveDir), CATALOG_INFLIGHT_GUARDS.get(normalizeArchiveKey(safeArchiveDir)));
     if (loaded) {
       catalogEntries = loaded.entries;
       catalogUpdatedAt = loaded.updatedAt || null;
@@ -855,6 +830,7 @@ export async function scanConversationStorageAsync({
     catalogEntries = extractCatalogIndexFromSummaries(summaries, extraSignals);
     catalogUpdatedAt = new Date(now).toISOString();
   } else {
+    await awaitCatalogIndexQueueAsync(safeArchiveDir);
     const loaded = await loadCatalogIndexAsync(safeArchiveDir);
     if (loaded) {
       catalogEntries = loaded.entries;
@@ -1170,24 +1146,54 @@ export function archiveConversations({
   }, msgLang, lockOpts);
 }
 
+function addFallbackBatchFile(byId, name, size) {
+  const m = DB_FILE_RE.exec(name);
+  if (!m) return 0;
+  const id = m[1].toLowerCase();
+  let rec = byId.get(id);
+  if (!rec) { rec = { id, files: [], bytes: 0 }; byId.set(id, rec); }
+  rec.files.push(name);
+  rec.bytes += size;
+  return size;
+}
+
+function buildBatchRecord(name, batchDir, parsed, fb) {
+  if (parsed) {
+    return {
+      batchName: name, batchDir, status: parsed.status || 'completed', createdAt: parsed.createdAt || '',
+      mode: parsed.mode || 'subagents', movedCount: Number(parsed.movedCount || 0),
+      movedMb: Number(parsed.movedMb || 0), rollbackFailed: Boolean(parsed.rollbackFailed),
+    };
+  }
+  if (fb && fb.items.length > 0) {
+    return {
+      batchName: name, batchDir, status: 'recovered-no-manifest', createdAt: '', mode: 'unknown',
+      movedCount: fb.items.length, movedMb: Number((fb.totalBytes / 1048576).toFixed(1)), rollbackFailed: false,
+    };
+  }
+  return null;
+}
+
 function scanBatchDirForFallbackItems(batchDir) {
   const byId = new Map();
   let totalBytes = 0;
   for (const dirent of fs.readdirSync(batchDir, { withFileTypes: true })) {
-    if (dirent.isSymbolicLink() || !dirent.isFile()) continue;
-    const m = DB_FILE_RE.exec(dirent.name);
-    if (!m) continue;
-    const id = m[1].toLowerCase();
+    if (dirent.isSymbolicLink() || !dirent.isFile() || !DB_FILE_RE.test(dirent.name)) continue;
     const st = fs.lstatSync(path.join(batchDir, dirent.name));
     if (st.isSymbolicLink() || !st.isFile()) continue;
-    totalBytes += st.size;
-    let rec = byId.get(id);
-    if (!rec) {
-      rec = { id, files: [], bytes: 0 };
-      byId.set(id, rec);
-    }
-    rec.files.push(dirent.name);
-    rec.bytes += st.size;
+    totalBytes += addFallbackBatchFile(byId, dirent.name, st.size);
+  }
+  return { items: [...byId.values()], totalBytes };
+}
+
+async function scanBatchDirForFallbackItemsAsync(batchDir) {
+  const byId = new Map();
+  let totalBytes = 0;
+  for (const dirent of await fs.promises.readdir(batchDir, { withFileTypes: true })) {
+    if (dirent.isSymbolicLink() || !dirent.isFile() || !DB_FILE_RE.test(dirent.name)) continue;
+    const st = await fs.promises.lstat(path.join(batchDir, dirent.name));
+    if (st.isSymbolicLink() || !st.isFile()) continue;
+    totalBytes += addFallbackBatchFile(byId, dirent.name, st.size);
   }
   return { items: [...byId.values()], totalBytes };
 }
@@ -1199,44 +1205,40 @@ export function listArchiveBatches(archiveDir = getDefaultArchiveDir()) {
   const batches = [];
   for (const dirent of fs.readdirSync(safeArchiveRoot, { withFileTypes: true })) {
     if (dirent.isSymbolicLink() || !dirent.isDirectory() || !BATCH_NAME_RE.test(dirent.name)) continue;
-    const batchDir = path.join(safeArchiveRoot, dirent.name);
-    const manifestPath = path.join(batchDir, 'manifest.json');
+    const batchDir = path.join(safeArchiveRoot, dirent.name), manifestPath = path.join(batchDir, 'manifest.json');
     let parsed = null;
     try {
       const mStat = assertPathChainNoSymlinks(manifestPath, 'batch manifest');
-      if (mStat && mStat.isFile()) {
-        const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (raw && raw.schema === 1) parsed = raw;
-      }
+      if (mStat && mStat.isFile()) { const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); if (raw && raw.schema === 1) parsed = raw; }
     } catch {}
-    if (parsed) {
-      batches.push({
-        batchName: dirent.name,
-        batchDir,
-        status: parsed.status || 'completed',
-        createdAt: parsed.createdAt || '',
-        mode: parsed.mode || 'subagents',
-        movedCount: Number(parsed.movedCount || 0),
-        movedMb: Number(parsed.movedMb || 0),
-        rollbackFailed: Boolean(parsed.rollbackFailed),
-      });
-    } else {
+    let rec = buildBatchRecord(dirent.name, batchDir, parsed, null);
+    if (!rec) { try { rec = buildBatchRecord(dirent.name, batchDir, null, scanBatchDirForFallbackItems(batchDir)); } catch {} }
+    if (rec) batches.push(rec);
+  }
+  batches.sort((a, b) => String(b.batchName).localeCompare(String(a.batchName)));
+  return batches;
+}
+
+export async function listArchiveBatchesAsync(archiveDir = getDefaultArchiveDir()) {
+  const safeArchiveRoot = path.resolve(archiveDir);
+  const st = await assertPathChainNoSymlinksAsync(safeArchiveRoot, 'archive directory');
+  if (!st || !st.isDirectory()) return [];
+  const dirents = await fs.promises.readdir(safeArchiveRoot, { withFileTypes: true });
+  const candidates = dirents.filter((d) => !d.isSymbolicLink() && d.isDirectory() && BATCH_NAME_RE.test(d.name));
+  const batches = [];
+  for (let i = 0; i < candidates.length; i += ASYNC_SCAN_LSTAT_CONCURRENCY) {
+    const chunk = await Promise.all(candidates.slice(i, i + ASYNC_SCAN_LSTAT_CONCURRENCY).map(async (dirent) => {
+      const batchDir = path.join(safeArchiveRoot, dirent.name), manifestPath = path.join(batchDir, 'manifest.json');
+      let parsed = null;
       try {
-        const fb = scanBatchDirForFallbackItems(batchDir);
-        if (fb.items.length > 0) {
-          batches.push({
-            batchName: dirent.name,
-            batchDir,
-            status: 'recovered-no-manifest',
-            createdAt: '',
-            mode: 'unknown',
-            movedCount: fb.items.length,
-            movedMb: Number((fb.totalBytes / 1048576).toFixed(1)),
-            rollbackFailed: false,
-          });
-        }
+        const mStat = await assertPathChainNoSymlinksAsync(manifestPath, 'batch manifest');
+        if (mStat && mStat.isFile()) { const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8')); if (raw && raw.schema === 1) parsed = raw; }
       } catch {}
-    }
+      let rec = buildBatchRecord(dirent.name, batchDir, parsed, null);
+      if (!rec) { try { rec = buildBatchRecord(dirent.name, batchDir, null, await scanBatchDirForFallbackItemsAsync(batchDir)); } catch {} }
+      return rec;
+    }));
+    for (const rec of chunk) { if (rec) batches.push(rec); }
   }
   batches.sort((a, b) => String(b.batchName).localeCompare(String(a.batchName)));
   return batches;
@@ -1433,17 +1435,9 @@ export function validateBatchSelector(batchName = 'latest') {
 }
 
 export function writeHelperScripts({
-  scriptPath,
-  archiveDir = getDefaultArchiveDir(),
-  nodeExecPath = process.execPath,
-  mode = 'subagents',
-  subagentMaxAgeHours = AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
-  mainDays = DEFAULT_MAIN_MAX_AGE_DAYS,
-  keepRecentMain = DEFAULT_KEEP_RECENT_MAIN,
-  restoreBatch = 'latest',
-  writeArchiveScript = true,
-  writeRestoreScript = true,
-  lang = '',
+  scriptPath, archiveDir = getDefaultArchiveDir(), nodeExecPath = process.execPath, mode = 'subagents',
+  subagentMaxAgeHours = AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS, mainDays = DEFAULT_MAIN_MAX_AGE_DAYS,
+  keepRecentMain = DEFAULT_KEEP_RECENT_MAIN, restoreBatch = 'latest', writeArchiveScript = true, writeRestoreScript = true, lang = '',
 } = {}) {
   const safeArchive = ensureSafeDir(archiveDir);
   const absScript = assertSafeHelperPath(path.resolve(scriptPath), 'scriptPath');
@@ -1457,10 +1451,9 @@ export function writeHelperScripts({
   const hasExplicitLang = typeof lang === 'string' && Boolean(lang.trim());
   const msgLang = resolveServiceLocale(hasExplicitLang ? lang : 'en', 'en');
   const langFlag = hasExplicitLang ? ` --lang=${msgLang}` : '';
-  const archiveFlags =
-    safeMode === 'subagents+old-main'
-      ? `--archive --wait-exit --include-old-main --subagent-hours=${safeSubHours} --main-days=${safeMainDays} --keep-main=${safeKeepMain}${langFlag}`
-      : `--archive --wait-exit --subagent-hours=${safeSubHours}${langFlag}`;
+  const archiveFlags = safeMode === 'subagents+old-main'
+    ? `--archive --wait-exit --include-old-main --subagent-hours=${safeSubHours} --main-days=${safeMainDays} --keep-main=${safeKeepMain}${langFlag}`
+    : `--archive --wait-exit --subagent-hours=${safeSubHours}${langFlag}`;
   const restoreFlags = `--restore ${safeRestoreBatch} --wait-exit${langFlag}`;
 
   if (process.platform === 'win32') {
@@ -1468,53 +1461,31 @@ export function writeHelperScripts({
     const scriptArg = escapeBatchArg(absScript);
     const archiveFilename = safeMode === 'subagents+old-main' ? 'archive-old-main.cmd' : 'archive-subagents.cmd';
     const restoreFilename = safeRestoreBatch === 'latest' ? 'restore-latest-archive.cmd' : `restore-${safeRestoreBatch}.cmd`;
-    const archiveCmdPath = path.join(safeArchive, archiveFilename);
-    const restoreCmdPath = path.join(safeArchive, restoreFilename);
+    const archiveCmdPath = path.join(safeArchive, archiveFilename), restoreCmdPath = path.join(safeArchive, restoreFilename);
     const quitReminder = sanitizeBatchEchoText(sMsg('cmdQuitReminder', msgLang));
     const buildWinCmd = (bannerText, flags) => [
       '@echo off', 'setlocal DisableDelayedExpansion', 'chcp 65001 >nul',
-      'echo ============================================================',
-      `echo  ${sanitizeBatchEchoText(bannerText)}`,
-      'echo ============================================================',
-      `echo  ${quitReminder}`,
+      'echo ============================================================', `echo  ${sanitizeBatchEchoText(bannerText)}`,
+      'echo ============================================================', `echo  ${quitReminder}`,
       'echo.', `${nodeCmd} ${scriptArg} ${flags}`, 'echo.', 'pause', '',
     ].join('\r\n');
     if (writeArchiveScript) {
-      const archiveBanner =
-        safeMode === 'subagents+old-main'
-          ? sMsg('cmdArchiveOldMainTitle', msgLang, { days: safeMainDays, keep: safeKeepMain })
-          : sMsg('cmdArchiveTitle', msgLang);
+      const archiveBanner = safeMode === 'subagents+old-main' ? sMsg('cmdArchiveOldMainTitle', msgLang, { days: safeMainDays, keep: safeKeepMain }) : sMsg('cmdArchiveTitle', msgLang);
       atomicWriteTextExclusiveSync(archiveCmdPath, buildWinCmd(archiveBanner, archiveFlags), 0o600);
     }
     if (writeRestoreScript) {
-      atomicWriteTextExclusiveSync(
-        restoreCmdPath,
-        buildWinCmd(sMsg('cmdRestoreTitle', msgLang, { batch: safeRestoreBatch }), restoreFlags),
-        0o600
-      );
+      atomicWriteTextExclusiveSync(restoreCmdPath, buildWinCmd(sMsg('cmdRestoreTitle', msgLang, { batch: safeRestoreBatch }), restoreFlags), 0o600);
     }
-    return {
-      archiveScriptPath: writeArchiveScript ? archiveCmdPath : '',
-      restoreScriptPath: writeRestoreScript ? restoreCmdPath : '',
-      archiveDir: safeArchive, mode: safeMode, restoreBatch: safeRestoreBatch,
-    };
+    return { archiveScriptPath: writeArchiveScript ? archiveCmdPath : '', restoreScriptPath: writeRestoreScript ? restoreCmdPath : '', archiveDir: safeArchive, mode: safeMode, restoreBatch: safeRestoreBatch };
   }
 
   const ext = process.platform === 'darwin' ? '.command' : '.sh';
-  const nodeCmd = safeNodeExec === 'node' ? 'node' : escapePosixSingleQuoted(safeNodeExec);
-  const scriptArg = escapePosixSingleQuoted(absScript);
-  const archiveFilename = safeMode === 'subagents+old-main' ? `archive-old-main${ext}` : `archive-subagents${ext}`;
-  const restoreFilename = safeRestoreBatch === 'latest' ? `restore-latest-archive${ext}` : `restore-${safeRestoreBatch}${ext}`;
-  const archiveShPath = path.join(safeArchive, archiveFilename);
-  const restoreShPath = path.join(safeArchive, restoreFilename);
-  if (writeArchiveScript) {
-    const archiveSh = `#!/usr/bin/env bash\nset -euo pipefail\n${nodeCmd} ${scriptArg} ${archiveFlags}\n`;
-    atomicWriteTextExclusiveSync(archiveShPath, archiveSh, 0o700);
-  }
-  if (writeRestoreScript) {
-    const restoreSh = `#!/usr/bin/env bash\nset -euo pipefail\n${nodeCmd} ${scriptArg} ${restoreFlags}\n`;
-    atomicWriteTextExclusiveSync(restoreShPath, restoreSh, 0o700);
-  }
+  const nodeCmd = safeNodeExec === 'node' ? 'node' : escapePosixSingleQuoted(safeNodeExec), scriptArg = escapePosixSingleQuoted(absScript);
+  const archiveShPath = path.join(safeArchive, safeMode === 'subagents+old-main' ? `archive-old-main${ext}` : `archive-subagents${ext}`);
+  const restoreShPath = path.join(safeArchive, safeRestoreBatch === 'latest' ? `restore-latest-archive${ext}` : `restore-${safeRestoreBatch}${ext}`);
+  const shHead = '#!/usr/bin/env bash\nset -euo pipefail\n';
+  if (writeArchiveScript) { const archiveSh = `${shHead}${nodeCmd} ${scriptArg} ${archiveFlags}\n`; atomicWriteTextExclusiveSync(archiveShPath, archiveSh, 0o700); }
+  if (writeRestoreScript) { const restoreSh = `${shHead}${nodeCmd} ${scriptArg} ${restoreFlags}\n`; atomicWriteTextExclusiveSync(restoreShPath, restoreSh, 0o700); }
   return {
     archiveScriptPath: writeArchiveScript ? archiveShPath : '',
     restoreScriptPath: writeRestoreScript ? restoreShPath : '',
@@ -1665,24 +1636,22 @@ export function writeActiveArchiveTask(archiveDir = getDefaultArchiveDir(), info
   }
 }
 
-export function clearActiveArchiveTask(archiveDir = getDefaultArchiveDir(), expectedPid = 0) {
+function clearTaskFileIfMatches(archiveDir, fileName, label, shouldAbortFn) {
   try {
-    const filePath = path.join(path.resolve(archiveDir), ACTIVE_ARCHIVE_TASK_FILENAME);
-    const st = assertPathChainNoSymlinks(filePath, 'active archive task');
+    const filePath = path.join(path.resolve(archiveDir), fileName);
+    const st = assertPathChainNoSymlinks(filePath, label);
     if (!st || !st.isFile()) return false;
-    if (Number.isInteger(expectedPid) && expectedPid > 0) {
-      try {
-        const cur = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        if (cur && Number.isInteger(cur.pid) && cur.pid > 0 && cur.pid !== expectedPid) {
-          return false;
-        }
-      } catch {}
+    if (shouldAbortFn) {
+      try { if (shouldAbortFn(JSON.parse(fs.readFileSync(filePath, 'utf8')))) return false; } catch {}
     }
     fs.unlinkSync(filePath);
     return true;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
+}
+
+export function clearActiveArchiveTask(archiveDir = getDefaultArchiveDir(), expectedPid = 0) {
+  return clearTaskFileIfMatches(archiveDir, ACTIVE_ARCHIVE_TASK_FILENAME, 'active archive task',
+    Number.isInteger(expectedPid) && expectedPid > 0 ? (cur) => cur && Number.isInteger(cur.pid) && cur.pid > 0 && cur.pid !== expectedPid : null);
 }
 
 function buildSafeArchiveTaskPayload(task = {}, safeArchiveDir = getDefaultArchiveDir()) {
@@ -1702,23 +1671,24 @@ function buildSafeArchiveTaskPayload(task = {}, safeArchiveDir = getDefaultArchi
     relaunch: Boolean(task.relaunch),
     includeBrain: task.includeBrain !== false,
     mode: task.mode === 'subagents+old-main' ? 'subagents+old-main' : 'subagents',
-    subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours))
-      ? Number(task.subagentMaxAgeHours)
-      : AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
+    subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours)) ? Number(task.subagentMaxAgeHours) : AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
     batchName: String(task.batchName || 'latest'),
     settleMs: Number.isFinite(Number(task.settleMs)) ? Number(task.settleMs) : 4000,
     waitExitTimeoutMs: Number.isFinite(Number(task.waitExitTimeoutMs)) ? Number(task.waitExitTimeoutMs) : 45000,
-    ...(typeof task.pluginDir === 'string' && task.pluginDir.trim()
-      ? { pluginDir: path.resolve(task.pluginDir.trim()) }
-      : {}),
-    ...(typeof task.appStoragePath === 'string' && task.appStoragePath.trim()
-      ? { appStoragePath: path.resolve(task.appStoragePath.trim()) }
-      : {}),
-    requestedAt:
-      typeof task.requestedAt === 'string' && task.requestedAt.trim()
-        ? task.requestedAt.trim()
-        : new Date().toISOString(),
+    ...(typeof task.pluginDir === 'string' && task.pluginDir.trim() ? { pluginDir: path.resolve(task.pluginDir.trim()) } : {}),
+    ...(typeof task.appStoragePath === 'string' && task.appStoragePath.trim() ? { appStoragePath: path.resolve(task.appStoragePath.trim()) } : {}),
+    requestedAt: typeof task.requestedAt === 'string' && task.requestedAt.trim() ? task.requestedAt.trim() : new Date().toISOString(),
   };
+}
+
+function readSafeJsonObjectSync(archiveDir, fileName, label, maxBytes) {
+  try {
+    const filePath = path.join(path.resolve(archiveDir), fileName);
+    const st = assertPathChainNoSymlinks(filePath, label);
+    if (!st || !st.isFile() || st.size > maxBytes) return null;
+    const p = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : null;
+  } catch { return null; }
 }
 
 export function writePendingArchiveTask(archiveDir = getDefaultArchiveDir(), task = {}) {
@@ -1731,29 +1701,12 @@ export function writePendingArchiveTask(archiveDir = getDefaultArchiveDir(), tas
 }
 
 export function readPendingArchiveTask(archiveDir = getDefaultArchiveDir()) {
-  try {
-    const filePath = path.join(path.resolve(archiveDir), PENDING_ARCHIVE_TASK_FILENAME);
-    const st = assertPathChainNoSymlinks(filePath, 'pending archive task');
-    if (!st || !st.isFile() || st.size > 262144) return null;
-    const p = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return p && typeof p === 'object' && !Array.isArray(p) ? p : null;
-  } catch { return null; }
+  return readSafeJsonObjectSync(archiveDir, PENDING_ARCHIVE_TASK_FILENAME, 'pending archive task', 262144);
 }
 
 export function clearPendingArchiveTask(archiveDir = getDefaultArchiveDir(), expectedId = '') {
-  try {
-    const filePath = path.join(path.resolve(archiveDir), PENDING_ARCHIVE_TASK_FILENAME);
-    const st = assertPathChainNoSymlinks(filePath, 'pending archive task');
-    if (!st || !st.isFile()) return false;
-    if (expectedId) {
-      try {
-        const cur = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        if (cur && cur.id && String(cur.id) !== String(expectedId)) return false;
-      } catch {}
-    }
-    fs.unlinkSync(filePath);
-    return true;
-  } catch { return false; }
+  return clearTaskFileIfMatches(archiveDir, PENDING_ARCHIVE_TASK_FILENAME, 'pending archive task',
+    expectedId ? (cur) => cur && cur.id && String(cur.id) !== String(expectedId) : null);
 }
 
 function normalizeMacAppBundlePath(rawPath) {
@@ -2113,29 +2066,13 @@ export async function requestGracefulHostQuit(hostPid, exePath, platform = proce
   const killFn = typeof opts?.killFn === 'function' ? opts.killFn : process.kill;
   const msgLang = resolveServiceLocale(opts?.lang || opts?.locale, 'en');
   try {
-    if (platform === 'win32') {
-      // Windows 零脚本/零强杀策略：无可用 loopback CDP 或 CDP 未响应时返回温和提示，引导用户手动完全退出
-      return makeResult(
-        false,
-        'manual-required',
-        'MANUAL_QUIT_REQUIRED',
-        sMsg('manualQuitCdp', msgLang)
-      );
-    }
+    if (platform === 'win32') return makeResult(false, 'manual-required', 'MANUAL_QUIT_REQUIRED', sMsg('manualQuitCdp', msgLang));
     if (platform === 'darwin') {
       const appPath = normalizeMacAppBundlePath(exePath);
       try {
-        execSyncFn(
-          'osascript',
-          ['-e', 'on run argv', '-e', 'tell application (item 1 of argv) to quit', '-e', 'end run', appPath],
-          { timeout: 5000, stdio: 'ignore' }
-        );
+        execSyncFn('osascript', ['-e', 'on run argv', '-e', 'tell application (item 1 of argv) to quit', '-e', 'end run', appPath], { timeout: 5000, stdio: 'ignore' });
         return makeResult(true, 'osascript');
       } catch {}
-      if (Number.isInteger(hostPid) && hostPid > 0) {
-        try { killFn(hostPid, 'SIGTERM'); return makeResult(true, 'sigterm'); } catch {}
-      }
-      return makeResult(false, 'manual-required', 'MANUAL_QUIT_REQUIRED', sMsg('manualQuitShort', msgLang));
     }
     if (Number.isInteger(hostPid) && hostPid > 0) {
       try { killFn(hostPid, 'SIGTERM'); return makeResult(true, 'sigterm'); } catch {}
@@ -2146,6 +2083,15 @@ export async function requestGracefulHostQuit(hostPid, exePath, platform = proce
   }
 }
 
+function spawnDetachedQuiet(spawnFn, cmd, args, opts) {
+  try {
+    const child = spawnFn(cmd, args, { detached: true, stdio: 'ignore', ...opts });
+    if (child && typeof child.on === 'function') child.on('error', () => {});
+    if (child && typeof child.unref === 'function') child.unref();
+    return Boolean(child && child.pid);
+  } catch { return false; }
+}
+
 export function launchHostWithCdpFlag(exePath, platform = process.platform, opts = {}) {
   const baseEnv = opts && opts.env ? opts.env : process.env;
   const spawnFn = opts && typeof opts.spawnFn === 'function' ? opts.spawnFn : spawn;
@@ -2154,7 +2100,6 @@ export function launchHostWithCdpFlag(exePath, platform = process.platform, opts
   const cleanEnv = { ...baseEnv };
   delete cleanEnv.ELECTRON_RUN_AS_NODE;
   if (platform === 'win32') {
-    // 通过原生 reg.exe 同步读取最新的用户级 GOMEMLIMIT（仅白名单值），使设置后紧接一键重启即可立即生效
     const regResult = readWindowsUserGoMemLimitSync({ execFileSyncFn: execSyncFn });
     if (regResult.found) {
       if (ALLOWED_GOMEMLIMIT_RE.test(regResult.value)) cleanEnv.GOMEMLIMIT = regResult.value;
@@ -2162,69 +2107,23 @@ export function launchHostWithCdpFlag(exePath, platform = process.platform, opts
     } else if (regResult.notFound) {
       delete cleanEnv.GOMEMLIMIT;
     }
-    const resolvedExe =
-      String(exePath || '').trim() ||
+    const resolvedExe = String(exePath || '').trim() ||
       path.join(baseEnv.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'antigravity', 'Antigravity.exe');
     if (!existsFn(resolvedExe)) return false;
-    try {
-      const child = spawnFn(resolvedExe, ['--remote-debugging-port=0'], {
-        cwd: path.dirname(resolvedExe),
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: false,
-        env: cleanEnv,
-      });
-      if (child && typeof child.on === 'function') child.on('error', () => {});
-      if (child && typeof child.unref === 'function') child.unref();
-      return Boolean(child && child.pid);
-    } catch {
-      return false;
-    }
+    return spawnDetachedQuiet(spawnFn, resolvedExe, ['--remote-debugging-port=0'], { cwd: path.dirname(resolvedExe), windowsHide: false, env: cleanEnv });
   }
   if (platform === 'darwin') {
-    const appPath = normalizeMacAppBundlePath(exePath);
-    try {
-      const child = spawnFn('/usr/bin/open', ['-na', appPath, '--args', '--remote-debugging-port=0'], {
-        detached: true,
-        stdio: 'ignore',
-        env: cleanEnv,
-      });
-      if (child && typeof child.on === 'function') child.on('error', () => {});
-      if (child && typeof child.unref === 'function') child.unref();
-      return Boolean(child && child.pid);
-    } catch {
-      return false;
-    }
+    return spawnDetachedQuiet(spawnFn, '/usr/bin/open', ['-na', normalizeMacAppBundlePath(exePath), '--args', '--remote-debugging-port=0'], { env: cleanEnv });
   }
-  const freshLinuxGoMem = readLinuxEnvDGoMemLimit({
-    env: baseEnv,
-    homeDir: opts.homeDir,
-    envFile: opts.envFile,
-  });
-  if (freshLinuxGoMem) {
-    cleanEnv.GOMEMLIMIT = freshLinuxGoMem;
-  }
+  const freshLinuxGoMem = readLinuxEnvDGoMemLimit({ env: baseEnv, homeDir: opts.homeDir, envFile: opts.envFile });
+  if (freshLinuxGoMem) cleanEnv.GOMEMLIMIT = freshLinuxGoMem;
   const resolvedExe = resolveLinuxHostExecutable(exePath, opts);
-  try {
-    const spawnOpts = {
-      detached: true,
-      stdio: 'ignore',
-      env: cleanEnv,
-    };
-    if (resolvedExe.includes('/') && path.isAbsolute(resolvedExe)) {
-      const parentDir = path.dirname(resolvedExe);
-      try {
-        const existsFn = typeof opts.existsSync === 'function' ? opts.existsSync : fs.existsSync;
-        if (existsFn(parentDir)) spawnOpts.cwd = parentDir;
-      } catch {}
-    }
-    const child = spawnFn(resolvedExe, ['--remote-debugging-port=0'], spawnOpts);
-    if (child && typeof child.on === 'function') child.on('error', () => {});
-    if (child && typeof child.unref === 'function') child.unref();
-    return Boolean(child && child.pid);
-  } catch {
-    return false;
+  const spawnOpts = { env: cleanEnv };
+  if (resolvedExe.includes('/') && path.isAbsolute(resolvedExe)) {
+    const parentDir = path.dirname(resolvedExe);
+    try { if (existsFn(parentDir)) spawnOpts.cwd = parentDir; } catch {}
   }
+  return spawnDetachedQuiet(spawnFn, resolvedExe, ['--remote-debugging-port=0'], spawnOpts);
 }
 
 function readDaemonPidFromPluginDir(pluginDir) {
@@ -2328,24 +2227,15 @@ async function isWindowsDesktopHostAbsentAfterTimeout({
   }
   if (hostPid > 0 && hostPid !== process.pid && isPidAliveSync(hostPid, killFn)) return false;
   if (!isLockfileReleased()) return false;
+  const tlOpts = { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 };
   try {
     const raw =
       typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv)
         ? hooks.tasklistCsv
         : await (typeof hooks.execAsync === 'function'
-            ? hooks.execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], {
-                encoding: 'buffer',
-                windowsHide: true,
-                timeout: 7000,
-                maxBuffer: 8 * 1024 * 1024,
-              })
+            ? hooks.execAsync('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], tlOpts)
             : new Promise((resolve, reject) => {
-                execFile(
-                  'tasklist.exe',
-                  ['/NH', '/FO', 'CSV', '/V'],
-                  { encoding: 'buffer', windowsHide: true, timeout: 7000, maxBuffer: 8 * 1024 * 1024 },
-                  (err, stdout) => (err ? reject(err) : resolve(stdout))
-                );
+                execFile('tasklist.exe', ['/NH', '/FO', 'CSV', '/V'], tlOpts, (err, stdout) => (err ? reject(err) : resolve(stdout)));
               }));
     const text = decodeWindowsConsoleOutput(raw).trim();
     if (!text) return false;
@@ -2406,9 +2296,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     return lastInspect.running;
   };
   const buildWinGateBase = (gateOpts = {}) => ({
-    hostPid,
-    ownDaemonPid,
-    convDir,
+    hostPid, ownDaemonPid, convDir,
     ...(gateOpts?.ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
     ...(gateOpts?.ignoreFileNames ? { ignoreFileNames: gateOpts.ignoreFileNames } : {}),
     ...(gateOpts?.verifiedIsolatedAgyPids != null ? { verifiedIsolatedAgyPids: gateOpts.verifiedIsolatedAgyPids } : {}),
@@ -2423,77 +2311,36 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     try {
       if (hasCustomGate) return recordInspect(await hooks.evaluateExitGate());
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
-      if (hasCustomCheck) {
-        const r = Boolean(hooks.checkRunning());
-        return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
-      }
+      if (hasCustomCheck) { const r = Boolean(hooks.checkRunning()); return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] }); }
       if (targetPlatform === 'win32') {
         return recordInspect(await evaluateWindowsHostExitGateAsync({
-          ...buildWinGateBase(gateOpts),
-          cdpPort,
+          ...buildWinGateBase(gateOpts), cdpPort,
           ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
           ...(typeof hooks.probeCdpPortFn === 'function' ? { probeCdpPortFn: hooks.probeCdpPortFn } : {}),
         }));
       }
       return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
-    } catch {
-      return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] });
-    }
+    } catch { return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] }); }
   };
   const safeIsRunningSync = (gateOpts = {}) => {
     try {
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
-      if (hasCustomCheck) {
-        const r = Boolean(hooks.checkRunning());
-        return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
-      }
-      if (targetPlatform === 'win32') {
-        return recordInspect(evaluateWindowsHostExitGateSync({ ...buildWinGateBase(gateOpts), cdpAlreadyRefused: true }));
-      }
+      if (hasCustomCheck) { const r = Boolean(hooks.checkRunning()); return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] }); }
+      if (targetPlatform === 'win32') return recordInspect(evaluateWindowsHostExitGateSync({ ...buildWinGateBase(gateOpts), cdpAlreadyRefused: true }));
       return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
-    } catch {
-      return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] });
-    }
+    } catch { return recordInspect({ running: true, blockers: [{ imageName: 'exception', pid: 0 }] }); }
   };
   safeIsRunningSync.__allowLoopThrottle = !hasCustomCheck && !hasCustomInspect && !hasCustomGate;
-  const quitHost =
-    typeof hooks.requestGracefulQuit === 'function'
-      ? hooks.requestGracefulQuit
-      : (pid, exe, quitOpts) => requestGracefulHostQuit(pid, exe, targetPlatform, quitOpts);
-  const launchHost =
-    typeof hooks.launchHost === 'function'
-      ? hooks.launchHost
-      : () => launchHostWithCdpFlag(exePath, targetPlatform);
+  const quitHost = typeof hooks.requestGracefulQuit === 'function' ? hooks.requestGracefulQuit : (pid, exe, quitOpts) => requestGracefulHostQuit(pid, exe, targetPlatform, quitOpts);
+  const launchHost = typeof hooks.launchHost === 'function' ? hooks.launchHost : () => launchHostWithCdpFlag(exePath, targetPlatform);
   const runArchive = typeof hooks.archiveFn === 'function' ? hooks.archiveFn : archiveConversations;
   const runRestore = typeof hooks.restoreFn === 'function' ? hooks.restoreFn : restoreArchiveBatch;
 
-  const explicitAppStoragePath =
-    typeof hooks.appStoragePath === 'string' && hooks.appStoragePath.trim()
-      ? hooks.appStoragePath.trim()
-      : typeof task.appStoragePath === 'string' && task.appStoragePath.trim()
-        ? task.appStoragePath.trim()
-        : '';
-  const hasAnyTestHook = Boolean(
-    typeof hooks.requestGracefulQuit === 'function' ||
-      hasCustomCheck ||
-      hasCustomInspect ||
-      typeof hooks.launchHost === 'function' ||
-      typeof hooks.archiveFn === 'function' ||
-      typeof hooks.restoreFn === 'function' ||
-      typeof hooks.sleep === 'function'
-  );
-  const explicitPluginDir =
-    typeof hooks.pluginDir === 'string' && hooks.pluginDir.trim()
-      ? path.resolve(hooks.pluginDir.trim())
-      : typeof task.pluginDir === 'string' && task.pluginDir.trim()
-        ? path.resolve(task.pluginDir.trim())
-        : '';
+  const explicitAppStoragePath = typeof hooks.appStoragePath === 'string' && hooks.appStoragePath.trim() ? hooks.appStoragePath.trim() : typeof task.appStoragePath === 'string' && task.appStoragePath.trim() ? task.appStoragePath.trim() : '';
+  const hasAnyTestHook = Boolean(typeof hooks.requestGracefulQuit === 'function' || hasCustomCheck || hasCustomInspect || typeof hooks.launchHost === 'function' || typeof hooks.archiveFn === 'function' || typeof hooks.restoreFn === 'function' || typeof hooks.sleep === 'function');
+  const explicitPluginDir = typeof hooks.pluginDir === 'string' && hooks.pluginDir.trim() ? path.resolve(hooks.pluginDir.trim()) : typeof task.pluginDir === 'string' && task.pluginDir.trim() ? path.resolve(task.pluginDir.trim()) : '';
   const effectivePluginDir = explicitPluginDir || (!hasAnyTestHook ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..') : '');
-  const effectiveAppStoragePath = explicitAppStoragePath
-    ? explicitAppStoragePath
-    : !hasAnyTestHook && targetPlatform === 'win32'
-      ? getDefaultWindowsAppStoragePath()
-      : '';
+  const effectiveAppStoragePath = explicitAppStoragePath || (!hasAnyTestHook && targetPlatform === 'win32' ? getDefaultWindowsAppStoragePath() : '');
 
   const seqStartedAt = Date.now();
   const trace = (event, detail = {}) => appendArchiveTrace(archiveDir, event, detail);
@@ -2539,10 +2386,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       if (gracefulQuit && !exited) {
         if (targetPlatform === 'win32' && effectiveAppStoragePath) {
           runInBgGuard = suspendWindowsRunInBackgroundForQuit(effectiveAppStoragePath, {
-            platform: targetPlatform,
-            sleepFn,
-            writeAtomicFn: hooks.writeAppStorageAtomicFn,
-            readFileSyncFn: hooks.readAppStorageSyncFn,
+            platform: targetPlatform, sleepFn, writeAtomicFn: hooks.writeAppStorageAtomicFn, readFileSyncFn: hooks.readAppStorageSyncFn,
           });
           trace('RUN_IN_BG_GUARD', { suspended: Boolean(runInBgGuard?.suspended), initialBlockers: lastInspect.blockers });
         }
@@ -2555,38 +2399,23 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       const deadline = Date.now() + waitExitTimeoutMs;
       exited = !(await safeIsRunningAsync());
       if (!exited) tryYieldOwnDaemonBlockers();
-      let nudged = false;
-      let pollIter = 0;
-      let lastPollTraceAt = 0;
+      let nudged = false, pollIter = 0, lastPollTraceAt = 0;
       const nudgeAt = Date.now() + Math.min(5000, Math.floor(waitExitTimeoutMs / 3));
       while (!exited && Date.now() <= deadline) {
         await sleepFn(pollMs);
         pollIter += 1;
-        if (!(await safeIsRunningAsync())) {
-          exited = true;
-          break;
-        }
+        if (!(await safeIsRunningAsync())) { exited = true; break; }
         tryYieldOwnDaemonBlockers();
         const nowPoll = Date.now();
         if (pollIter === 1 || nowPoll - lastPollTraceAt >= 2500) {
           lastPollTraceAt = nowPoll;
-          trace('WAIT_POLL', {
-            elapsedMs: nowPoll - seqStartedAt,
-            blockers: lastInspect.blockers,
-            ignoredAcp: lastInspect.ignoredAcp,
-            ignoredSidecars: lastInspect.ignoredSidecars,
-          });
+          trace('WAIT_POLL', { elapsedMs: nowPoll - seqStartedAt, blockers: lastInspect.blockers, ignoredAcp: lastInspect.ignoredAcp, ignoredSidecars: lastInspect.ignoredSidecars });
         }
         if (gracefulQuit && !nudged && nowPoll >= nudgeAt) {
           nudged = true;
-          if (targetPlatform === 'win32') {
-            if (cdpPort > 0) {
-              const retryQuit = await quitHost(hostPid, exePath, { cdpPort, expectedBrowserWsPath, attempt: 2, lang: msgLang });
-              if (retryQuit && (retryQuit === true || retryQuit.ok === true)) quitRequested = true;
-              trace('WAIT_NUDGE', { elapsedMs: Date.now() - seqStartedAt, ok: quitRequested, blockers: lastInspect.blockers });
-            }
-          } else {
-            const retryQuit = await quitHost(hostPid, exePath, { cdpPort: 0, attempt: 2, lang: msgLang });
+          const retryOpts = targetPlatform === 'win32' ? (cdpPort > 0 ? { cdpPort, expectedBrowserWsPath, attempt: 2, lang: msgLang } : null) : { cdpPort: 0, attempt: 2, lang: msgLang };
+          if (retryOpts) {
+            const retryQuit = await quitHost(hostPid, exePath, retryOpts);
             if (retryQuit && (retryQuit === true || retryQuit.ok === true)) quitRequested = true;
             trace('WAIT_NUDGE', { elapsedMs: Date.now() - seqStartedAt, ok: quitRequested, blockers: lastInspect.blockers });
           }
@@ -2596,15 +2425,9 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       if (runInBgGuard && runInBgGuard.suspended) {
         let restoredBg = false;
         try {
-          restoredBg = Boolean(
-            await runInBgGuard.restore({
-              retries: 3,
-              retryDelayMs: Number.isFinite(Number(hooks.appStorageRestoreDelayMs))
-                ? Number(hooks.appStorageRestoreDelayMs)
-                : 50,
-              sleepFn,
-            })
-          );
+          restoredBg = Boolean(await runInBgGuard.restore({
+            retries: 3, retryDelayMs: Number.isFinite(Number(hooks.appStorageRestoreDelayMs)) ? Number(hooks.appStorageRestoreDelayMs) : 50, sleepFn,
+          }));
         } catch {}
         trace('RUN_IN_BG_RESTORED', { restored: restoredBg });
       }
@@ -2613,76 +2436,34 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
       const manualQuitRequired = Boolean(gracefulQuit && !quitRequested);
       const blockerSummary = summarizeBlockersForResult(lastInspect.blockers);
       const out = manualQuitRequired
-        ? {
-            ok: false,
-            action,
-            code: 'MANUAL_QUIT_REQUIRED',
-            manualQuitRequired: true,
-            error: sMsg('manualQuitNoMove', msgLang),
-            relaunched: false,
-            blockers: blockerSummary,
-          }
-        : {
-            ok: false,
-            action,
-            code: 'HOST_EXIT_TIMEOUT',
-            error: sMsg('hostExitTimeout', msgLang),
-            relaunched: false,
-            blockers: blockerSummary,
-          };
+        ? { ok: false, action, code: 'MANUAL_QUIT_REQUIRED', manualQuitRequired: true, error: sMsg('manualQuitNoMove', msgLang), relaunched: false, blockers: blockerSummary }
+        : { ok: false, action, code: 'HOST_EXIT_TIMEOUT', error: sMsg('hostExitTimeout', msgLang), relaunched: false, blockers: blockerSummary };
       if (out.code === 'HOST_EXIT_TIMEOUT' && gracefulQuit && relaunch && quitRequested) {
         const hostAbsent = await isWindowsDesktopHostAbsentAfterTimeout({
-          targetPlatform,
-          hostPid,
-          lastInspect,
-          hooks,
-          killFn: killDaemonFn,
-          lockfilePath: gateLockfilePath,
-          probeLockfileFn: hooks.probeLockfileFn,
+          targetPlatform, hostPid, lastInspect, hooks, killFn: killDaemonFn, lockfilePath: gateLockfilePath, probeLockfileFn: hooks.probeLockfileFn,
         });
         if (hostAbsent) {
           let rescued = false;
-          try {
-            rescued = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
-          } catch {
-            rescued = false;
-          }
+          try { rescued = Boolean(await launchHost(exePath, ['--remote-debugging-port=0'])); } catch { rescued = false; }
           out.relaunched = rescued;
           trace('HOST_EXIT_TIMEOUT_RELAUNCH', { relaunched: rescued, blockers: out.blockers });
         }
       }
-      trace(out.code, {
-        elapsedMs: Date.now() - seqStartedAt,
-        blockers: lastInspect.blockers,
-        ignoredAcp: lastInspect.ignoredAcp,
-        relaunched: out.relaunched,
-      });
+      trace(out.code, { elapsedMs: Date.now() - seqStartedAt, blockers: lastInspect.blockers, ignoredAcp: lastInspect.ignoredAcp, relaunched: out.relaunched });
       writeLastArchiveResult(archiveDir, out);
       return out;
     }
 
     trace('HOST_EXITED', {
-      elapsedMs: Date.now() - seqStartedAt,
-      ignoredAcp: lastInspect.ignoredAcp,
-      ignoredSidecars: lastInspect.ignoredSidecars,
+      elapsedMs: Date.now() - seqStartedAt, ignoredAcp: lastInspect.ignoredAcp, ignoredSidecars: lastInspect.ignoredSidecars,
       ...(lastInspect.signals ? { signals: lastInspect.signals } : {}),
     });
 
-    const hadIsolatedNoStorageLockAgy =
-      Array.isArray(lastInspect.ignoredAcp) &&
-      lastInspect.ignoredAcp.some((x) => Boolean(x?.isolatedNoStorageLock));
-    const settleBaseline = hadIsolatedNoStorageLockAgy
-      ? sampleStorageSettleSnapshot(convDir, hooks.fsImpl)
-      : null;
+    const hadIsolatedNoStorageLockAgy = Array.isArray(lastInspect.ignoredAcp) && lastInspect.ignoredAcp.some((x) => Boolean(x?.isolatedNoStorageLock));
+    const settleBaseline = hadIsolatedNoStorageLockAgy ? sampleStorageSettleSnapshot(convDir, hooks.fsImpl) : null;
     const abortSettle = (phase, msgKey) => {
       trace('HOST_RESTARTED_DURING_SETTLE', { phase, blockers: lastInspect.blockers });
-      const out = {
-        ok: false,
-        action,
-        code: 'HOST_RESTARTED_DURING_SETTLE',
-        error: sMsg(msgKey, msgLang),
-        relaunched: false,
-      };
+      const out = { ok: false, action, code: 'HOST_RESTARTED_DURING_SETTLE', error: sMsg(msgKey, msgLang), relaunched: false };
       writeLastArchiveResult(archiveDir, out);
       return out;
     };
@@ -2690,18 +2471,12 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     // 静置 3~5 秒 + 双重 fail-closed 复检
     if (settleMs > 0) await sleepFn(settleMs);
     if (await safeIsRunningAsync()) return abortSettle('settle-1', 'restartedDuringSettle');
-    if (
-      hadIsolatedNoStorageLockAgy &&
-      hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))
-    ) {
+    if (hadIsolatedNoStorageLockAgy && hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))) {
       return abortSettle('settle-1-storage-drift', 'restartedDuringSettle');
     }
     if (recheckGapMs > 0) await sleepFn(recheckGapMs);
     if (await safeIsRunningAsync()) return abortSettle('settle-2', 'restartedDuringRecheck');
-    if (
-      hadIsolatedNoStorageLockAgy &&
-      hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))
-    ) {
+    if (hadIsolatedNoStorageLockAgy && hasStorageSettleSnapshotDrift(settleBaseline, sampleStorageSettleSnapshot(convDir, hooks.fsImpl))) {
       return abortSettle('settle-2-storage-drift', 'restartedDuringRecheck');
     }
 
@@ -2736,96 +2511,50 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
           }))
         : () => safeIsRunningSync({ ignoreConvDirSelfMtime: true, ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}), verifiedIsolatedAgyPids });
     syncOpCheck.__allowLoopThrottle = useWinFastLoop ? false : safeIsRunningSync.__allowLoopThrottle;
+    const brainOpt = hooks.brainDir || task.brainDir ? { brainDir: hooks.brainDir || task.brainDir } : {};
+    const commonOp = { convDir, archiveDir, ...brainOpt, includeBrain: task.includeBrain !== false, checkRunning: syncOpCheck, lang: msgLang };
     if (action === 'restore-and-restart' || action === 'restore') {
       opRes = runRestore({
-        convDir,
-        archiveDir,
-        ...(hooks.brainDir || task.brainDir ? { brainDir: hooks.brainDir || task.brainDir } : {}),
-        includeBrain: task.includeBrain !== false,
-        batchName: task.batchName || 'latest',
-        checkRunning: syncOpCheck,
-        ...(runRestore === restoreArchiveBatch
-          ? {
-              onFileRestored: (fn, op) => {
-                const key = String(fn || '').toLowerCase();
-                if (!key) return;
-                if (op === 'remove') restoredFileNames.delete(key);
-                else restoredFileNames.add(key);
-              },
-            }
-          : {}),
-        lang: msgLang,
+        ...commonOp, batchName: task.batchName || 'latest',
+        ...(runRestore === restoreArchiveBatch ? {
+          onFileRestored: (fn, op) => {
+            const key = String(fn || '').toLowerCase();
+            if (key) { if (op === 'remove') restoredFileNames.delete(key); else restoredFileNames.add(key); }
+          },
+        } : {}),
       });
     } else {
       opRes = runArchive({
-        convDir,
-        archiveDir,
-        ...(hooks.brainDir || task.brainDir ? { brainDir: hooks.brainDir || task.brainDir } : {}),
-        includeBrain: task.includeBrain !== false,
-        mode: task.mode === 'subagents+old-main' ? 'subagents+old-main' : 'subagents',
-        subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours))
-          ? Number(task.subagentMaxAgeHours)
-          : AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
+        ...commonOp, mode: task.mode === 'subagents+old-main' ? 'subagents+old-main' : 'subagents',
+        subagentMaxAgeHours: Number.isFinite(Number(task.subagentMaxAgeHours)) ? Number(task.subagentMaxAgeHours) : AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS,
         mainMaxAgeDays: Number.isFinite(Number(task.mainMaxAgeDays)) ? Number(task.mainMaxAgeDays) : DEFAULT_MAIN_MAX_AGE_DAYS,
         keepRecentMain: Number.isInteger(Number(task.keepRecentMain)) ? Number(task.keepRecentMain) : DEFAULT_KEEP_RECENT_MAIN,
-        checkRunning: syncOpCheck,
-        lang: msgLang,
       });
     }
 
     trace('ARCHIVE_OP_FINISHED', {
-      ok: Boolean(opRes?.ok),
-      code: opRes?.code || null,
-      movedCount: opRes?.movedCount || 0,
-      movedMb: opRes?.movedMb || 0,
-      movedBrainCount: opRes?.movedBrainCount || 0,
-      restoredCount: opRes?.restoredCount || 0,
-      restoredBrainCount: opRes?.restoredBrainCount || 0,
-      batchName: opRes?.batchName || '',
-      error: opRes?.error || null,
+      ok: Boolean(opRes?.ok), code: opRes?.code || null, movedCount: opRes?.movedCount || 0, movedMb: opRes?.movedMb || 0,
+      movedBrainCount: opRes?.movedBrainCount || 0, restoredCount: opRes?.restoredCount || 0,
+      restoredBrainCount: opRes?.restoredBrainCount || 0, batchName: opRes?.batchName || '', error: opRes?.error || null,
     });
 
     let relaunched = false;
-    const postOpGateOpts = {
-      ignoreConvDirSelfMtime: true,
-      ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}),
-      verifiedIsolatedAgyPids,
-    };
+    const postOpGateOpts = { ignoreConvDirSelfMtime: true, ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}), verifiedIsolatedAgyPids };
     if (relaunch && opRes?.code !== 'LANGUAGE_SERVER_RUNNING' && !(await safeIsRunningAsync(postOpGateOpts))) {
       if (relaunchDelayMs > 0) await sleepFn(relaunchDelayMs);
-      if (!(await safeIsRunningAsync(postOpGateOpts))) {
-        relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
-      }
+      if (!(await safeIsRunningAsync(postOpGateOpts))) relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
     } else if (relaunch && opRes?.code === 'LANGUAGE_SERVER_RUNNING' && gracefulQuit && quitRequested) {
       const hostAbsent = await isWindowsDesktopHostAbsentAfterTimeout({
-        targetPlatform,
-        hostPid,
-        lastInspect,
-        hooks,
-        killFn: killDaemonFn,
-        lockfilePath: gateLockfilePath,
-        probeLockfileFn: hooks.probeLockfileFn,
+        targetPlatform, hostPid, lastInspect, hooks, killFn: killDaemonFn, lockfilePath: gateLockfilePath, probeLockfileFn: hooks.probeLockfileFn,
       });
       if (hostAbsent) {
-        try {
-          relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0']));
-        } catch {
-          relaunched = false;
-        }
-        trace('MID_ARCHIVE_ABSENT_RELAUNCH', {
-          relaunched,
-          blockers: summarizeBlockersForResult(lastInspect.blockers),
-        });
+        try { relaunched = Boolean(await launchHost(exePath, ['--remote-debugging-port=0'])); } catch { relaunched = false; }
+        trace('MID_ARCHIVE_ABSENT_RELAUNCH', { relaunched, blockers: summarizeBlockersForResult(lastInspect.blockers) });
       }
     }
 
     trace('TASK_DONE', { ok: Boolean(opRes?.ok), relaunched, totalElapsedMs: Date.now() - seqStartedAt });
-
-    const finalOut = {
-      ...opRes,
-      action,
-      relaunched,
-    };
+    const finalOut = { ...opRes, action, relaunched };
     writeLastArchiveResult(archiveDir, finalOut);
     return finalOut;
   } finally {
@@ -2900,26 +2629,18 @@ export function resolveArchiveNodeRuntime(
 export function spawnDetachedArchiveTask(task = {}, opts = {}) {
   const targetPlatform = opts.platform || process.platform;
   const archiveDir = ensureSafeDir(task.archiveDir || getDefaultArchiveDir());
-  const scriptPath = assertSafeHelperPath(
-    path.resolve(opts.scriptPath || fileURLToPath(import.meta.url)),
-    'scriptPath'
-  );
+  const scriptPath = assertSafeHelperPath(path.resolve(opts.scriptPath || fileURLToPath(import.meta.url)), 'scriptPath');
   const runtime = resolveArchiveNodeRuntime(opts.nodeExecPath || process.execPath, {
-    platform: targetPlatform,
-    whichSync: opts.whichSync,
-    existsSync: opts.existsSync,
+    platform: targetPlatform, whichSync: opts.whichSync, existsSync: opts.existsSync,
   });
-  const safeNodeExec = runtime.execPath;
-  const useElectronAsNode = runtime.useElectronAsNode;
+  const safeNodeExec = runtime.execPath, useElectronAsNode = runtime.useElectronAsNode;
   const taskFile = path.join(archiveDir, `.archive-task-${crypto.randomBytes(6).toString('hex')}.json`);
   const safePayload = buildSafeArchiveTaskPayload(task, archiveDir);
   atomicWriteJsonSync(taskFile, safePayload);
 
   if (typeof opts.spawnHook === 'function') {
     const hookRes = opts.spawnHook({ nodeExec: safeNodeExec, useElectronAsNode, scriptPath, taskFile, payload: safePayload });
-    if (hookRes?.spawned && Number.isInteger(hookRes.pid) && hookRes.pid > 0) {
-      writeActiveArchiveTask(archiveDir, { action: safePayload.action, pid: hookRes.pid });
-    }
+    if (hookRes?.spawned && Number.isInteger(hookRes.pid) && hookRes.pid > 0) writeActiveArchiveTask(archiveDir, { action: safePayload.action, pid: hookRes.pid });
     return hookRes;
   }
 
@@ -2927,21 +2648,10 @@ export function spawnDetachedArchiveTask(task = {}, opts = {}) {
   const cleanEnv = { ...baseEnv };
   if (useElectronAsNode) cleanEnv.ELECTRON_RUN_AS_NODE = '1';
   else delete cleanEnv.ELECTRON_RUN_AS_NODE;
-
-  const cleanupTaskFile = () => {
-    try { fs.unlinkSync(taskFile); } catch {}
-  };
-
+  const cleanupTaskFile = () => { try { fs.unlinkSync(taskFile); } catch {} };
   const spawnFn = typeof opts.spawnFn === 'function' ? opts.spawnFn : spawn;
   const safeTaskFile = targetPlatform === 'win32' ? assertSafeHelperPath(taskFile, 'taskFile') : taskFile;
-  const spawnOpts = {
-    detached: true,
-    stdio: 'ignore',
-    cwd: os.tmpdir(),
-    env: cleanEnv,
-    ...(targetPlatform === 'win32' ? { windowsHide: true } : {}),
-  };
-
+  const spawnOpts = { detached: true, stdio: 'ignore', cwd: os.tmpdir(), env: cleanEnv, ...(targetPlatform === 'win32' ? { windowsHide: true } : {}) };
   try {
     const child = spawnFn(safeNodeExec, [scriptPath, `--run-task=${safeTaskFile}`], spawnOpts);
     if (child && typeof child.on === 'function') child.on('error', () => {});
@@ -3004,37 +2714,20 @@ function parseStrictCliNonNegativeNumber(flagName, rawValue, { integer = false }
 }
 
 export function parseCliArgs(argv) {
-  const opts = {
-    action: 'scan',
-    mode: 'subagents',
-    subagentHours: DEFAULT_SUBAGENT_MAX_AGE_HOURS,
-    mainDays: DEFAULT_MAIN_MAX_AGE_DAYS,
-    keepRecentMain: DEFAULT_KEEP_RECENT_MAIN,
-    dryRun: false,
-    waitExit: false,
-    json: false,
-    restoreBatch: 'latest',
-    runTaskFile: '',
-    lang: '',
-  };
+  const opts = { action: 'scan', mode: 'subagents', subagentHours: DEFAULT_SUBAGENT_MAX_AGE_HOURS, mainDays: DEFAULT_MAIN_MAX_AGE_DAYS, keepRecentMain: DEFAULT_KEEP_RECENT_MAIN, dryRun: false, waitExit: false, json: false, restoreBatch: 'latest', runTaskFile: '', lang: '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--scan') opts.action = 'scan';
     else if (a === '--prepare') opts.action = 'prepare';
     else if (a === '--archive') opts.action = 'archive';
-    else if (a === '--restore') {
-      opts.action = 'restore';
-      if (argv[i + 1] && !argv[i + 1].startsWith('--')) opts.restoreBatch = argv[++i];
-    } else if (a === '--list-batches') opts.action = 'list';
-    else if (a === '--run-task') {
-      throw new Error('Invalid CLI option --run-task: missing "=value"');
-    } else if (a.startsWith('--run-task=')) {
+    else if (a === '--restore') { opts.action = 'restore'; if (argv[i + 1] && !argv[i + 1].startsWith('--')) opts.restoreBatch = argv[++i]; }
+    else if (a === '--list-batches') opts.action = 'list';
+    else if (a === '--run-task') throw new Error('Invalid CLI option --run-task: missing "=value"');
+    else if (a.startsWith('--run-task=')) {
       const f = a.slice('--run-task='.length).trim();
       if (!f) throw new Error('Invalid CLI option --run-task: expected non-empty path');
-      opts.action = 'run-task';
-      opts.runTaskFile = f;
-    }
-    else if (a === '--include-old-main') opts.mode = 'subagents+old-main';
+      opts.action = 'run-task'; opts.runTaskFile = f;
+    } else if (a === '--include-old-main') opts.mode = 'subagents+old-main';
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--wait-exit') opts.waitExit = true;
     else if (a === '--json') opts.json = true;
@@ -3057,28 +2750,14 @@ export function parseCliArgs(argv) {
 
 export async function executeCli(argv = process.argv.slice(2), deps = {}) {
   const opts = parseCliArgs(argv);
-  const cliLang = resolveServiceLocale(
-    {
-      lang: opts.lang || deps.lang || '',
-      env: deps.env,
-      systemLocale: deps.systemLocale,
-      detectSystem: true,
-    },
-    'en'
-  );
+  const cliLang = resolveServiceLocale({ lang: opts.lang || deps.lang || '', env: deps.env, systemLocale: deps.systemLocale, detectSystem: true }, 'en');
   const msg = (k, p = null) => sMsg(k, cliLang, p);
   const convDir = deps.convDir || getDefaultConversationsDir();
   const archiveDir = deps.archiveDir || getDefaultArchiveDir();
   const defaultWinGateCheck = () => evaluateWindowsHostExitGateSync().running;
   defaultWinGateCheck.__allowLoopThrottle = true;
-  const checkRunning =
-    typeof deps.isRunning === 'function'
-      ? deps.isRunning
-      : process.platform === 'win32'
-        ? defaultWinGateCheck
-        : isLanguageServerRunning;
-  const waitExitFn =
-    typeof deps.waitExit === 'function' ? deps.waitExit : (ms) => waitForLanguageServerExit(ms, cliLang);
+  const checkRunning = typeof deps.isRunning === 'function' ? deps.isRunning : process.platform === 'win32' ? defaultWinGateCheck : isLanguageServerRunning;
+  const waitExitFn = typeof deps.waitExit === 'function' ? deps.waitExit : (ms) => waitForLanguageServerExit(ms, cliLang);
   const logOut = typeof deps.log === 'function' ? deps.log : console.log;
   const logErr = typeof deps.error === 'function' ? deps.error : console.error;
   const setExitCode = typeof deps.setExitCode === 'function' ? deps.setExitCode : (c) => { process.exitCode = c; };
@@ -3086,13 +2765,10 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
   if (opts.action === 'run-task') {
     const resolvedTask = path.resolve(opts.runTaskFile);
     const st = assertPathChainNoSymlinks(resolvedTask, 'archive task file');
-    if (!st || !st.isFile() || st.size > 256 * 1024) {
-      throw new Error('Archive task file missing or invalid');
-    }
+    if (!st || !st.isFile() || st.size > 256 * 1024) throw new Error('Archive task file missing or invalid');
     const rawText = fs.readFileSync(resolvedTask, 'utf8');
     try { fs.unlinkSync(resolvedTask); } catch {}
-    const task = JSON.parse(rawText);
-    const res = await executeArchiveTaskSequence(task);
+    const res = await executeArchiveTaskSequence(JSON.parse(rawText));
     if (opts.json) logOut(JSON.stringify(res, null, 2));
     if (!res.ok) setExitCode(1);
     return res;
@@ -3109,23 +2785,14 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
     const liveSums = typeof deps.fetchLiveSummaries === 'function' ? await deps.fetchLiveSummaries() : await fetchLiveSummariesViaClient();
     if (liveSums) saveCatalogIndex(archiveDir, liveSums);
     const report = scanConversationStorage({
-      convDir,
-      archiveDir,
-      summaries: liveSums,
-      subagentMaxAgeHours: opts.subagentHours,
-      mainMaxAgeDays: opts.mainDays,
-      keepRecentMain: opts.keepRecentMain,
+      convDir, archiveDir, summaries: liveSums, subagentMaxAgeHours: opts.subagentHours,
+      mainMaxAgeDays: opts.mainDays, keepRecentMain: opts.keepRecentMain,
     });
     let helpers = null;
     if (opts.action === 'prepare') {
       helpers = writeHelperScripts({
-        scriptPath: fileURLToPath(import.meta.url),
-        archiveDir,
-        mode: opts.mode,
-        subagentMaxAgeHours: opts.subagentHours,
-        mainDays: opts.mainDays,
-        keepRecentMain: opts.keepRecentMain,
-        lang: cliLang,
+        scriptPath: fileURLToPath(import.meta.url), archiveDir, mode: opts.mode,
+        subagentMaxAgeHours: opts.subagentHours, mainDays: opts.mainDays, keepRecentMain: opts.keepRecentMain, lang: cliLang,
       });
     }
     if (opts.json) {
@@ -3134,14 +2801,8 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
       return { ...summary, helpers };
     }
     logOut(msg('cliScanPath', { convDir: report.convDir }));
-    logOut(msg('cliScanTotal', {
-      totalMb: report.totalMb, count: report.conversationCount,
-      mainCount: report.mainCount, mainMb: report.mainMb,
-      subCount: report.subagentCount, subMb: report.subagentMb,
-    }));
-    logOut(msg('cliScanHint', {
-      hours: opts.subagentHours, count: report.archivableSubagentCount, mb: report.archivableSubagentMb,
-    }));
+    logOut(msg('cliScanTotal', { totalMb: report.totalMb, count: report.conversationCount, mainCount: report.mainCount, mainMb: report.mainMb, subCount: report.subagentCount, subMb: report.subagentMb }));
+    logOut(msg('cliScanHint', { hours: opts.subagentHours, count: report.archivableSubagentCount, mb: report.archivableSubagentMb }));
     if (helpers) {
       logOut(msg('cliReadyArchive', { path: helpers.archiveScriptPath }));
       logOut(msg('cliReadyRestore', { path: helpers.restoreScriptPath }));
@@ -3151,34 +2812,21 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
 
   if (opts.action === 'archive') {
     if (!opts.dryRun && opts.waitExit && checkRunning()) {
-      const exited = await waitExitFn(120000);
-      if (!exited) {
+      if (!(await waitExitFn(120000))) {
         logErr(`${msg('cliTagAbort')} ${msg('cliWaitTimeout')}`);
         setExitCode(1);
         return { ok: false, code: 'WAIT_EXIT_TIMEOUT' };
       }
     }
     const res = archiveConversations({
-      convDir,
-      archiveDir,
-      mode: opts.mode,
-      subagentMaxAgeHours: opts.subagentHours,
-      mainMaxAgeDays: opts.mainDays,
-      keepRecentMain: opts.keepRecentMain,
-      dryRun: opts.dryRun,
-      checkRunning,
-      lang: cliLang,
+      convDir, archiveDir, mode: opts.mode, subagentMaxAgeHours: opts.subagentHours,
+      mainMaxAgeDays: opts.mainDays, keepRecentMain: opts.keepRecentMain, dryRun: opts.dryRun, checkRunning, lang: cliLang,
     });
-    if (!opts.dryRun && res.ok && Number(res.movedCount || 0) > 0) {
-      writeLastArchiveResult(archiveDir, { ...res, action: 'archive', relaunched: false });
-    }
+    if (!opts.dryRun && res.ok && Number(res.movedCount || 0) > 0) writeLastArchiveResult(archiveDir, { ...res, action: 'archive', relaunched: false });
     if (opts.json) logOut(JSON.stringify(res, null, 2));
-    else if (!res.ok) {
-      logErr(`${msg('cliTagDenied')} ${res.error}`);
-      setExitCode(1);
-    } else if (res.dryRun) {
-      logOut(msg('cliDryRun', { count: res.candidateCount, mb: res.candidateMb, remainMb: res.remainingEstimatedMb }));
-    } else {
+    else if (!res.ok) { logErr(`${msg('cliTagDenied')} ${res.error}`); setExitCode(1); }
+    else if (res.dryRun) logOut(msg('cliDryRun', { count: res.candidateCount, mb: res.candidateMb, remainMb: res.remainingEstimatedMb }));
+    else {
       logOut(msg('cliArchiveDone', { count: res.movedCount, mb: res.movedMb, batchDir: res.batchDir }));
       logOut(msg('cliArchiveReopen', { remainMb: res.remainingEstimatedMb }));
     }
@@ -3187,37 +2835,24 @@ export async function executeCli(argv = process.argv.slice(2), deps = {}) {
 
   if (opts.action === 'restore') {
     let safeBatch;
-    try {
-      safeBatch = validateBatchSelector(opts.restoreBatch);
-    } catch (err) {
+    try { safeBatch = validateBatchSelector(opts.restoreBatch); } catch (err) {
       const errRes = { ok: false, code: 'INVALID_BATCH', error: err?.message || 'Invalid archive batch name' };
       if (opts.json) logOut(JSON.stringify(errRes, null, 2));
       else logErr(`${msg('cliTagDenied')} ${errRes.error}`);
       setExitCode(1);
       return errRes;
     }
-    if (opts.waitExit && checkRunning()) {
-      const exited = await waitExitFn(120000);
-      if (!exited) {
-        const timeoutRes = {
-          ok: false,
-          code: 'WAIT_EXIT_TIMEOUT',
-          error: msg('cliWaitTimeout'),
-        };
-        if (opts.json) logOut(JSON.stringify(timeoutRes, null, 2));
-        else logErr(`${msg('cliTagAbort')} ${timeoutRes.error}`);
-        setExitCode(1);
-        return timeoutRes;
-      }
+    if (opts.waitExit && checkRunning() && !(await waitExitFn(120000))) {
+      const timeoutRes = { ok: false, code: 'WAIT_EXIT_TIMEOUT', error: msg('cliWaitTimeout') };
+      if (opts.json) logOut(JSON.stringify(timeoutRes, null, 2));
+      else logErr(`${msg('cliTagAbort')} ${timeoutRes.error}`);
+      setExitCode(1);
+      return timeoutRes;
     }
     const res = restoreArchiveBatch({ convDir, archiveDir, batchName: safeBatch, checkRunning, lang: cliLang });
     if (opts.json) logOut(JSON.stringify(res, null, 2));
-    else if (!res.ok) {
-      logErr(`${msg('cliTagFailed')} ${res.error}`);
-      setExitCode(1);
-    } else {
-      logOut(msg('cliRestoreDone', { batchName: res.batchName, restored: res.restoredCount, skipped: res.skippedCount }));
-    }
+    else if (!res.ok) { logErr(`${msg('cliTagFailed')} ${res.error}`); setExitCode(1); }
+    else logOut(msg('cliRestoreDone', { batchName: res.batchName, restored: res.restoredCount, skipped: res.skippedCount }));
     return res;
   }
   return null;

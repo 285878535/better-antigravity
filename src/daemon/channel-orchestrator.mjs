@@ -621,6 +621,8 @@ export class ChannelOrchestrator {
       }
       if (expandedPatch.composerDrafts === 'off' || ((current?.composerDrafts === 'on' || current?.composerDrafts === true) && next?.composerDrafts !== 'on' && next?.composerDrafts !== true)) {
         try { this.releaseComposerDraftsOnOff({ purge: true }); } catch {}
+      } else if (this.services && !this.services._disposing && (next?.composerDrafts === 'on' || next?.composerDrafts === true)) {
+        this.services._composerDraftsStopped = false;
       }
       return { ok: true, config: next };
     } catch {
@@ -739,6 +741,7 @@ export class ChannelOrchestrator {
   ensureSuggesterService() { return this.services.ensureSuggesterService(); }
   ensurePromptEnhancerService() { return this.services.ensurePromptEnhancerService(); }
   ensureComposerDraftsStore() {
+    if (this.services?._disposing || this.services?._composerDraftsStopped) return null;
     if (this._deps && this._deps.composerDraftsStore) {
       return this._deps.composerDraftsStore;
     }
@@ -750,17 +753,22 @@ export class ChannelOrchestrator {
     return this._composerDraftsStore;
   }
   getComposerDraftsStore() { return this.ensureComposerDraftsStore(); }
+  async shutdownComposerDrafts() {
+    const store = this._deps?.composerDraftsStore || this._composerDraftsStore;
+    if (store) await (store.shutdown?.() ?? store.flush?.());
+    if (this._composerDraftsPurgePromise) await this._composerDraftsPurgePromise.catch(() => {});
+  }
   releaseComposerDraftsOnOff({ purge = false } = {}) {
-    if (purge) {
-      try {
-        if (this._deps?.composerDraftsStore) this._deps.composerDraftsStore.purgeDraftsSync();
-        else if (this._composerDraftsStore) this._composerDraftsStore.purgeDraftsSync();
-        else purgeComposerDraftsFileSync();
-      } catch {}
-    }
+    if (this.services) this.services._composerDraftsStopped = true;
+    const store = this._deps?.composerDraftsStore || this._composerDraftsStore;
     this._composerDraftsStore = null;
     try { this.setChannelExpr('composerDrafts', ''); } catch {}
     try { this.getCdp()?.clearComposerDraftsMemCache?.(); } catch {}
+    if (!purge) { store?.dispose?.({ flush: false }); return Promise.resolve({ ok: true, deleted: false }); }
+    const p = store?.disableAndPurgeAsync ? store.disableAndPurgeAsync() : Promise.resolve(purgeComposerDraftsFileSync());
+    const tracked = p.catch(() => ({ ok: false })).finally(() => { if (this._composerDraftsPurgePromise === tracked) this._composerDraftsPurgePromise = null; });
+    this._composerDraftsPurgePromise = tracked;
+    return tracked;
   }
 
   async refreshCustomAssetsChannel(opts = {}) {

@@ -2643,3 +2643,161 @@ test('telemetry-popover-layout KPI strip uses flex sizing so wider cache metrics
     layoutMod.detach(sr);
   }
 });
+
+test('Optimization 4: pulse-vial-bridge pt()/h() and inline-fallback fitC()/opC() execute getBoundingClientRect strictly BEFORE style writes', async () => {
+  const inlineMod = require('../vendor/pulse-dashboard/inline-fallback.js');
+  const { win, doc, getPulseHost } = createPulseMockEnv();
+  const host = getPulseHost();
+  const card = host.shadowRoot.getElementById('context-card');
+
+  const box = doc.createElement('div');
+  box.className = 'surface-composer-card';
+  box.appendChild(host);
+  doc.body.appendChild(box);
+  win.innerWidth = 420;
+
+  const opLog = [];
+  const origCardRect = card.getBoundingClientRect.bind(card);
+  card.getBoundingClientRect = () => {
+    opLog.push('read:card');
+    return { ...origCardRect(), left: 100, top: 80, right: 496, bottom: 320, width: 396, height: 240 };
+  };
+  box.getBoundingClientRect = () => {
+    opLog.push('read:box');
+    return { left: 0, top: 0, right: 410, bottom: 80, width: 410, height: 80 };
+  };
+  const origSetProp = card.style.setProperty;
+  card.style.setProperty = (k, v, p) => {
+    opLog.push(`write:style:${k}`);
+    return origSetProp(k, v, p);
+  };
+  const origSetAttr = card.setAttribute.bind(card);
+  card.setAttribute = (k, v) => {
+    opLog.push(`write:attr:${k}`);
+    return origSetAttr(k, v);
+  };
+
+  win.agPulseHost = {
+    getMetrics: async () => ({
+      connection: 'live',
+      speed: {
+        tps: 40, latestTps: 40, ttftSeconds: 0.5,
+        context: { usedFraction: 0.5, usedTokens: 256000, maxTokens: 512000, model: 'Gemini 4 Neon', sampledAt: Date.now() },
+      },
+      groups: [],
+    }),
+  };
+
+  const bridge = bridgeMod.mountPulseVialBridge({ win, doc, vialCore, autoPoll: false, allowMultiple: true });
+  try {
+    card.hidden = false;
+    opLog.length = 0;
+    await bridge.sync();
+    const firstWriteIdx = opLog.findIndex((e) => e.startsWith('write:'));
+    const readsAfterWrite = firstWriteIdx >= 0 ? opLog.slice(firstWriteIdx + 1).filter((e) => e.startsWith('read:')) : [];
+    assert.equal(readsAfterWrite.length, 0, `pulse-vial-bridge must complete all getBoundingClientRect reads BEFORE style writes (ops=${opLog.join(',')})`);
+  } finally {
+    bridge.destroy();
+  }
+
+  // Now verify inline-fallback fitC()/opC() performs all gBR reads BEFORE max-width/margin-right writes
+  const env2 = createPulseMockEnv();
+  const footer2 = env2.doc.createElement('div');
+  footer2.className = 'agy-composer-footer flex items-center';
+  footer2.getBoundingClientRect = () => ({ left: 0, top: 0, right: 420, bottom: 40, width: 420, height: 40 });
+  footer2.appendChild(env2.doc.createElement('div'));
+  footer2.appendChild(env2.doc.createElement('button'));
+  env2.doc.body.appendChild(footer2);
+  env2.win.innerWidth = 430;
+  const ctl2 = inlineMod.createTelemetryController({ window: env2.win, document: env2.doc });
+  try {
+    ctl2.sync({ telemetryModule: 'on', language: 'en' });
+    env2.win.stepRaf(16);
+    const bar2 = env2.doc.getElementById('ag-prism-pulse-bar');
+    const card2 = bar2.shadowRoot.getElementById('context-card');
+    const chip2 = bar2.shadowRoot.querySelector('[data-card="context"]');
+    const ops2 = [];
+    bar2.getBoundingClientRect = () => { ops2.push('read:bar'); return { left: 260, right: 410, width: 150, height: 24 }; };
+    card2.getBoundingClientRect = () => { ops2.push('read:card'); return { left: 110, right: 450, width: 340, height: 220 }; };
+    const origStyle2 = card2.style;
+    Object.defineProperty(card2, 'style', {
+      configurable: true,
+      get: () => ({
+        setProperty(k, v, p) { ops2.push(`write:${k}`); return origStyle2.setProperty(k, v, p); },
+        getPropertyValue: (k) => origStyle2.getPropertyValue(k),
+        removeProperty: (k) => origStyle2.removeProperty(k),
+      }),
+    });
+
+    chip2.dispatchEvent({ type: 'click' });
+    assert.equal(ops2.length, 0, 'opC with requestAnimationFrame must defer fitC measurement to rAF instead of forcing synchronous reflow right after hidden=false');
+    env2.win.stepRaf(32);
+    const wIdx = ops2.findIndex((x) => x.startsWith('write:'));
+    const rAfterW = wIdx >= 0 ? ops2.slice(wIdx + 1).filter((x) => x.startsWith('read:')) : [];
+    assert.ok(wIdx > 0 && rAfterW.length === 0, `fitC inside rAF must finish all gBR reads BEFORE max-width/margin-right writes (ops=${ops2.join(',')})`);
+  } finally {
+    ctl2.destroy();
+  }
+});
+
+test('P1-7 regression: inline-fallback fitC prevents left overflow when narrow pane widens while card stays open & clamped', async () => {
+  const inlineMod = require(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'inline-fallback.js'));
+  const env = createPulseMockEnv();
+  env.win.innerWidth = 1200;
+
+  let paneRight = 360;
+  let roCb = null;
+  env.win.ResizeObserver = class {
+    constructor(cb) { roCb = cb; }
+    observe() {}
+    disconnect() {}
+  };
+
+  const pane = env.doc.createElement('div');
+  pane.setAttribute('data-testid', 'conversation-view');
+  pane.getBoundingClientRect = () => ({ left: 100, top: 0, right: paneRight, bottom: 700, width: paneRight - 100, height: 700 });
+  const footer = env.doc.createElement('div');
+  footer.className = 'agy-composer-footer flex items-center';
+  footer.getBoundingClientRect = () => ({ left: 108, top: 650, right: paneRight - 8, bottom: 690, width: (paneRight - 108) - 8, height: 40 });
+  footer.appendChild(env.doc.createElement('div'));
+  footer.appendChild(env.doc.createElement('button'));
+  pane.appendChild(footer);
+  env.doc.body.appendChild(pane);
+
+  const ctl = inlineMod.createTelemetryController({ window: env.win, document: env.doc });
+  try {
+    ctl.sync({ telemetryModule: 'on', language: 'en' });
+    env.win.stepRaf(16);
+    const bar = env.doc.getElementById('ag-prism-pulse-bar');
+    const card = bar.shadowRoot.getElementById('context-card');
+    const chip = bar.shadowRoot.querySelector('[data-card="context"]');
+
+    // Pill right edge stays anchored at 352; natural CSS card width is 296 (tier 4) or 304
+    bar.getBoundingClientRect = () => ({ left: 262, right: 352, width: 90, height: 24 });
+    const computeCardRect = () => {
+      const mwRaw = parseFloat(card.style.getPropertyValue('max-width'));
+      const mrRaw = parseFloat(card.style.getPropertyValue('margin-right')) || 0;
+      const isT4 = /(?:^|\s)4(?:\s|$)/.test(bar.getAttribute('data-t') || '');
+      const natW = isT4 ? 296 : 304;
+      const w = Number.isFinite(mwRaw) && mwRaw > 0 ? Math.min(natW, mwRaw) : natW;
+      const right = 352 - mrRaw;
+      return { left: right - w, right, width: w, height: 220 };
+    };
+    card.getBoundingClientRect = computeCardRect;
+
+    chip.dispatchEvent({ type: 'click' });
+    env.win.stepRaf(32);
+    const firstRect = computeCardRect();
+    assert.ok(firstRect.left >= 108 && firstRect.right <= 352, `Narrow pane [100,360] card must stay within [108,352], got [${firstRect.left},${firstRect.right}]`);
+
+    // Widen pane [100, 360] -> [100, 480] with anchor staying at right=352
+    paneRight = 480;
+    if (roCb) roCb([{ target: footer, contentRect: { width: 364 } }]);
+    env.win.stepRaf(48);
+    const wideRect = computeCardRect();
+    assert.ok(wideRect.left >= 108, `Widened pane [100,480] must NOT overflow left of minL=108, got left=${wideRect.left}`);
+    assert.ok(wideRect.right <= 472, `Widened pane [100,480] must NOT overflow right of maxR=472, got right=${wideRect.right}`);
+  } finally {
+    ctl.destroy();
+  }
+});

@@ -316,6 +316,7 @@
       sr.appendChild(state.cardStyleEl);
     }
     if (!state.cardSectionEl || state.cardSectionEl.parentNode !== card) {
+      state.cardSig = '';
       const sec = markNoTranslate(doc.createElement('section')), hd = doc.createElement('div'), lbl = doc.createElement('span'), clrBtn = doc.createElement('button'), seg = doc.createElement('div');
       sec.className = 'ag-pcg-sec'; sa(sec, 'data-testid', 'ag-prism-context-guard-sec');
       hd.className = 'ag-pcg-hd'; lbl.className = 'ag-pcg-lbl';
@@ -333,13 +334,24 @@
       if (note && note.parentNode === card) card.insertBefore(sec, note); else card.appendChild(sec);
       state.cardSectionEl = sec;
     }
+    const titleTxt = tCopy('title', idx), titleTip = tCopy('titleTip', idx);
+    const clearTxt = tCopy('clearBtn', idx), clearTip = tCopy('clearTip', idx), offTxt = tCopy('off', idx);
+    const sig = `${idx}|${cfg.threshold}|${titleTxt}|${titleTip}|${clearTxt}|${clearTip}|${offTxt}`;
+    if (state.cardSig === sig) return true;
+    state.cardSig = sig;
     const lblEl = q(state.cardSectionEl, '.ag-pcg-lbl'), clrEl = q(state.cardSectionEl, '.ag-pcg-clr');
-    if (lblEl) { lblEl.textContent = tCopy('title', idx); lblEl.title = tCopy('titleTip', idx); }
-    if (clrEl) { clrEl.textContent = tCopy('clearBtn', idx); clrEl.title = tCopy('clearTip', idx); }
+    if (lblEl) {
+      if (lblEl.textContent !== titleTxt) lblEl.textContent = titleTxt;
+      if (lblEl.title !== titleTip) lblEl.title = titleTip;
+    }
+    if (clrEl) {
+      if (clrEl.textContent !== clearTxt) clrEl.textContent = clearTxt;
+      if (clrEl.title !== clearTip) clrEl.title = clearTip;
+    }
     for (const b of qa(state.cardSectionEl, 'button[data-ag-pcg-th]')) {
-      const v = ga(b, 'data-ag-pcg-th');
-      b.textContent = v === 'off' ? tCopy('off', idx) : `${v}%`;
-      sa(b, 'aria-pressed', String(cfg.threshold === v));
+      const v = ga(b, 'data-ag-pcg-th'), nxt = v === 'off' ? offTxt : `${v}%`, pr = String(cfg.threshold === v);
+      if (b.textContent !== nxt) b.textContent = nxt;
+      if (ga(b, 'aria-pressed') !== pr) sa(b, 'aria-pressed', pr);
     }
     return true;
   }
@@ -413,30 +425,52 @@
     return null;
   }
 
-  function findFiberCid(startEl) {
+  function readFiberSlot(rootFiber) {
+    for (let fiber = rootFiber, hops = 0; fiber && hops < 24; fiber = fiber.return, hops++) {
+      const props = fiber.memoizedProps;
+      const val = props?.cascadeId || props?.conversationId || props?.activeConversationId;
+      if (typeof val === 'string' && CID_GUID_RE.test(val.trim())) return val.trim().toLowerCase();
+    }
+    return '';
+  }
+
+  function findFiberCid(startEl, cache = null, routeKey = '', fresh = false) {
     return safe(() => {
+      if (!startEl || startEl.isConnected === false) return '';
+      if (cache && !cache.dirty && cache.cv === startEl && cache.route === routeKey && cache.domNode?.isConnected !== false) {
+        if (!fresh && cache.cid) return cache.cid;
+        if (cache.propKey) {
+          const fastHit = readFiberSlot(cache.domNode?.[cache.propKey]);
+          if (fastHit) { cache.cid = fastHit; cache.dirty = false; return fastHit; }
+          if (fresh) { cache.cid = ''; cache.dirty = true; }
+        }
+      }
       for (let domNode = startEl, depth = 0; domNode && depth < 4; domNode = domNode.parentElement, depth++) {
         for (const propKey in domNode) {
-          if (propKey[0] !== '_' || !propKey.startsWith('__react') || !domNode[propKey]?.return) continue;
-          for (let fiber = domNode[propKey], hops = 0; fiber && hops < 24; fiber = fiber.return, hops++) {
-            const props = fiber.memoizedProps;
-            const val = props?.cascadeId || props?.conversationId || props?.activeConversationId;
-            if (typeof val === 'string' && CID_GUID_RE.test(val.trim())) return val.trim().toLowerCase();
+          if (propKey[0] !== '_' || !propKey.startsWith('__react')) continue;
+          const rootFiber = domNode[propKey];
+          if (!rootFiber?.return) continue;
+          const hit = readFiberSlot(rootFiber);
+          if (hit) {
+            if (cache) Object.assign(cache, { dirty: false, cv: startEl, route: routeKey, domNode, propKey, cid: hit });
+            return hit;
           }
         }
       }
+      if (cache && fresh) { cache.cid = ''; cache.dirty = true; }
       return '';
     }) || '';
   }
 
-  function detectCascadeIdHelper(findConvView, win) {
+  function detectCascadeIdHelper(findConvView, win, cache = null, fresh = false) {
     return safe(() => {
       const cv = findConvView();
       const cid = ga(cv, 'data-cascade-id') || ga(cv?.closest?.('[data-cascade-id]'), 'data-cascade-id') || '';
       if (cid && CID_GUID_RE.test(cid.trim())) return cid.trim().toLowerCase();
-      const fiberCid = cv ? findFiberCid(cv) : '';
+      const loc = win?.location, routeKey = loc ? `${loc.pathname || ''}|${loc.search || ''}|${loc.hash || ''}` : '';
+      const fiberCid = cv ? findFiberCid(cv, cache, routeKey, fresh) : '';
       if (fiberCid) return fiberCid;
-      const m = String(win?.location?.pathname || '').match(/\/c\/([0-9a-f-]{36})/i);
+      const m = String(loc?.pathname || '').match(/\/c\/([0-9a-f-]{36})/i);
       return m && m[1] ? m[1].toLowerCase() : 'default-session';
     }) || 'default-session';
   }
@@ -570,10 +604,65 @@
     }) || null;
   }
 
+  function isStreamingHelper(doc, convScope) {
+    if (ga(doc?.documentElement, 'data-ag-cs-stream-active') === '1') return true;
+    const candidates = convScope
+      ? (convScope.matches?.(STREAM_INDICATOR_SEL) ? [convScope, ...qa(convScope, STREAM_INDICATOR_SEL)] : qa(convScope, STREAM_INDICATOR_SEL))
+      : qa(doc, STREAM_INDICATOR_SEL);
+    for (const el of candidates) {
+      if (!el || el.disabled === true || el.hasAttribute?.('disabled') || ga(el, 'aria-disabled') === 'true') continue;
+      if (inSidePanel(el) || el.closest?.(DIALOG_SKIP_SEL) || !isNodeVisible(el)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function hasPendingApprovalHelper(doc, cv) {
+    const scopes = [];
+    if (cv) scopes.push(cv);
+    if (doc && doc !== cv) scopes.push(doc);
+    for (const scope of scopes) {
+      for (const el of qa(scope, APPROVAL_CONTAINER_SEL)) {
+        if (!el || inSidePanel(el) || !isNodeVisible(el)) continue;
+        if (el.closest?.('[data-testid="ask-question-entry-readonly"], ' + DIFF_SKIP_SEL)) continue;
+        if (ga(el, 'data-testid') === 'ask-question-option' && ga(el, 'aria-disabled') === 'true') continue;
+        return true;
+      }
+      for (const btn of qa(scope, APPROVAL_BTN_SEL)) {
+        if (!btn || inSidePanel(btn) || !isNodeVisible(btn)) continue;
+        if (btn.disabled || ga(btn, 'aria-disabled') === 'true') continue;
+        if (btn.closest?.(DIFF_SKIP_SEL + ', [data-testid="agent-input-box"]')) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findComposerHelper(doc, cvArg, domCache, fresh = false) {
+    if (!fresh && domCache?.ed && domCache.ed.isConnected !== false && !inSidePanel(domCache.ed) && isNodeVisible(domCache.ed) && (!cvArg || cvArg.contains?.(domCache.ed))) {
+      return domCache.ed;
+    }
+    const edSel = '[data-lexical-editor="true"], [contenteditable="true"], textarea';
+    const searchBoxes = (scope) => {
+      if (!scope) return null;
+      for (const box of qa(scope, '[data-testid="agent-input-box"], .surface-composer-card')) {
+        if (!box || inSidePanel(box) || !isNodeVisible(box)) continue;
+        const ed = qa(box, edSel).find((el) => el && !inSidePanel(el) && isNodeVisible(el));
+        if (ed) return ed;
+      }
+      return null;
+    };
+    let found = (cvArg ? searchBoxes(cvArg) : null) || searchBoxes(doc);
+    if (!found) found = qa(cvArg || doc, edSel).find((el) => el && !inSidePanel(el) && isNodeVisible(el) && Boolean(el.closest?.('[data-testid="agent-input-box"], .surface-composer-card, [data-testid="composer-editor"]'))) || null;
+    if (domCache) domCache.ed = found;
+    return found;
+  }
+
   const api = Object.freeze({
     CARD_CSS, BANNER_CSS, THRESHOLDS, SCROLL_NAV_KEYS, FALLBACK_COPY,
     DIFF_SKIP_SEL, APPROVAL_CONTAINER_SEL, APPROVAL_BTN_SEL, DIALOG_SKIP_SEL, STREAM_INDICATOR_SEL, PULSE_BAR_SEL,
     inSidePanel, isNodeVisible, isClickable, readPanePulseBarPct, buildCleanBriefHelper, findNewConvTriggerHelper,
+    isStreamingHelper, hasPendingApprovalHelper, findComposerHelper,
     resolveLocaleIdx, tCopy, markNoTranslate, redactText, parseClearCommand,
     findProtoDesc, isEditableTarget, engageScrollShield, renderCountdownBanner, renderCardSection,
     findFiberCid, detectCascadeIdHelper, hookHistoryNav, writeComposer, findSlashCompactTarget, clickSendBtn,

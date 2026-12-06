@@ -17,11 +17,13 @@
   var PROJECT_ATTRS = ['data-project-id', 'data-workspace-id'];
   var BLOCK_TAGS = { P: 1, DIV: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1 };
 
-  var isFn = function (val) { return typeof val === 'function'; };
-  var isStr = function (val) { return typeof val === 'string'; };
-  var isExcluded = function (el) { return Boolean(el && el.closest && el.closest(EXCL_SEL)); };
-  var getAttr = function (el, key) { return String((el && el.getAttribute && el.getAttribute(key)) || '').trim(); };
-  var normNewlines = function (text) { return String(text).replace(/\r\n?/g, '\n'); };
+  var isFn = (val) => typeof val === 'function';
+  var isStr = (val) => typeof val === 'string';
+  var closestSafe = (el, sel) => (el && el.closest ? el.closest(sel) : null);
+  var isExcluded = (el) => Boolean(closestSafe(el, EXCL_SEL));
+  var getAttr = (el, key) => String((el && el.getAttribute && el.getAttribute(key)) || '').trim();
+  var normNewlines = (text) => String(text).replace(/\r\n?/g, '\n');
+  var pickCtor = (win, name) => (win && win[name]) || G[name] || null;
   function focusSafe(el) {
     try { el.focus({ preventScroll: true }); } catch { try { el.focus(); } catch {} }
   }
@@ -30,12 +32,12 @@
     if (!el || el.hidden === true || el.isConnected === false) return false;
     var st = el.style;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    return !el.closest || !el.closest('[hidden],.hidden');
+    return !closestSafe(el, '[hidden],.hidden');
   }
 
   function extractBlockPlainText(rootNode) {
     var out = '';
-    var walk = function (node) {
+    var walk = (node) => {
       if (!node) return;
       if (node.nodeType === 3) { out += String(node.textContent || node.nodeValue || ''); return; }
       var tag = String(node.tagName || '').toUpperCase();
@@ -57,11 +59,9 @@
   function readEditorPlainText(ed) {
     if (!ed) return '';
     if (isStr(ed.value)) return normNewlines(ed.value);
-    if (isStr(ed.innerText)) return normNewlines(ed.innerText);
     if (isStr(ed.__lexicalTextContent)) return normNewlines(ed.__lexicalTextContent);
     if (ed.childNodes && ed.childNodes.length) {
-      var walked = extractBlockPlainText(ed);
-      if (walked || ed.childNodes.length > 0) return normNewlines(walked);
+      return normNewlines(extractBlockPlainText(ed));
     }
     return normNewlines(ed.textContent || '');
   }
@@ -97,27 +97,29 @@
   }
 
   function findUniqueAttr(list, attr) {
-    var unique = '';
+    var unique = '', node = null, dup = false;
     for (var idx = 0; idx < list.length; idx++) {
       if (isExcluded(list[idx])) continue;
       var val = getAttr(list[idx], attr);
       if (!val) continue;
-      if (!unique) unique = val;
-      else if (unique !== val) return '';
+      if (!unique) { unique = val; node = list[idx]; }
+      else if (unique === val) dup = true;
+      else return { val: '', node: null };
     }
-    return unique;
+    return { val: unique, node: dup ? null : node };
   }
 
   function pickLocalAttr(el, rootEl, attr) {
-    var direct = getAttr(el, attr) || getAttr(el && el.closest && el.closest('[' + attr + ']'), attr) ||
-      getAttr(rootEl, attr) || getAttr(rootEl && rootEl.closest && rootEl.closest('[' + attr + ']'), attr);
+    var sel = '[' + attr + ']';
+    var direct = getAttr(el, attr) || getAttr(closestSafe(el, sel), attr) ||
+      getAttr(rootEl, attr) || getAttr(closestSafe(rootEl, sel), attr);
     if (direct) return direct;
-    var pane = (el && el.closest && el.closest(PANE_SEL)) || (rootEl && rootEl.closest && rootEl.closest(PANE_SEL)) || null;
+    var pane = closestSafe(el, PANE_SEL) || closestSafe(rootEl, PANE_SEL) || null;
     if (!pane || isExcluded(pane)) return '';
-    return getAttr(pane, attr) || (isFn(pane.querySelectorAll) ? findUniqueAttr(pane.querySelectorAll('[' + attr + ']'), attr) : '');
+    return getAttr(pane, attr) || (isFn(pane.querySelectorAll) ? findUniqueAttr(pane.querySelectorAll(sel), attr).val : '');
   }
 
-  function resolveDraftScopeKey(doc, win, rootEl, edEl, totalCount) {
+  function resolveDraftScopeKey(doc, win, rootEl, edEl, totalCount, cachedDocCid, docOut) {
     var count = typeof totalCount === 'number' ? totalCount : 1;
     var localCid = sanitizeScopeId(pickLocalAttr(edEl, rootEl, 'data-cascade-id'));
     if (localCid) return 'c:' + localCid;
@@ -133,10 +135,15 @@
       var urlCid = match ? sanitizeScopeId(match[1]) : '';
       if (urlCid) return 'c:' + urlCid;
     }
-    if (doc && isFn(doc.querySelectorAll)) {
-      var cleanDocCid = sanitizeScopeId(findUniqueAttr(doc.querySelectorAll(CASCADE_SEL), 'data-cascade-id'));
-      if (cleanDocCid) return 'c:' + cleanDocCid;
+    var cleanDocCid = '';
+    if (cachedDocCid) {
+      cleanDocCid = sanitizeScopeId(cachedDocCid);
+    } else if (cachedDocCid !== false && doc && isFn(doc.querySelectorAll)) {
+      var hit = findUniqueAttr(doc.querySelectorAll(CASCADE_SEL), 'data-cascade-id');
+      cleanDocCid = sanitizeScopeId(hit.val);
+      if (cleanDocCid && docOut) { docOut.cid = cleanDocCid; docOut.node = hit.node; }
     }
+    if (cleanDocCid) return 'c:' + cleanDocCid;
     var project = '';
     if (loc) {
       for (var qi = 0; qi < 2; qi++) {
@@ -179,10 +186,7 @@
     return out;
   }
 
-  function findComposer(doc) {
-    var list = findComposers(doc);
-    return list.length ? list[0] : null;
-  }
+  function findComposer(doc) { return findComposers(doc)[0] || null; }
 
   function writeMultilineDom(doc, ed, text) {
     while (ed.firstChild) ed.removeChild(ed.firstChild);
@@ -200,25 +204,26 @@
       if (isStr(ed.value)) {
         ed.value = text;
         try { ed.selectionStart = ed.selectionEnd = text.length; } catch {}
-        var EvCtor = (win && win.Event) || (typeof Event !== 'undefined' ? Event : null);
+        var EvCtor = pickCtor(win, 'Event');
         if (isFn(EvCtor) && isFn(ed.dispatchEvent)) ed.dispatchEvent(new EvCtor('input', { bubbles: true }));
         return true;
       }
       var prevActive = doc.activeElement || null;
-      var otherFocused = Boolean(prevActive && prevActive !== ed && prevActive !== doc.body && prevActive !== doc.documentElement);
+      var isOtherEl = (el) => Boolean(el && el !== ed && el !== doc.body && el !== doc.documentElement);
+      var otherFocused = isOtherEl(prevActive);
       var isLexical = Boolean((ed.getAttribute && ed.getAttribute('data-lexical-editor') === 'true') || (ed.dataset && ed.dataset.lexicalEditor === 'true') || ('__lexicalTextContent' in ed));
       var ok = false;
       if (!otherFocused) {
         var didFocusEd = false;
-        var setFocusSel = function () {
+        var setFocusSel = () => {
           if (prevActive !== ed && isFn(ed.focus)) { didFocusEd = true; focusSafe(ed); }
           if (isFn(doc.createRange) && isFn(doc.getSelection)) {
             var sel = doc.getSelection(), range = sel && isFn(sel.removeAllRanges) && isFn(sel.addRange) ? doc.createRange() : null;
             if (range) { range.selectNodeContents(ed); sel.removeAllRanges(); sel.addRange(range); }
           }
         };
-        var restoreFocus = function () {
-          if (prevActive && prevActive !== ed && prevActive !== doc.body && prevActive !== doc.documentElement && isFn(prevActive.focus)) {
+        var restoreFocus = () => {
+          if (isOtherEl(prevActive) && isFn(prevActive.focus)) {
             if (doc.activeElement === ed) focusSafe(prevActive);
           } else if ((didFocusEd || (prevActive !== ed && doc.activeElement === ed)) && isFn(ed.blur)) {
             try { ed.blur(); } catch {}
@@ -226,8 +231,7 @@
         };
         if (isLexical) {
           try {
-            var DT = (win && win.DataTransfer) || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
-            var CEv = (win && win.ClipboardEvent) || (typeof ClipboardEvent !== 'undefined' ? ClipboardEvent : null);
+            var DT = pickCtor(win, 'DataTransfer'), CEv = pickCtor(win, 'ClipboardEvent');
             if (DT && CEv && isFn(ed.dispatchEvent)) {
               var dt = new DT();
               if (isFn(dt.setData)) dt.setData('text/plain', text);
@@ -268,7 +272,7 @@
           ed.textContent = text;
         }
         if ('__lexicalTextContent' in ed) { try { ed.__lexicalTextContent = text; } catch {} }
-        var InputEv = (win && win.InputEvent) || (win && win.Event) || (typeof InputEvent !== 'undefined' ? InputEvent : typeof Event !== 'undefined' ? Event : null);
+        var InputEv = pickCtor(win, 'InputEvent') || pickCtor(win, 'Event');
         if (isFn(InputEv) && isFn(ed.dispatchEvent)) {
           ed.dispatchEvent(new InputEv('input', { bubbles: true, data: text, inputType: 'insertReplacementText' }));
         }
@@ -281,7 +285,7 @@
     readEditorPlainText: readEditorPlainText, writeEditorPlainText: writeEditorPlainText,
     stripForSave: stripForSave, isEmptyText: isEmptyText, sanitizeScopeId: sanitizeScopeId,
     safeLocation: safeLocation, resolveDraftScopeKey: resolveDraftScopeKey,
-    findComposers: findComposers, findComposer: findComposer, isVisible: isVisible,
+    findComposers: findComposers, findComposer: findComposer, isVisible: isVisible, isExcluded: isExcluded,
   };
   G.__agPrismComposerDraftsDom = domApi;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismComposerDraftsDom = domApi;

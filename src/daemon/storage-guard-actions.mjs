@@ -7,11 +7,7 @@ import * as conversationArchive from '../../sidecars/daemon/conversation-archive
 import { collectStorageHealthExtrasAsync, buildStorageHealthBase, awaitWatcherHandoffClaim } from '../../sidecars/daemon/brain-archive.mjs';
 import { getGoMemLimitStatus } from '../../sidecars/daemon/gomemlimit-service.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
-import {
-  GUID_RE,
-  resolvePortFileCandidates,
-  discoverActivePort,
-} from './constants.mjs';
+import { GUID_RE, resolvePortFileCandidates, discoverActivePort } from './constants.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { resolveUsageScopeKey, hasRealUsageRecord, evalRendererRpcOnEntry } from './telemetry-scope.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
@@ -21,13 +17,10 @@ const { resolveServiceLocale } = serviceLocale;
 const { getStorageMessage } = storageMessages;
 
 function resolveGuardActionLang(upd, rawInput = null) {
-  return resolveServiceLocale(
-    {
-      lang: rawInput && typeof rawInput === 'object' ? (rawInput.lang || rawInput.locale) : '',
-      getConfig: () => upd?.getCdp?.()?.readConfig?.(),
-    },
-    'en'
-  );
+  return resolveServiceLocale({
+    lang: rawInput && typeof rawInput === 'object' ? (rawInput.lang || rawInput.locale) : '',
+    getConfig: () => upd?.getCdp?.()?.readConfig?.(),
+  }, 'en');
 }
 
 export function getAutoArchiveOnExitSetting(upd) {
@@ -62,12 +55,8 @@ export function writeStorageGuardState(upd, patch = {}) {
     const cur = readStorageGuardState(upd);
     const next = {
       schema: 1,
-      snoozeUntilMs:
-        patch.snoozeUntilMs !== undefined ? Math.max(0, Number(patch.snoozeUntilMs) || 0) : cur.snoozeUntilMs,
-      firstPromptShownAt:
-        patch.firstPromptShownAt !== undefined
-          ? Math.max(0, Number(patch.firstPromptShownAt) || 0)
-          : cur.firstPromptShownAt,
+      snoozeUntilMs: patch.snoozeUntilMs !== undefined ? Math.max(0, Number(patch.snoozeUntilMs) || 0) : cur.snoozeUntilMs,
+      firstPromptShownAt: patch.firstPromptShownAt !== undefined ? Math.max(0, Number(patch.firstPromptShownAt) || 0) : cur.firstPromptShownAt,
       updatedAt: new Date().toISOString(),
     };
     const dir = path.dirname(file);
@@ -93,7 +82,7 @@ export function rememberVisibleMainIds(upd, ids = []) {
   }
 }
 
-export function collectArchiveExtraSignals(upd, convDir, visibleMainIds = [], extraSubagents = null) {
+function collectBaseArchiveExtraSignals(upd, visibleMainIds = [], extraSubagents = null) {
   const discoveredSubagents = new Map();
   const localSubs = upd.telemetry?.getDiscoveredSubagents?.('local');
   if (localSubs instanceof Map) {
@@ -119,9 +108,7 @@ export function collectArchiveExtraSignals(upd, convDir, visibleMainIds = [], ex
       for (const [parentId, ent] of storeSessions.entries()) {
         const delegated = Array.isArray(ent?.data?.delegatedConversations)
           ? ent.data.delegatedConversations
-          : Array.isArray(ent?.delegatedConversations)
-            ? ent.delegatedConversations
-            : null;
+          : Array.isArray(ent?.delegatedConversations) ? ent.delegatedConversations : null;
         if (!delegated) continue;
         for (const rawChild of delegated) {
           const cid = String(typeof rawChild === 'string' ? rawChild : rawChild?.id || rawChild?.cascadeId || '').trim().toLowerCase();
@@ -132,18 +119,18 @@ export function collectArchiveExtraSignals(upd, convDir, visibleMainIds = [], ex
       }
     }
   } catch {}
-
   const protectedMainIds = new Set();
   if (upd._lastVisibleMainIds instanceof Set) {
-    for (const id of upd._lastVisibleMainIds) {
-      if (GUID_RE.test(id)) protectedMainIds.add(id);
-    }
+    for (const id of upd._lastVisibleMainIds) { if (GUID_RE.test(id)) protectedMainIds.add(id); }
   }
   for (const raw of Array.isArray(visibleMainIds) ? visibleMainIds : []) {
     const id = String(raw || '').trim().toLowerCase();
     if (GUID_RE.test(id)) protectedMainIds.add(id);
   }
+  return { discoveredSubagents, protectedMainIds };
+}
 
+function readChapterTitleIdsSync(convDir) {
   const chapterTitleIds = new Set();
   try {
     const chapDir = path.join(path.dirname(path.resolve(convDir)), 'chapter_titles');
@@ -158,8 +145,39 @@ export function collectArchiveExtraSignals(upd, convDir, visibleMainIds = [], ex
       }
     }
   } catch {}
+  return chapterTitleIds;
+}
 
-  return { discoveredSubagents, protectedMainIds, chapterTitleIds };
+async function readChapterTitleIdsAsync(upd, convDir) {
+  const chapDir = path.join(path.dirname(path.resolve(convDir)), 'chapter_titles');
+  try {
+    const st = await fs.promises.lstat(chapDir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return new Set();
+    if (upd?._chapCache?.dir === chapDir && upd._chapCache.mtimeMs === st.mtimeMs) return upd._chapCache.ids;
+    const run = async () => {
+      const ids = new Set();
+      for (const d of await fs.promises.readdir(chapDir, { withFileTypes: true })) {
+        if (d.isSymbolicLink() || !d.isFile()) continue;
+        const stem = d.name.replace(/\.[^.]+$/, '').toLowerCase();
+        if (GUID_RE.test(stem)) ids.add(stem);
+      }
+      if (upd && typeof upd === 'object') upd._chapCache = { dir: chapDir, mtimeMs: st.mtimeMs, ids };
+      return ids;
+    };
+    if (!upd || typeof upd !== 'object') return await run();
+    if (!upd._chapInFlight) {
+      upd._chapInFlight = run().finally(() => { upd._chapInFlight = null; });
+    }
+    return await upd._chapInFlight;
+  } catch { return new Set(); }
+}
+
+export function collectArchiveExtraSignals(upd, convDir, visibleMainIds = [], extraSubagents = null) {
+  return { ...collectBaseArchiveExtraSignals(upd, visibleMainIds, extraSubagents), chapterTitleIds: readChapterTitleIdsSync(convDir) };
+}
+
+async function collectArchiveExtraSignalsAsync(upd, convDir, visibleMainIds = [], extraSubagents = null) {
+  return { ...collectBaseArchiveExtraSignals(upd, visibleMainIds, extraSubagents), chapterTitleIds: await readChapterTitleIdsAsync(upd, convDir) };
 }
 
 export function flushCatalogIndexFromMemory(upd, arch, convDir, archiveDir) {
@@ -421,65 +439,35 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
     const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
     let convDirMtimeMs = 0;
-    try {
-      convDirMtimeMs = fs.statSync(convDir).mtimeMs || 0;
-    } catch {}
+    try { convDirMtimeMs = (await fs.promises.stat(convDir)).mtimeMs || 0; } catch {}
     if (action === 'storage-health' && !forceFresh && upd._storageHealthCache) {
-      const sameConvDir =
-        convDirMtimeMs > 0 &&
-        upd._storageHealthConvMtimeMs === convDirMtimeMs &&
-        !upd._storageHealthCache.warn;
+      const sameConvDir = convDirMtimeMs > 0 && upd._storageHealthConvMtimeMs === convDirMtimeMs && !upd._storageHealthCache.warn;
       const idleStreak = sameConvDir ? Math.max(0, Number(upd._storageHealthIdleStreak) || 0) : 0;
-      const effectiveTtlMs = sameConvDir
-        ? Math.min(30 * 60 * 1000, 300000 * Math.pow(2, Math.min(3, idleStreak)))
-        : 300000;
-      if (now - upd._storageHealthAt < effectiveTtlMs) {
-        return upd._storageHealthCache;
-      }
+      const effectiveTtlMs = sameConvDir ? Math.min(30 * 60 * 1000, 300000 * Math.pow(2, Math.min(3, idleStreak))) : 300000;
+      if (now - upd._storageHealthAt < effectiveTtlMs) return upd._storageHealthCache;
     }
 
     if (action === 'prepare-restore') {
-      const batches = arch.listArchiveBatches(archiveDir).slice(0, 12);
+      const batches = (typeof arch.listArchiveBatchesAsync === 'function' ? await arch.listArchiveBatchesAsync(archiveDir) : arch.listArchiveBatches(archiveDir)).slice(0, 12);
       const rawBatch =
         typeof rawInput?.batchName === 'string' && rawInput.batchName.trim()
           ? rawInput.batchName.trim()
-          : typeof rawInput?.batch === 'string' && rawInput.batch.trim()
-            ? rawInput.batch.trim()
-            : 'latest';
+          : typeof rawInput?.batch === 'string' && rawInput.batch.trim() ? rawInput.batch.trim() : 'latest';
       let validatedBatch = 'latest';
       try {
         validatedBatch = arch.validateBatchSelector(rawBatch || 'latest');
       } catch (err) {
         return { ok: false, action, code: 'INVALID_BATCH', error: sanitizeSecretText(err?.message || 'invalid_batch'), batches };
       }
-      const matched =
-        validatedBatch === 'latest'
-          ? batches[0] || null
-          : batches.find((b) => b.batchName === validatedBatch) || null;
+      const matched = validatedBatch === 'latest' ? batches[0] || null : batches.find((b) => b.batchName === validatedBatch) || null;
       if (!matched) {
         return { ok: false, action, code: 'BATCH_NOT_FOUND', error: 'batch_not_found', batches, ...(labels ? { labels } : {}) };
       }
       const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-      const helpers = arch.writeHelperScripts({
-        scriptPath,
-        archiveDir,
-        restoreBatch: matched.batchName,
-        writeArchiveScript: false,
-        writeRestoreScript: true,
-        lang: reqLang,
-      });
-      const chipText = labels?.restoreReadyTpl
-        ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath)
-        : `${matched.batchName}: ${helpers.restoreScriptPath}`;
+      const helpers = arch.writeHelperScripts({ scriptPath, archiveDir, restoreBatch: matched.batchName, writeArchiveScript: false, writeRestoreScript: true, lang: reqLang });
+      const chipText = labels?.restoreReadyTpl ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath) : `${matched.batchName}: ${helpers.restoreScriptPath}`;
       return {
-        ok: true,
-        action,
-        batchName: matched.batchName,
-        batches,
-        wbB: fmtBatches(batches),
-        ...helpers,
-        chipText,
-        clipPath: helpers.restoreScriptPath,
+        ok: true, action, batchName: matched.batchName, batches, wbB: fmtBatches(batches), ...helpers, chipText, clipPath: helpers.restoreScriptPath,
         ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
       };
     }
@@ -487,34 +475,24 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     let liveSummaries = null;
     let visibleMainIds = [];
     let pageSubagents = [];
-    const existingIdx = arch.loadCatalogIndex(archiveDir);
+    if (typeof arch.awaitCatalogIndexQueueAsync === 'function') await arch.awaitCatalogIndexQueueAsync(archiveDir);
+    const existingIdx = typeof arch.loadCatalogIndexAsync === 'function' ? await arch.loadCatalogIndexAsync(archiveDir) : arch.loadCatalogIndex(archiveDir);
     const parsedUpdatedAt = existingIdx?.updatedAt ? Date.parse(existingIdx.updatedAt) : NaN;
     const idxAgeMs = Number.isFinite(parsedUpdatedAt) ? Math.max(0, now - parsedUpdatedAt) : Infinity;
     const bootSessions = upd?.getSessions?.();
     const hasActiveBootOrHealSession = bootSessions
-      ? Array.from(bootSessions.values()).some(
-          (s) => s && !s.session?.closed && (s.sidebarHostVerified === false || s._healing === true || s._applyingChannels === true || Number(s._coldBootUntilMs || 0) > now)
-        )
+      ? Array.from(bootSessions.values()).some((s) => s && !s.session?.closed && (s.sidebarHostVerified === false || s._healing === true || s._applyingChannels === true || Number(s._coldBootUntilMs || 0) > now))
       : false;
-    const inColdBootDefer =
-      action === 'storage-health' && !forceFresh && !rawInput?.bypassColdDefer && (rawInput?.deferColdStart === true || hasActiveBootOrHealSession);
-    const mustRefreshIndex =
-      !inColdBootDefer &&
-      (action === 'prepare-archive' || action === 'archive-and-restart' || forceFresh || !existingIdx || idxAgeMs > 1800000 || (action === 'storage-health' && !upd._lastStorageIndexRefreshAt));
+    const inColdBootDefer = action === 'storage-health' && !forceFresh && !rawInput?.bypassColdDefer && (rawInput?.deferColdStart === true || hasActiveBootOrHealSession);
+    const mustRefreshIndex = !inColdBootDefer && (action === 'prepare-archive' || action === 'archive-and-restart' || forceFresh || !existingIdx || idxAgeMs > 1800000 || (action === 'storage-health' && !upd._lastStorageIndexRefreshAt));
 
     if (mustRefreshIndex) {
       const warmReaderSums = upd.telemetry?.getWarmReaderSummaries?.();
       upd.telemetry?.beginActivity?.();
       try {
         const client = await upd.telemetry.ensureLsClient();
-        const raw = await client.call('GetAllCascadeTrajectories', {
-          excludeSubtrajectories: false,
-          maxEntries: 4096,
-          includeVisibleMainIds: true,
-        });
-        if (raw?.trajectorySummaries && Object.keys(raw.trajectorySummaries).length > 0) {
-          liveSummaries = raw.trajectorySummaries;
-        }
+        const raw = await client.call('GetAllCascadeTrajectories', { excludeSubtrajectories: false, maxEntries: 4096, includeVisibleMainIds: true });
+        if (raw?.trajectorySummaries && Object.keys(raw.trajectorySummaries).length > 0) liveSummaries = raw.trajectorySummaries;
         if (Array.isArray(raw?.visibleMainIds) && raw.visibleMainIds.length > 0) {
           visibleMainIds = raw.visibleMainIds;
           rememberVisibleMainIds(upd, visibleMainIds);
@@ -527,17 +505,13 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       } finally {
         upd.telemetry?.endActivity?.();
       }
-      if (!liveSummaries && warmReaderSums && Object.keys(warmReaderSums).length > 0) {
-        liveSummaries = warmReaderSums;
-      }
-      const extraSignals = collectArchiveExtraSignals(upd, convDir, visibleMainIds, pageSubagents);
-      const hasSignalData =
-        Boolean(liveSummaries && Object.keys(liveSummaries).length > 0) ||
-        extraSignals.protectedMainIds.size > 0 ||
-        extraSignals.discoveredSubagents.size > 0;
+      if (!liveSummaries && warmReaderSums && Object.keys(warmReaderSums).length > 0) liveSummaries = warmReaderSums;
+      const extraSignals = await collectArchiveExtraSignalsAsync(upd, convDir, visibleMainIds, pageSubagents);
+      const hasSignalData = Boolean(liveSummaries && Object.keys(liveSummaries).length > 0) || extraSignals.protectedMainIds.size > 0 || extraSignals.discoveredSubagents.size > 0;
       if (hasSignalData) {
         try {
-          arch.saveCatalogIndex(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
+          if (typeof arch.saveCatalogIndexAsync === 'function') await arch.saveCatalogIndexAsync(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
+          else arch.saveCatalogIndex(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
           upd._lastStorageIndexRefreshAt = now;
         } catch {}
       }
@@ -549,19 +523,10 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
             let localEntry = null;
             for (const entry of sessions.values()) {
               if (!entry || entry.session?.closed || typeof entry.session?.send !== 'function') continue;
-              if (resolveUsageScopeKey({ entry }) === 'local') {
-                localEntry = entry;
-                break;
-              }
+              if (resolveUsageScopeKey({ entry }) === 'local') { localEntry = entry; break; }
             }
             if (localEntry) {
-              const val = await evalRendererRpcOnEntry(
-                localEntry,
-                'GetAllCascadeTrajectories',
-                { includeVisibleMainIds: true, signalsOnly: true },
-                2500,
-                { useSend: true }
-              ).catch(() => null);
+              const val = await evalRendererRpcOnEntry(localEntry, 'GetAllCascadeTrajectories', { includeVisibleMainIds: true, signalsOnly: true }, 2500, { useSend: true }).catch(() => null);
               if (val && val.ok && val.data) {
                 const normSig = normalizeRendererSummaries(val.data);
                 if (Array.isArray(normSig?.visibleMainIds) && normSig.visibleMainIds.length > 0) {
@@ -577,27 +542,22 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
           }
         } catch {}
       }
-      const extraSignals = collectArchiveExtraSignals(upd, convDir, visibleMainIds, pageSubagents);
+      const extraSignals = await collectArchiveExtraSignalsAsync(upd, convDir, visibleMainIds, pageSubagents);
       const prevEntries = existingIdx?.entries || {};
       let hasUnsavedDelta = false;
       for (const cid of extraSignals.discoveredSubagents.keys()) {
         if (extraSignals.protectedMainIds.has(cid) || extraSignals.chapterTitleIds.has(cid)) continue;
-        if (!prevEntries[cid] || prevEntries[cid].subagent !== true) {
-          hasUnsavedDelta = true;
-          break;
-        }
+        if (!prevEntries[cid] || prevEntries[cid].subagent !== true) { hasUnsavedDelta = true; break; }
       }
       if (!hasUnsavedDelta) {
         for (const mid of extraSignals.protectedMainIds) {
-          if (!prevEntries[mid] || prevEntries[mid].protectedMain !== true) {
-            hasUnsavedDelta = true;
-            break;
-          }
+          if (!prevEntries[mid] || prevEntries[mid].protectedMain !== true) { hasUnsavedDelta = true; break; }
         }
       }
       if (hasUnsavedDelta) {
         try {
-          arch.saveCatalogIndex(archiveDir, {}, { mergeExisting: true, extraSignals });
+          if (typeof arch.saveCatalogIndexAsync === 'function') await arch.saveCatalogIndexAsync(archiveDir, {}, { mergeExisting: true, extraSignals });
+          else arch.saveCatalogIndex(archiveDir, {}, { mergeExisting: true, extraSignals });
           upd._lastStorageIndexRefreshAt = now;
         } catch {}
       }
@@ -614,17 +574,12 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       if (mem?.ok && Number.isFinite(mem.totalMb) && mem.totalMb > 0) lsMemoryMb = mem.totalMb;
     }
 
-    const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours))
-      ? Number(rawInput.subagentMaxAgeHours)
-      : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
-
+    const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours)) ? Number(rawInput.subagentMaxAgeHours) : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
     const scanArgs = { convDir, archiveDir, summaries: null, subagentMaxAgeHours: subagentHours, lsMemoryMb, now };
-    const scan =
-      typeof arch.scanConversationStorageAsync === 'function'
-        ? await arch.scanConversationStorageAsync(scanArgs)
-        : arch.scanConversationStorage(scanArgs);
-
-    const batches = arch.listArchiveBatches(archiveDir);
+    const scan = typeof arch.scanConversationStorageAsync === 'function'
+      ? await arch.scanConversationStorageAsync(scanArgs)
+      : (await arch.awaitCatalogIndexQueueAsync?.(archiveDir), arch.scanConversationStorage(scanArgs));
+    const batches = typeof arch.listArchiveBatchesAsync === 'function' ? await arch.listArchiveBatchesAsync(archiveDir) : arch.listArchiveBatches(archiveDir);
     const recentBatches = batches.slice(0, 12);
     const cachedBrain =
       action === 'archive-and-restart' && !forceFresh && upd._storageHealthCache && now - (upd._storageHealthAt || 0) < 120000

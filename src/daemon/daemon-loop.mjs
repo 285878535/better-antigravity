@@ -641,6 +641,7 @@ export class DaemonLoop {
     await this._detachAll(cleanPageDom);
     await tel.disposeAll();
     await ch.services.disposeAll();
+    try { await ch.shutdownComposerDrafts?.(); } catch (err) { this.log?.(`[composer-drafts] shutdown flush failed: ${err?.message || err}`); }
     this._releaseOwnership();
     this.logger?.flush?.();
     reg.hostFsmState = HOST_FSM_STATES.IDLE;

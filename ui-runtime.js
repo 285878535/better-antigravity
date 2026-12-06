@@ -430,7 +430,31 @@ msRoot = msRig = msAnc = msOrch = queuedCrabAnchor = null;
 msLastTier = undefined; msLastHostSleep = hasTt = false; lastQueuedRoofH = 48; prevRoofKind = '';
 };
 
-const syncCrab = (activeCard, activeInfo, modelInfo, yieldMode = 'none', roofH = 0, lRes = 0, rRes = 0) => {
+const isHidSt = (s, z) => s && (s.display === 'none' || s.visibility === 'hidden' || (z ? Number(s.opacity) === 0 : String(s.opacity) === '0'));
+const isElHiddenByStyle = (el) => !el || el.hidden || ga(el, 'aria-hidden') === 'true' || isHidSt(el.style, 0) || !!(isFn(W.getComputedStyle) && isHidSt(safe(() => W.getComputedStyle(el)), 1));
+const isVisibleInTree = (el) => {
+if (!el || el.isConnected === false) return false;
+for (let c = el; c && c.nodeType === 1; c = c[K_PE]) {
+if (isElHiddenByStyle(c)) return false;
+if (c === D.body || c === de()) break;
+}
+const rs = isFn(el.getClientRects) ? safe(() => el.getClientRects()) : null;
+if (rs && rs.length === 0) return false;
+const r = rc(el);
+return !(r && isF(r.width) && isF(r.height) && (r.width <= 0 || r.height <= 0));
+};
+const isHostWinterVisible = () => {
+for (const ov of qaD(_ts('holiday-snow-overlay')) || []) {
+if (!isVisibleInTree(ov)) continue;
+if ((ov.children?.length || 0) > 0) {
+const cv = qs(ov, 'canvas');
+if (cv ? !isVisibleInTree(cv) : qs(ov, _ts('holiday-frost-dismiss-button'))) continue;
+}
+return true;
+}
+return false;
+};
+const syncCrab = (activeCard, activeInfo, modelInfo, yieldMode = 'none', roofH = 0, lRes = 0, rRes = 0, preWinter = undefined) => {
 if (!isMascotEnabled()) return unmountCrab();
 const html = de(), hop = getMascotHop();
 if (!activeCard) {
@@ -445,6 +469,7 @@ else ra(html, 'data-ag-cs-has-crab');
 }
 return;
 }
+const winterNow = typeof preWinter === 'boolean' ? preWinter : isHostWinterVisible();
 crabRmT = cT(crabRmT);
 if (!msRoot) {
 const stage = mkEl('div');
@@ -482,52 +507,11 @@ prevRoofKind = ak;
 if (html) setAttrIfChanged(html, 'data-ag-cs-has-crab', '1');
 const nextYield = yieldMode === 'peek' || yieldMode === 'leap' ? yieldMode : 'none';
 tA(msRoot, 'data-ag-mascot-peek', nextYield === 'peek');
-const isElHiddenByStyle = (el) => {
-if (!el || el.hidden || ga(el, 'aria-hidden') === 'true') return true;
-const st = el.style;
-if (st && (st.display === 'none' || st.visibility === 'hidden' || String(st.opacity) === '0')) return true;
-if (isFn(W.getComputedStyle)) {
-const cs = safe(() => W.getComputedStyle(el));
-if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) return true;
-}
-return false;
-};
-const isVisibleInTree = (el) => {
-if (!el || el.isConnected === false) return false;
-for (let cur = el; cur && cur.nodeType === 1; cur = cur[K_PE]) {
-if (isElHiddenByStyle(cur)) return false;
-if (cur === D.body || cur === de()) break;
-}
-if (isFn(el.getClientRects)) {
-const rects = safe(() => el.getClientRects());
-if (rects && rects.length === 0) return false;
-}
-if (isFn(el.getBoundingClientRect)) {
-const r = safe(() => el.getBoundingClientRect());
-if (r && isF(r.width) && isF(r.height) && (r.width <= 0 || r.height <= 0)) return false;
-}
-return true;
-};
-const isHostWinterVisible = () => {
-const ovs = qaD(_ts('holiday-snow-overlay'));
-if (!ovs?.length) return false;
-for (const ov of ovs) {
-if (!isVisibleInTree(ov)) continue;
-const hasKids = (ov.children?.length || 0) > 0;
-if (hasKids) {
-const cv = qs(ov, 'canvas');
-if (cv) { if (!isVisibleInTree(cv)) continue; }
-else if (qs(ov, _ts('holiday-frost-dismiss-button'))) continue;
-}
-return true;
-}
-return false;
-};
 const isOrch = !!(modelInfo?.isOrchestrator), curTier = lcw(modelInfo?.tier);
 const nextState = {
 camp: modelInfo?.mascotCamp || modelInfo?.camp || 'gemini', mascot: cfg.mascot, streaming: !!(activeInfo?.r),
 streamTier: curTier === 'high' || curTier === 'xhigh' || isOrch ? 3 : 2, hasError: !!(activeInfo?.e), yieldMode: nextYield,
-leapOffsetY: 0, popoverRightWidth: 0, leftReserveWidth: lRes || 0, rightReserveWidth: rRes || 0, miniPileEnabled: /minis$|\+m$/.test(cfg.mascot), orchestrator: isOrch, reducedMotion: motionReduced(), winter: isHostWinterVisible(),
+leapOffsetY: 0, popoverRightWidth: 0, leftReserveWidth: lRes || 0, rightReserveWidth: rRes || 0, miniPileEnabled: /minis$|\+m$/.test(cfg.mascot), orchestrator: isOrch, reducedMotion: motionReduced(), winter: winterNow,
 };
 const rigMod = gMod('__agDualMascotRig'), mountFn = rigMod && (rigMod.mountDualMascotStage || rigMod.createDualMascotRig), rigHash = rigMod?.__prismCodeHash || '';
 if (msRig && rigMod && (msRig.__r !== rigMod || (rigHash && msRig.__h !== rigHash))) {
@@ -1116,10 +1100,11 @@ const measureCrabClearanceAll = (skipLay = false) => {
 const mascotOn = isMascotEnabled();
 const cs = AF(qaD(S_IBCC)), pc = resolveActivePrimaryCard(cs), pv = findConvForTarget(pc, pc), m = new Map(), sn = measureComposerSnowTops(cs, skipLay);
 if (!mascotOn) return { cs, pc, pv, sn, ad: detDecTk(m, pv) };
+const wv = !skipLay ? isHostWinterVisible() : undefined;
 const pTk = new Set(), bc = new Map();
 for (const c of pc ? [pc, ...cs.filter((x) => x !== pc)] : cs) bc.set(c, measureCardClr(c, cl(c, S_IB), c === pc, m, pTk, skipLay));
 const ad = detDecTk(m, pv);
-return { cs, pc, pv, sn, bc, ad, awA: ad || detDecTk(m, pv, true) };
+return { cs, pc, pv, sn, bc, ad, awA: ad || detDecTk(m, pv, true), wv };
 };
 const syncConvAuraSemantics = (activeInfo, preAwaiting) => {
 if (!isFn(convAuraCtl.setSemanticState)) return;
@@ -1228,7 +1213,7 @@ hasTt = !!(mascotOn && onCardRoof && pPl?.tt);
 const mascotShouldPeek = cp.awA || pPl?.tko || pPl?.mo || ttZ[2] || pPl?.ops?.some(([, a, o]) => o && a !== A_TT) || pCov || ga(de(), 'data-ag-pp-open') === '1';
 const activeInfoForCrab = getLightweightActiveInfo(primaryCard);
 queuedCrabAnchor = pPl?.qa || null;
-syncCrab(primaryCard, activeInfoForCrab, primaryModelInfo, mascotShouldPeek ? 'peek' : 'none', pPl?.qh || 0, ttZ[0], ttZ[1]);
+syncCrab(primaryCard, activeInfoForCrab, primaryModelInfo, mascotShouldPeek ? 'peek' : 'none', pPl?.qh || 0, ttZ[0], ttZ[1], cp?.wv);
 syncConvAuraSemantics(activeInfoForCrab, cp.ad);
 if (hs.pendingModelShiftNotify) { hs.pendingModelShiftNotify = false; notifyMascot('model-shift'); }
 syncMP(primaryModelInfo);
@@ -1516,18 +1501,20 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
   };
   const A_NTH = 'data-ag-no-thead';
   const stampNoTheadTables = (roots) => {
+    let chg = false;
     const mark = (tb) => {
       if (!tb || isDis(tb)) return;
       let hasTh = false;
       for (let c = fe(tb); c; c = c.nextElementSibling) if (tagU(c) === 'THEAD') { hasTh = true; break; }
-      tA(tb, A_NTH, !hasTh);
+      if (ha(tb, A_NTH) !== !hasTh) { tA(tb, A_NTH, !hasTh); chg = true; }
     };
-    if (!roots) { qaE(D, 'table.md-table-el', mark); return; }
+    if (!roots) { qaE(D, 'table.md-table-el', mark); return chg; }
     for (const r of roots) {
       if (!r || isDis(r)) continue;
       if (tagU(r) === 'TABLE' && clHas(r, 'md-table-el')) mark(r);
       else if (r.querySelectorAll) qaE(r, 'table.md-table-el', mark);
     }
+    return chg;
   };
   const syncBleedTables = (roots = null) => {
     const isInc = isA(roots);
@@ -1567,13 +1554,20 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
         if (c === vp) break;
       }
     }
-    let chg = false;
-    stampNoTheadTables(isInc ? roots : null);
+    let chg = !!stampNoTheadTables(isInc ? roots : null);
     if (isFull) for (const e of bleedEls) if (!targets.has(e)) { ra(e, A_BL); bleedEls.delete(e); chg = true; }
     for (const e of targets) { if (ga(e, A_BL) !== '1') { sa(e, A_BL, '1'); chg = true; } bleedEls.add(e); }
     // Only follow the bottom. History uses the host's native overflow anchoring.
     if (!bleedVps.size) return;
-    if (!chg) { for (const [vp, pt] of bleedVps) if (pt !== null) { const nm = maxST(vp); if (Math.abs((vp.scrollTop || 0) - pt) <= 1 && pt < nm - 1) vp.scrollTop = nm; } return; }
+    if (!chg) {
+      const ws = [];
+      for (const [vp, pt] of bleedVps) if (pt !== null) {
+        const nm = maxST(vp), cur = vp.scrollTop || 0;
+        if (Math.abs(cur - pt) <= 1 && pt < nm - 1) ws.push([vp, nm]);
+      }
+      for (const [vp, nt] of ws) vp.scrollTop = nt;
+      return;
+    }
     for (const [vp, pt] of bleedVps) if (pt !== null && !pendBlVps.has(vp)) pendBlVps.set(vp, pt);
     if (!pendBlVps.size) return;
     const bus = getDomBus();
@@ -2343,6 +2337,7 @@ markRim();
 };
 const ROOT_ATTR_FILTER = spB('class|dir|hidden|aria-expanded|data-state|data-ag-queued-act|data-selected|data-cascade-id|data-ag-prism|data-ag-cs-theme|data-ag-cs-corners|data-ag-prism-host-i18n|data-ag-prism-mode|data-ag-pp-open|data-ag-prism-wallpaper|data-ag-wp-live|data-ag-prism-wallpaper-hole|data-ag-wp-tint|data-has-browser-hole|data-has-drawer-browser-hole');
 const isHoleA = (an) => an?.charCodeAt(0) === 100 && /^data-has-(?:drawer-)?browser-hole$/.test(an);
+const isSkipNode = (n, pS = false) => isThoughtIsolatedNode(n) || isOwnPluginNode(n, pS) || isHoverCardNode(n);
 const syncThAttr = () => { if ((ga(de(), 'data-ag-cs-theme') === 'dark') !== isDarkTheme()) applyRootAttrs(); };
 const onRootMutations = (mutations) => {
 try {
@@ -2381,10 +2376,9 @@ if (an === 'data-cascade-id') { if (!isOwnPluginNode(tgt)) dirtyFlags.r = dirtyF
 const tid = tidOf(tgt);
 const isClrWrap = (an === 'class' || an === 'hidden') && (ha(tgt, A_TK) || ha(tgt, A_Q) || ha(tgt, A_TT) || seenClrWraps.has(tgt) || clHas(tgt, 'agy-takeover-frame'));
 if (!ATTR_OBSERVED_TIDS.has(tid) && !isClrWrap) continue;
-if (isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt)) continue;
+if (isSkipNode(tgt)) continue;
 if (isClrWrap && !ATTR_OBSERVED_TIDS.has(tid)) { dirtyFlags.c = anyRelevant = true; continue; }
-if (tid === T_CV) { if (an === 'data-cascade-id') dirtyFlags.r = dirtyFlags.c = convMount = anyRelevant = true; }
-else if (tid === T_SBR) {
+if (tid === T_SBR) {
 if (an === 'data-selected') {
 if (ga(tgt, 'data-selected') === 'true') stSbRun(tgt);
 dirtyFlags.s = anyRelevant = true;
@@ -2407,7 +2401,7 @@ if (isElementLike(tgt)) {
 if (!ctxCache) ctxCache = new Map();
 pCtx = ctxCache.get(tgt);
 if (!pCtx) {
-if (isThoughtIsolatedNode(tgt) || isOwnPluginNode(tgt) || isHoverCardNode(tgt)) pCtx = { k: true };
+if (isSkipNode(tgt)) pCtx = { k: true };
 else {
 const p = !!(cl(tgt, S_IB));
 pCtx = { k: false, c: !!(cl(tgt, S_CV)), p, e: p && !!(cl(tgt, S_CE)), s: inSbP(tgt), r: inSbRow(tgt), d: !!(cl(tgt, S_DLG)), m: !!(cl(tgt, MODEL_PANEL_SEL)) };
@@ -2424,7 +2418,7 @@ const scanList = (list, isAdd) => {
 if (!list || !list.length) return;
 for (let j = 0; j < list.length; j++) {
 const node = list[j];
-if (!isElementLike(node) || isThoughtIsolatedNode(node) || isOwnPluginNode(node, !!pCtx) || isHoverCardNode(node)) continue;
+if (!isElementLike(node) || isSkipNode(node, !!pCtx)) continue;
 const nt = tidOf(node);
 if (inEditor && !nt && !isTkOrQHit(node)) { const t = tagU(node); if (t !== 'BUTTON' && t !== 'STYLE' && t !== 'IMG') continue; }
 if (isAdd && nt === T_SBR && ga(node, 'data-selected') === 'true') stSbRun(node);
@@ -2453,6 +2447,31 @@ if (urgentTk && !convMount) syncTakeoverNow();
 if (anyRelevant && (O.values(dirtyFlags).some(Boolean) || dTbRts.size > 0)) scheduleSync();
 } catch {}
 };
+const hasRouteHit = (ls) => {
+if (ls) for (const n of ls) {
+if (!isElementLike(n) || isSkipNode(n)) continue;
+const t = tidOf(n);
+if (t === T_CV || t === 'autoscroll-viewport' || t === 'home-studio' || clHas(n, 'agy-home') || ha(n, 'data-tiling-pane') || ((fe(n) || chOf(n)?.length) && qs(n, `${S_CV},${S_VP},${S_HM}`))) return true;
+}
+return false;
+};
+const onRouteNav = () => safe(() => {
+if (destroyed || D.hidden) return;
+const pc = resolveActivePrimaryCard(AF(qaD(S_IBCC))), cv = findConvForTarget(pc, pc) || qsD(S_CV);
+notifyActivePaneModules(pc, isLiveMainConv(cv) ? cv : null);
+dirtyFlags.r = dirtyFlags.c = true; scheduleSync();
+});
+const onRouteMutations = (ms) => safe(() => {
+if (destroyed || D.hidden || internalDomMutating || !ms?.length) return;
+for (const m of ms) {
+const t = m?.target;
+if (m && ((m.type === 'attributes' && m.attributeName === K_CID && !isOwnPluginNode(t)) || (m.type === 'childList' && (!t || (!cl(t, S_CV) && !cl(t, S_IB))) && (hasRouteHit(m.addedNodes) || hasRouteHit(m.removedNodes))))) {
+if (activeConvView && !isLiveMainConv(activeConvView)) activeConvView = null;
+if (actPane && !isLmCard(actPane)) actPane = null;
+return onRouteNav();
+}
+}
+});
 let rootObsHandle = null;
 
 
@@ -2483,6 +2502,8 @@ const WIN_LISTENERS = [
 ['storage', onWinStorage, false],
 ['blur', onWinBlur, false],
 ['focus', clearWinBlur, false],
+['popstate', onRouteNav, P_PASS],
+['hashchange', onRouteNav, P_PASS],
 ['ag-prism-wp-vars-updated', onWpVars, false],
 ];
 let pollTimer = null, coreTornDown = false;
@@ -2540,7 +2561,10 @@ flattenMainStyleSheet();
 const domBus = getDomBus(), obsOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ROOT_ATTR_FILTER };
 domBus?.attach?.(D, W);
 if (isFn(domBus?.subscribe)) {
-rootObsHandle = mainObserver = { disconnect: domBus.subscribe('ui-runtime-root', onRootMutations, { doc: D, win: W, priority: 'high', observeOptions: obsOpts }), takeRecords: () => (isFn(domBus.discardMutations) ? domBus.discardMutations() : domBus.drainMutations?.()) };
+const subO = (pri, o) => ({ doc: D, win: W, priority: pri, ignoreEditor: true, observeOptions: o });
+const unR = domBus.subscribe('ui-runtime-route', onRouteMutations, subO('normal', { childList: true, subtree: true, attributes: true, attributeFilter: [K_CID] }));
+const unM = domBus.subscribe('ui-runtime-root', onRootMutations, subO('low', obsOpts));
+rootObsHandle = mainObserver = { disconnect: () => { unR(); unM(); }, takeRecords: () => (isFn(domBus.discardMutations) ? domBus.discardMutations() : domBus.drainMutations?.()) };
 } else if (typeof MutationObserver === 'function') {
 const mo = new MutationObserver(onRootMutations); mo.observe(root, obsOpts); rootObsHandle = mainObserver = mo;
 }

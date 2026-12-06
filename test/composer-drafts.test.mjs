@@ -1338,20 +1338,31 @@ test('20. P0-1 regression: per-(scopeKey, clientId) rev isolation, 8-client FIFO
 
   // 4) Client sends clientId + rev, refuses to mark stale:true as confirmed, and survives refresh against real store
   {
+    const pendingBridge = [];
+    const drainBridge = async () => {
+      await flushMicrotasks();
+      while (pendingBridge.length > 0) {
+        const batch = pendingBridge.splice(0);
+        await Promise.all(batch);
+        await flushMicrotasks();
+      }
+    };
     const env1 = createFakeEnv({ pathname: '/c/reload-roundtrip' });
     const bridgeCall = (action, payload) => {
       env1.actions.push({ action, payload });
-      return handleComposerDraftsBinding(
+      const p = handleComposerDraftsBinding(
         rpc, entry, JSON.stringify({ id: env1.actions.length, action, payload }), undefined, helpers
       );
+      pendingBridge.push(p);
+      return p;
     };
     const rt1 = client.createRuntime({ window: env1.win, document: env1.doc, call: bridgeCall, config: { composerDrafts: 'on' } });
-    await flushMicrotasks();
+    await drainBridge();
     assert.match(rt1.getDebugState().clientId, /^[A-Za-z0-9_-]{1,64}$/);
     for (let i = 1; i <= 4; i++) {
       env1.typeInto(`draft-${i}`);
       env1.editor.dispatchEvent(fakeEvent('blur', { target: env1.editor }));
-      await flushMicrotasks();
+      await drainBridge();
     }
     const lastUp1 = env1.actions.filter((a) => a.action === 'drafts-upsert').pop();
     assert.equal(lastUp1.payload.clientId, rt1.getDebugState().clientId);
@@ -1361,16 +1372,18 @@ test('20. P0-1 regression: per-(scopeKey, clientId) rev isolation, 8-client FIFO
     const env2 = createFakeEnv({ pathname: '/c/reload-roundtrip' });
     const bridgeCall2 = (action, payload) => {
       env2.actions.push({ action, payload });
-      return handleComposerDraftsBinding(
+      const p = handleComposerDraftsBinding(
         rpc, entry, JSON.stringify({ id: 100 + env2.actions.length, action, payload }), undefined, helpers
       );
+      pendingBridge.push(p);
+      return p;
     };
     const rt2 = client.createRuntime({ window: env2.win, document: env2.doc, call: bridgeCall2, config: { composerDrafts: 'on' } });
-    await flushMicrotasks();
+    await drainBridge();
     assert.equal(env2.editor.value, 'draft-4');
     assert.notEqual(rt2.getDebugState().clientId, rt1.getDebugState().clientId);
     env2.typeInto('');
-    await flushMicrotasks();
+    await drainBridge();
     const delAfterReload = env2.actions.find((a) => a.action === 'drafts-delete');
     assert.equal(delAfterReload.payload.rev, 1);
     assert.equal(store.load('c:reload-roundtrip').found, false, 'fresh clientId rev=1 delete after reload must delete draft');
@@ -1652,4 +1665,494 @@ test('23. P1-2 regression: composer-drafts-dom.js split, file caps, Ch25 dual-fi
   ]) {
     assert.equal(ctx[key], undefined, `teardown must delete global ${key}`);
   }
+});
+
+test('24. B7-11 Opt 1A: ComposerDraftsStore async debounce coalescing, clearAsync anti-resurrection, cache hit, flush/flushSync & symlink guard', async (t) => {
+  const dir = makeTmpDir('prism-drafts-async-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, DRAFTS_STORE_FILENAME);
+  const beforeExitBaseline = process.listenerCount('beforeExit');
+
+  const store = new ComposerDraftsStore({ filePath: file, debounceMs: 50 });
+  t.after(() => store.dispose({ flush: false }));
+
+  let diskCommits = 0;
+  const origCommitAsync = store._commitAsync.bind(store);
+  store._commitAsync = async (...args) => {
+    diskCommits += 1;
+    return origCommitAsync(...args);
+  };
+
+  for (let i = 1; i <= 50; i++) {
+    const res = await store.upsertAsync('c:batch', `draft-${i}`, 1000 + i, i, 'cli_batch');
+    assert.equal(res.ok, true);
+    assert.equal(res.deleted, false);
+  }
+  assert.equal(fs.existsSync(file), false, '50 rapid upsertAsync calls must stay debounced in memory');
+  assert.equal((await store.loadAsync('c:batch')).text, 'draft-50');
+  assert.equal(diskCommits, 0);
+
+  await wait(110);
+  if (store._flushingPromise) await store._flushingPromise;
+  assert.equal(diskCommits, 1, '50 rapid upsertAsync calls must coalesce into 1 disk commit');
+  assert.equal((await new ComposerDraftsStore({ filePath: file }).loadAsync('c:batch')).text, 'draft-50');
+
+  // Cache hit when clean and disk mtime/size unchanged (0 readFile calls)
+  let readFileCalls = 0;
+  const origReadFile = fs.promises.readFile;
+  fs.promises.readFile = async (...args) => {
+    if (args[0] === file) readFileCalls += 1;
+    return origReadFile.apply(fs.promises, args);
+  };
+  t.after(() => { fs.promises.readFile = origReadFile; });
+  assert.equal((await store.loadAsync('c:batch')).text, 'draft-50');
+  assert.equal((await store.loadAsync('c:batch')).text, 'draft-50');
+  assert.equal(readFileCalls, 0, 'clean cache hit with unchanged mtime/size must perform 0 readFile');
+
+  // External disk write refreshes cache on next loadAsync
+  new ComposerDraftsStore({ filePath: file }).upsert('c:batch', 'external-longer-update-value', 9999);
+  assert.equal((await store.loadAsync('c:batch')).text, 'external-longer-update-value');
+  assert.equal(readFileCalls, 1, 'external mtime/size change must reload from disk once');
+
+  // clearAsync cancels pending debounce timer and prevents resurrection even when flush is mid-flight
+  await store.upsertAsync('c:clear', 'pending-before-clear', 2000, 1, 'cli_c');
+  assert.ok(store._flushTimer, 'debounce timer must be armed before clearAsync');
+  const clearRes = await store.clearAsync();
+  assert.deepEqual(clearRes, { ok: true, count: 0 });
+  assert.equal(store._flushTimer, null, 'clearAsync must cancel pending debounce timer');
+  await wait(90);
+  assert.equal((await new ComposerDraftsStore({ filePath: file }).loadAsync('c:clear')).found, false);
+
+  // Mid-flight flush overridden by clearAsync must never resurrect old entry
+  let slowWriteStarted = null;
+  let releaseSlowWrite = null;
+  const origAtomicCommit = store._commitAsync.bind(store);
+  store._commitAsync = async (entries, keepKey, iterEpoch) => {
+    if (entries['c:race']) {
+      slowWriteStarted?.();
+      await new Promise((r) => { releaseSlowWrite = r; });
+    }
+    return origAtomicCommit(entries, keepKey, iterEpoch);
+  };
+  await store.upsertAsync('c:race', 'in-flight-zombie', 3000, 1, 'cli_r');
+  const raceGate = new Promise((r) => { slowWriteStarted = r; });
+  const flushP = store.flush();
+  await raceGate;
+  const clearP = store.clearAsync();
+  releaseSlowWrite();
+  await Promise.all([flushP, clearP]);
+  store._commitAsync = origAtomicCommit;
+  assert.equal((await new ComposerDraftsStore({ filePath: file }).loadAsync('c:race')).found, false, 'mid-flight flush must never resurrect cleared draft');
+
+  // explicit flush() & flushSync() durability + deleteAsync + dispose listener cleanup
+  await store.upsertAsync('c:flush', 'flushed-async', 4000, 1, 'cli_f');
+  await store.flush();
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:flush').text, 'flushed-async');
+
+  await store.upsertAsync('c:sync', 'flushed-sync', 5000, 1, 'cli_s');
+  store.flushSync();
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:sync').text, 'flushed-sync');
+
+  const delRes = await store.deleteAsync('c:flush', 2, 'cli_f');
+  assert.deepEqual(delRes, { ok: true, scopeKey: 'c:flush', deleted: true });
+  await store.flush();
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:flush').found, false);
+
+  store.dispose();
+  assert.equal(process.listenerCount('beforeExit'), beforeExitBaseline, 'dispose must leave 0 leaked beforeExit listeners');
+
+  // Symlink rejection in async methods
+  const symDir = makeTmpDir('prism-drafts-async-link-');
+  t.after(() => fs.rmSync(symDir, { recursive: true, force: true }));
+  if (await canSymlink(symDir)) {
+    const target = path.join(symDir, 'target.json');
+    fs.writeFileSync(target, '{"version":1,"entries":{}}', 'utf8');
+    const link = path.join(symDir, DRAFTS_STORE_FILENAME);
+    fs.symlinkSync(target, link, 'file');
+    const symStore = new ComposerDraftsStore({ filePath: link, debounceMs: 10 });
+    t.after(() => symStore.dispose({ flush: false }));
+    await assert.rejects(() => symStore.loadAsync('c:1'), /symbolic link|non-regular/i);
+    await assert.rejects(() => symStore.upsertAsync('c:1', 'x'), /symbolic link|non-regular/i);
+    await assert.rejects(() => symStore.deleteAsync('c:1'), /symbolic link|non-regular/i);
+    await assert.rejects(() => symStore.clearAsync(), /symbolic link|non-regular/i);
+  }
+});
+
+test('25. B7-11 Opt 2: readEditorPlainText avoids innerText reflow (0 accesses), restores Lexical/CJK/BR edges & caches doc scope', async () => {
+  const mkNode = (tag, childNodes = [], textContent = '') => ({
+    nodeType: tag ? 1 : 3,
+    tagName: tag ? tag.toUpperCase() : undefined,
+    childNodes,
+    textContent,
+  });
+  const mkText = (t) => mkNode(null, [], t);
+  const attachNoReflowInnerText = (ed) => {
+    Object.defineProperty(ed, 'innerText', {
+      configurable: true,
+      get() { throw new Error('FORCED_REFLOW_FORBIDDEN'); },
+    });
+    return ed;
+  };
+
+  // 1) Multiline with blank <p><br></p>
+  const multiEd = attachNoReflowInnerText({
+    tagName: 'DIV',
+    childNodes: [
+      mkNode('P', [mkText('line1')]),
+      mkNode('P', [mkNode('BR')]),
+      mkNode('P', [mkText('line2')]),
+    ],
+    textContent: 'line1line2',
+  });
+  assert.equal(client.readEditorPlainText(multiEd), 'line1\n\nline2');
+
+  // 2) Nested <span> and CJK
+  const cjkSpanEd = attachNoReflowInnerText({
+    tagName: 'DIV',
+    childNodes: [
+      mkNode('P', [mkNode('SPAN', [mkText('你好，')]), mkNode('SPAN', [mkText('黑曜棱镜')])]),
+      mkNode('P', [mkNode('BR')]),
+      mkNode('P', [mkNode('SPAN', [mkText('第二段')]), mkNode('BR'), mkNode('SPAN', [mkText('第三行')])]),
+    ],
+  });
+  assert.equal(client.readEditorPlainText(cjkSpanEd), '你好，黑曜棱镜\n\n第二段\n第三行');
+
+  // 3) <p>a<br></p>, <p>a<br>b</p>, <p>a<br></p><p>b</p>
+  assert.equal(client.readEditorPlainText(attachNoReflowInnerText({
+    tagName: 'DIV',
+    childNodes: [mkNode('P', [mkText('a'), mkNode('BR')])],
+  })), 'a\n');
+  assert.equal(client.readEditorPlainText(attachNoReflowInnerText({
+    tagName: 'DIV',
+    childNodes: [mkNode('P', [mkText('a'), mkNode('BR'), mkText('b')])],
+  })), 'a\nb');
+  assert.equal(client.readEditorPlainText(attachNoReflowInnerText({
+    tagName: 'DIV',
+    childNodes: [mkNode('P', [mkText('a'), mkNode('BR')]), mkNode('P', [mkText('b')])],
+  })), 'a\nb');
+
+  // 4) Placeholder-only <p><br></p> and <br> satisfy isEmptyText === true
+  const emptyParaEd = attachNoReflowInnerText({ tagName: 'DIV', childNodes: [mkNode('P', [mkNode('BR')])] });
+  const emptyBrEd = attachNoReflowInnerText({ tagName: 'DIV', childNodes: [mkNode('BR')] });
+  const emptyFlatEd = attachNoReflowInnerText({ tagName: 'DIV', childNodes: [], textContent: '' });
+  assert.equal(client.isEmptyText(client.readEditorPlainText(emptyParaEd)), true);
+  assert.equal(client.isEmptyText(client.readEditorPlainText(emptyBrEd)), true);
+  assert.equal(client.isEmptyText(client.readEditorPlainText(emptyFlatEd)), true);
+  assert.equal(client.readEditorPlainText(attachNoReflowInnerText({ tagName: 'DIV', childNodes: [], textContent: '纯文本' })), '纯文本');
+
+  // 5) Runtime keystroke flow with contenteditable throwing innerText getter + cachedDocCid skips doc.querySelectorAll
+  const edHandlers = new Map();
+  const ceEd = attachNoReflowInnerText({
+    tagName: 'DIV',
+    hidden: false,
+    isConnected: true,
+    style: {},
+    childNodes: [mkNode('P', [mkNode('BR')])],
+    firstChild: null,
+    closest: () => null,
+    getAttribute: (k) => (k === 'data-lexical-editor' ? 'true' : null),
+    contains: (n) => n === ceEd,
+    appendChild(n) { this.childNodes.push(n); this.firstChild = this.childNodes[0] || null; return n; },
+    removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); this.firstChild = this.childNodes[0] || null; return n; },
+    addEventListener(t, fn) { (edHandlers.get(t) || edHandlers.set(t, []).get(t)).push(fn); },
+    removeEventListener(t, fn) { const a = edHandlers.get(t) || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
+    dispatchEvent(ev) { for (const fn of [...(edHandlers.get(ev.type) || [])]) fn(ev); return true; },
+  });
+  ceEd.firstChild = ceEd.childNodes[0];
+  const rootBox = {
+    tagName: 'DIV',
+    hidden: false,
+    isConnected: true,
+    style: {},
+    closest: () => null,
+    getAttribute: () => null,
+    querySelectorAll: () => [ceEd],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let cascadeAllQueries = 0;
+  const docCidNode = { closest: () => null, getAttribute: (k) => (k === 'data-cascade-id' ? 'doc-cached-1' : null) };
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    documentElement: { isConnected: true },
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: (sel) => {
+      if (String(sel).includes('data-cascade-id')) {
+        cascadeAllQueries += 1;
+        return [docCidNode];
+      }
+      return [rootBox];
+    },
+  };
+  const win = {
+    location: { pathname: '/workspace', search: '', hash: '' },
+    document: doc,
+    history: { pushState() {}, replaceState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const calls = [];
+  const rt = client.createRuntime({
+    window: win,
+    document: doc,
+    call: (action, payload) => { calls.push({ action, payload }); return Promise.resolve({ ok: true, text: '', found: false }); },
+    config: { composerDrafts: 'on' },
+  });
+  await flushMicrotasks();
+  assert.equal(cascadeAllQueries, 1, 'refreshTargets probes document [data-cascade-id] once');
+
+  // Type multiline Chinese text and blur without triggering innerText or extra doc.querySelectorAll
+  ceEd.childNodes = [mkNode('P', [mkText('第一行')]), mkNode('P', [mkNode('BR')]), mkNode('P', [mkText('第三行')])];
+  for (let i = 0; i < 10; i++) {
+    ceEd.dispatchEvent(fakeEvent('keydown', { key: 'a', target: ceEd }));
+    ceEd.dispatchEvent(fakeEvent('input', { target: ceEd }));
+    ceEd.dispatchEvent(fakeEvent('keyup', { key: 'a', target: ceEd }));
+  }
+  ceEd.dispatchEvent(fakeEvent('blur', { target: ceEd }));
+  await flushMicrotasks();
+  assert.equal(cascadeAllQueries, 1, 'repeated keystrokes must reuse cachedDocCid with 0 extra doc.querySelectorAll');
+  const up = calls.filter((c) => c.action === 'drafts-upsert').pop();
+  assert.equal(up?.payload?.scopeKey, 'c:doc-cached-1');
+  assert.equal(up?.payload?.text, '第一行\n\n第三行');
+
+  // Clear to placeholder <p><br></p> -> isEmptyText triggers immediate drafts-delete
+  ceEd.dispatchEvent(fakeEvent('keydown', { key: 'Backspace', target: ceEd }));
+  ceEd.childNodes = [mkNode('P', [mkNode('BR')])];
+  ceEd.dispatchEvent(fakeEvent('input', { target: ceEd }));
+  await flushMicrotasks();
+  assert.equal(calls.filter((c) => c.action === 'drafts-delete' && c.payload.scopeKey === 'c:doc-cached-1').length, 1);
+  rt.destroy();
+});
+
+test('26. P1-1 regression: daemon stop drains drafts before PID release, RPC waits for disk commit, and write errors keep delta retryable', async (t) => {
+  const dir = makeTmpDir('prism-drafts-p1-1-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, DRAFTS_STORE_FILENAME);
+  const { DaemonLoop } = await import('../src/daemon/daemon-loop.mjs');
+
+  const store = new ComposerDraftsStore({ filePath: file, debounceMs: 500 });
+  const order = [];
+  const origFlush = store.flush.bind(store);
+  store.flush = async (...args) => { order.push('flush'); return origFlush(...args); };
+
+  const orch = new ChannelOrchestrator({
+    rootDir: dir,
+    sessionRegistry: { sessions: new Map() },
+    composerDraftsStore: store,
+    getCdp: () => ({ readConfig: () => ({ ...cdp.DEFAULT_CONFIG, composerDrafts: 'on' }), validateConfigEntry: () => true, reconcileConfigAliases: (v) => v, invalidateConfigCache: () => {} }),
+  });
+  const daemon = new DaemonLoop({
+    sessionRegistry: { sessions: new Map(), clearAllTimers() {}, hostFsmState: 'RUNNING' },
+    channelOrchestrator: orch,
+    telemetrySubsystem: { flushUsageDiskCache() {}, async disposeAll() {} },
+    updateStorageSubsystem: { triggerDetachedExitArchiveSync() {}, stopTimers() {} },
+    pidLock: { releaseOwnership() { order.push('releaseOwnership'); } },
+    relaunchGuard: {},
+    getCdp: () => ({ readConfig: () => ({ ...cdp.DEFAULT_CONFIG, composerDrafts: 'on' }) }),
+  });
+  daemon._detachAll = async () => {};
+
+  // Queue debounced write with long 500ms debounce, then immediately trigger daemon.stop()
+  await store.upsertAsync('c:shutdown-keep', 'must survive stop', 1001, 1, 'cli_stop');
+  assert.equal(fs.existsSync(file), false);
+  await daemon.stop();
+  assert.deepEqual(order, ['flush', 'releaseOwnership'], 'daemon.stop must drain drafts store BEFORE releasing PID lock');
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:shutdown-keep').text, 'must survive stop');
+
+  // RPC confirmation waits for disk commit; EIO failure rejects coalesced RPCs while preserving dirty delta for retry
+  const file2 = path.join(dir, 'rpc-eio-drafts.json');
+  const rpcStore = new ComposerDraftsStore({ filePath: file2, debounceMs: 25 });
+  t.after(() => rpcStore.dispose({ flush: false }));
+  const origCommit = rpcStore._commitAsync.bind(rpcStore);
+  let failWrites = true;
+  let commitCalls = 0;
+  rpcStore._commitAsync = async (...args) => {
+    commitCalls += 1;
+    if (failWrites) throw new Error('EIO: simulated disk full');
+    return origCommit(...args);
+  };
+  const evals = [];
+  const rpc = {
+    getCdp: () => ({ readConfig: () => ({ composerDrafts: 'on' }), shouldEnableComposerDrafts: () => true }),
+    channelOrchestrator: { getComposerDraftsStore: () => rpcStore, ensureComposerDraftsStore: () => rpcStore },
+  };
+  const entry = { session: { send: async (m) => { evals.push(m); return {}; } }, contextFrames: new Map(), sidebarDocument: 1 };
+  const helpers = { isTrustedHostContext: () => true, sendFireAndForgetEval: async (_s, expr) => { evals.push(expr); } };
+
+  const p1 = handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 1, action: 'drafts-upsert', payload: { scopeKey: 'c:err1', text: 'val-1', rev: 1, clientId: 'cA' } }), undefined, helpers);
+  const p2 = handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 2, action: 'drafts-upsert', payload: { scopeKey: 'c:err2', text: 'val-2', rev: 1, clientId: 'cA' } }), undefined, helpers);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.ok, false, 'RPC must NOT confirm ok:true when disk write fails');
+  assert.equal(r2.ok, false, 'Coalesced RPC must ALSO fail on disk write failure');
+  assert.match(String(r1.error), /EIO/);
+  assert.equal(commitCalls, 1, 'Same-window RPCs share coalesced batch commit');
+  assert.equal(fs.existsSync(file2), false);
+
+  failWrites = false;
+  const r3 = await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 3, action: 'drafts-upsert', payload: { scopeKey: 'c:err3', text: 'val-3', rev: 1, clientId: 'cA' } }), undefined, helpers);
+  assert.equal(r3.ok, true);
+  const verify = new ComposerDraftsStore({ filePath: file2 });
+  assert.equal(verify.load('c:err1').text, 'val-1', 'Unconfirmed delta from failed write must retry and land');
+  assert.equal(verify.load('c:err2').text, 'val-2');
+  assert.equal(verify.load('c:err3').text, 'val-3');
+});
+
+test('27. P1-2 regression: cold-read pause + clearAsync epoch barrier & in-flight commit + disableAndPurgeAsync barrier', async (t) => {
+  const dir = makeTmpDir('prism-drafts-p1-2-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, DRAFTS_STORE_FILENAME);
+
+  const store = new ComposerDraftsStore({ filePath: file, debounceMs: 10 });
+  t.after(() => store.dispose({ flush: false }));
+  let releaseColdRead;
+  const origEnsure = store._ensureLoadedAsync.bind(store);
+  store._ensureLoadedAsync = () => new Promise((r) => { releaseColdRead = () => r(origEnsure()); });
+
+  const staleUpsertP = store.upsertAsync('c:stale', 'zombie-after-clear', 100, 1, 'cli1');
+  await flushMicrotasks();
+  const clearP = store.clearAsync();
+  releaseColdRead();
+  const [upRes, clrRes] = await Promise.all([staleUpsertP, clearP]);
+  assert.equal(upRes.ok, false);
+  assert.equal(clrRes.ok, true);
+  await store.flush();
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:stale').found, false, 'cold-read upsert interrupted by clearAsync must not resurrect');
+
+  // In-flight commit interleaved with disableAndPurgeAsync (composerDrafts -> off) must wait for commit then unlink
+  const store2 = new ComposerDraftsStore({ filePath: file, debounceMs: 10 });
+  t.after(() => store2.dispose({ flush: false }));
+  let commitStarted, releaseCommit;
+  const commitGate = new Promise((r) => { commitStarted = r; });
+  const origCommit = store2._commitAsync.bind(store2);
+  store2._commitAsync = async (...args) => {
+    commitStarted();
+    await new Promise((r) => { releaseCommit = r; });
+    return origCommit(...args);
+  };
+  await store2.upsertAsync('c:purge-race', 'in-flight-write', 200, 1, 'cli2');
+  const flushP = store2.flush();
+  await commitGate;
+
+  const orch = new ChannelOrchestrator({
+    rootDir: dir,
+    sessionRegistry: { sessions: new Map() },
+    composerDraftsStore: store2,
+    getCdp: () => ({ readConfig: () => ({ ...cdp.DEFAULT_CONFIG, composerDrafts: 'off' }), validateConfigEntry: () => true, reconcileConfigAliases: (v) => v, invalidateConfigCache: () => {} }),
+  });
+  const purgeP = orch.releaseComposerDraftsOnOff({ purge: true });
+  releaseCommit();
+  await Promise.all([flushP.catch(() => {}), purgeP]);
+  assert.equal(fs.existsSync(file), false, 'purge barrier must unlink AFTER in-flight commit settles without resurrection');
+  assert.equal((await store2.upsertAsync('c:after-off', 'denied')).ok, false, 'disposed store must reject writes');
+});
+
+test('28. P1-3 regression: scope-level delta tracking prevents Store A from overwriting external write & delete from Store B', async (t) => {
+  const dir = makeTmpDir('prism-drafts-p1-3-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, DRAFTS_STORE_FILENAME);
+
+  const seed = new ComposerDraftsStore({ filePath: file });
+  seed.upsert('c:init', 'seed-init', 100);
+  seed.upsert('c:pre-del', 'deleted-externally-by-b', 101);
+  seed.upsert('c:del-a', 'deleted-by-a', 102);
+
+  const storeA = new ComposerDraftsStore({ filePath: file, debounceMs: 200 });
+  const storeB = new ComposerDraftsStore({ filePath: file, debounceMs: 10 });
+  t.after(() => { storeA.dispose({ flush: false }); storeB.dispose({ flush: false }); });
+
+  assert.equal((await storeA.loadAsync('c:init')).text, 'seed-init');
+  await storeA.upsertAsync('c:dirty-a', 'draft-from-a', 200, 1, 'cliA');
+  await storeA.deleteAsync('c:del-a', 2, 'cliA');
+
+  // After Store A loaded AND became dirty, Store B creates c:ext-keep and deletes c:pre-del directly on disk
+  storeB.upsert('c:ext-keep', 'external-from-b', 300);
+  storeB.delete('c:pre-del');
+
+  await storeA.flush();
+  const after = new ComposerDraftsStore({ filePath: file });
+  assert.equal(after.load('c:init').text, 'seed-init');
+  assert.equal(after.load('c:ext-keep').text, 'external-from-b', 'Store A flush must preserve Store B concurrent write');
+  assert.equal(after.load('c:pre-del').found, false, 'Store A flush must NOT resurrect Store B external delete');
+  assert.equal(after.load('c:dirty-a').text, 'draft-from-a', 'Store A dirty upsert must persist');
+  assert.equal(after.load('c:del-a').found, false, 'Store A dirty delete must persist');
+});
+
+test('29. P1-4 regression: in-place same-URL [data-cascade-id] DOM mutation invalidates cachedDocCid synchronously & rejects late load', async () => {
+  const mkEl = (idVal) => {
+    const attrs = new Map(idVal ? [['data-cascade-id', idVal]] : []);
+    return {
+      isConnected: true, closest: () => null,
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => { attrs.set(k, String(v)); },
+    };
+  };
+  const docCidNode = mkEl('conv-a');
+  const edHandlers = new Map();
+  let val = '';
+  const ed = {
+    tagName: 'TEXTAREA', hidden: false, isConnected: true, style: {},
+    get value() { return val; }, set value(v) { val = String(v); },
+    closest: () => null, getAttribute: () => null, contains: (n) => n === ed,
+    addEventListener(t, fn) { (edHandlers.get(t) || edHandlers.set(t, []).get(t)).push(fn); },
+    removeEventListener(t, fn) { const a = edHandlers.get(t) || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
+    dispatchEvent(ev) { for (const fn of [...(edHandlers.get(ev.type) || [])]) fn(ev); return true; },
+  };
+  const rootBox = { tagName: 'DIV', hidden: false, isConnected: true, style: {}, closest: () => null, getAttribute: () => null, querySelectorAll: () => [ed], addEventListener() {}, removeEventListener() {} };
+  let moCalls = [];
+  class MockMO {
+    constructor(cb) { this.cb = cb; }
+    observe(t, opts) { moCalls.push({ t, opts }); }
+    disconnect() {}
+  }
+  const doc = {
+    hidden: false, visibilityState: 'visible', documentElement: { isConnected: true },
+    addEventListener() {}, removeEventListener() {}, querySelector: () => null,
+    querySelectorAll: (sel) => (String(sel).includes('data-cascade-id') ? [docCidNode] : [rootBox]),
+  };
+  const win = { MutationObserver: MockMO, location: { pathname: '/workspace', search: '', hash: '' }, document: doc, history: { pushState() {}, replaceState() {} }, addEventListener() {}, removeEventListener() {} };
+  const calls = [];
+  const deferredLoads = [];
+  const rt = client.createRuntime({
+    window: win, document: doc, config: { composerDrafts: 'on' },
+    call: (action, payload) => {
+      calls.push({ action, payload });
+      if (action === 'drafts-load') return new Promise((resolve) => deferredLoads.push({ scope: payload.scopeKey, resolve }));
+      return Promise.resolve({ ok: true });
+    },
+  });
+  await flushMicrotasks();
+  assert.ok(moCalls.some((m) => m.opts && m.opts.attributes === true && m.opts.attributeFilter?.includes('data-cascade-id')), 'MO must observe data-cascade-id attribute');
+
+  // Same URL, in-place attribute mutation conv-a -> conv-b BEFORE late conv-a load resolves
+  assert.equal(deferredLoads.length, 1);
+  assert.equal(deferredLoads[0].scope, 'c:conv-a');
+  docCidNode.setAttribute('data-cascade-id', 'conv-b');
+  deferredLoads[0].resolve({ ok: true, text: 'STALE_CONV_A' });
+  await flushMicrotasks();
+  assert.equal(val, '', 'late conv-a draft must NOT fill after in-place data-cascade-id mutation to conv-b');
+
+  // Resolve conv-b empty, then mutate conv-b -> conv-c in-place BEFORE typing (without triggering MO)
+  const loadB = deferredLoads.find((l) => l.scope === 'c:conv-b');
+  assert.ok(loadB, 'rebound scope must request conv-b load');
+  loadB.resolve({ ok: true, text: '' });
+  await flushMicrotasks();
+
+  docCidNode.setAttribute('data-cascade-id', 'conv-c');
+  val = 'fresh draft for conv-c';
+  ed.dispatchEvent(fakeEvent('keydown', { key: 'a', target: ed }));
+  ed.dispatchEvent(fakeEvent('input', { target: ed }));
+  ed.dispatchEvent(fakeEvent('blur', { target: ed }));
+  await flushMicrotasks();
+  const loadC = deferredLoads.find((l) => l.scope === 'c:conv-c');
+  assert.ok(loadC, 'synchronous input rebind must request conv-c load');
+  loadC.resolve({ ok: true, text: 'old-c-disk-draft' });
+  await flushMicrotasks();
+  const upserts = calls.filter((c) => c.action === 'drafts-upsert');
+  assert.equal(upserts[upserts.length - 1]?.payload?.scopeKey, 'c:conv-c', 'input after in-place attribute mutation must bind and upsert to conv-c synchronously');
+  assert.equal(upserts[upserts.length - 1]?.payload?.text, 'fresh draft for conv-c');
+  assert.equal(upserts.some((c) => c.payload?.scopeKey === 'c:conv-b'), false);
+  rt.destroy();
 });
