@@ -1941,19 +1941,11 @@ var r = target.closest(_S_ER + ',[role="menuitem"][' + _A_EG + '="1"]');
 return r && panel.contains(r) && !r.matches?.(_S_MO) ? r : null;
 }
 function onMdC(ev) {
-var uTr = fUsg(ev.target);
-if (uTr && !uOk) {
-if (uTm) { clearTimeout(uTm); uTm = null; }
-uEl = uTr;
-_emitUsg(uTr, ev.clientX, ev.clientY, ev.pointerId || 1, ev.pointerType || "mouse");
-} else if (uOpenEl && !uTr) {
-var pMd = _findUsgPop(uOpenEl);
-if (!pMd || !pMd.contains?.(ev.target)) _closeUsg(uOpenEl, ev.clientX, ev.clientY, ev.pointerId || 1, ev.pointerType || "mouse", ev.target);
-}
+usgGuard?.onPointerDown?.(ev);
 if (rKeep(ev.target)) { ev.preventDefault(); _stp(ev); }
 }
 function onUpC(ev) { if (rKeep(ev.target)) _stp(ev); }
-function onKdC(ev) { if (ev.key === "ArrowRight" && fEg(ev.target)) { ev.preventDefault(); _stp(ev); } }
+function onKdC(ev) { usgGuard?.onKeyDown?.(ev); if (ev.key === "ArrowRight" && fEg(ev.target)) { ev.preventDefault(); _stp(ev); } }
 function onCkC(ev) {
 var act = rKeep(ev.target);
 if (!act || !_commitAgOpt(act.ctx, act.targetOption)) return;
@@ -1968,129 +1960,31 @@ var nextProf = resolveModelEffortProfile(act.ctx, act.targetOption, _curEffMap()
 _syncAgDom(act.ctx, nextProf, act.targetOption); _sySubs(panel, act.ctx, nextProf); notifySeatListeners(); _syP();
 });
 }
-var uTm = null, uEl = null, uOpenEl = null, uOk = false, uSyn = false, uTrk = false;
-var uCx = 0, uCy = 0, uPid = 1, uPt = "mouse", USAGE_HOVER_DELAY_MS = 150;
-function fUsg(target) {
-if (!target || typeof target.closest !== "function") return null;
-var byTid = target.closest('[data-testid="model-selector-view-usage"]');
-if (byTid && byTid !== panel && panel.contains(byTid)) return byTid;
-var item = target.closest('[role="menuitem"],.agy-overlay-item,button'), uRe = /View Usage|查看用量|\bUsage\b/;
-if (!item) {
-var div = target.closest("div"), dt = div && div !== panel && panel.contains(div) ? (div.textContent || "").trim() : "";
-if (dt && /^(?:View Usage|Usage$|查看用量)/.test(dt) && !/Claude|Gemini|GPT/.test(dt)) item = div;
-}
-return item && item !== panel && panel.contains(item) && uRe.test((item.textContent || "").trim()) ? item : null;
-}
-function _findUsgPop(t){
-if(!doc)return null;
-var v=(n)=>Boolean(n&&n!==panel&&!n.contains?.(panel)&&!panel.contains?.(n)&&n.hidden!==true&&n.getAttribute?.("aria-hidden")!=="true"&&n.getAttribute?.("data-state")!=="closed");
-var c=t?.getAttribute?.("aria-controls"),b=c&&_isF(doc.getElementById)?doc.getElementById(c):null;
-if(v(b))return b;
-for(var q of doc.querySelectorAll?.('[data-testid="quota-progress-circle"]')||[]){var p=q?.closest?.('.agy-overlay,[role="menu"],[role="dialog"],[data-side],[data-radix-popper-content-wrapper]');if(v(p))return p;}
-for(var o of doc.querySelectorAll?.('[data-nested][role="menu"],.agy-overlay[data-side]')||[]){if(!v(o))continue;var x=String(o.textContent||"");if(/(?:\bUsage\b|用量)/.test(x)&&/(?:limit|Reset|5h|Weekly|配额|重置)/i.test(x))return o;}
-return null;
-}
-function _inUsgZone(cx,cy,tr,pr){
-if(!Number.isFinite(cx)||!Number.isFinite(cy))return false;
-var inB=(r,p)=>!!(r&&r.width>0&&r.height>0&&cx>=r.left-p&&cx<=r.right+p&&cy>=r.top-p&&cy<=r.bottom+p);
-if(inB(tr,6)||inB(pr,8))return true;
-if(!tr||!pr||!(tr.width>0&&tr.height>0&&pr.width>0&&pr.height>0))return false;
-var lx=Math.min(tr.left,pr.left)-10,rx=Math.max(tr.right,pr.right)+10,ty=Math.min(tr.top,pr.top)-10,by=Math.max(tr.bottom,pr.bottom)+10;
-return((pr.bottom<=tr.top&&cx>=lx&&cx<=rx&&cy>=pr.bottom-6&&cy<=tr.top+6)||(tr.bottom<=pr.top&&cx>=lx&&cx<=rx&&cy>=tr.bottom-6&&cy<=pr.top+6)||(pr.right<=tr.left&&cy>=ty&&cy<=by&&cx>=pr.right-6&&cx<=tr.left+6)||(tr.right<=pr.left&&cy>=ty&&cy<=by&&cx>=tr.right-6&&cx<=pr.left+6));
-}
-function _fireUsgEv(node,pList,mList,opts){
-var PE=win?.PointerEvent||(typeof PointerEvent!=="undefined"?PointerEvent:null),ME=win?.MouseEvent||(typeof MouseEvent!=="undefined"?MouseEvent:null),EV=win?.Event||(typeof Event!=="undefined"?Event:null);
-if(_isF(PE))pList.forEach((it)=>node.dispatchEvent(new PE(it[0],{...opts,bubbles:it[1],cancelable:true})));
-if(_isF(ME))mList.forEach((it)=>node.dispatchEvent(new ME(it[0],{clientX:opts.clientX,clientY:opts.clientY,relatedTarget:opts.relatedTarget,bubbles:it[1],cancelable:true})));
-else if(!_isF(PE)&&_isF(EV)&&pList.length)node.dispatchEvent(new EV(pList[0][0],{bubbles:false,cancelable:true}));
-}
-function _setDocTrack(on){
-if(on===uTrk||!doc)return;
-var m=on?"addEventListener":"removeEventListener";
-if(!_isF(doc[m]))return;
-uTrk=on;
-try{
-for(var e of["pointermove","mousemove"])doc[m](e,onDocUsgMove,true);
-doc[m]("pointerdown",onDocUsgDown,true);
-for(var l of["pointerleave","mouseleave"])doc[m](l,onDocUsgLeave,true);
-if(_isF(win?.[m]))win[m]("blur",onWinUsgBlur);
-}catch{if(on)uTrk=false;}
-}
-var clrUsgTm=()=>{if(uTm){clearTimeout(uTm);uTm=null;uEl=null;}},rstUsg=()=>{clrUsgTm();_setDocTrack(false);uOk=false;uOpenEl=null;};
-function _usgPopOpen(tr,pop){return Boolean(pop||tr?.getAttribute?.("aria-expanded")==="true"||tr?.hasAttribute?.("data-popup-open"));}
-function _isInsideUsg(ev,tr,pop,rel){var n=rel!==undefined?rel:ev?.target;return Boolean((n&&(tr.contains?.(n)||pop?.contains?.(n)))||_inUsgZone(ev?.clientX,ev?.clientY,tr.getBoundingClientRect?.(),pop?.getBoundingClientRect?.()));}
-function _closeUsg(trigger,ev,relTarget){
-var tr=trigger||uOpenEl||uEl;rstUsg();
-var pop=tr?_findUsgPop(tr):null;
-if(!tr||!_usgPopOpen(tr,pop))return;
-if(pop&&pop.getAttribute?.("role")==="menu"&&_MS?.dismissNestedSubmenu?.(win,pop,activePanel,activeShell)){qM(()=>{if(activePanel===panel)_relInert(panel);});return;}
-var opts={pointerId:ev?.pointerId||1,pointerType:ev?.pointerType||"mouse",clientX:Number.isFinite(ev?.clientX)?ev.clientX:-9999,clientY:Number.isFinite(ev?.clientY)?ev.clientY:-9999,relatedTarget:relTarget||ev?.target||doc?.body||null};
-uSyn=true;
-try{
-var pL=[["pointerout",true],["pointerleave",false]],mL=[["mouseout",true],["mouseleave",false]];
-_fireUsgEv(tr,pL,mL,opts);if(pop)_fireUsgEv(pop,pL,mL,opts);if(doc?.dispatchEvent)_fireUsgEv(doc,[["pointermove",true]],[["mousemove",true]],opts);
-}catch{}finally{uSyn=false;}
-}
-function onDocUsgMove(ev){if(uSyn||!uOpenEl)return;if(uOpenEl.isConnected===false||panel.isConnected===false)return rstUsg();var pop=_findUsgPop(uOpenEl);if(!_usgPopOpen(uOpenEl,pop))return rstUsg();if(!_isInsideUsg(ev,uOpenEl,pop))_closeUsg(uOpenEl,ev);}
-function onDocUsgDown(ev){if(uSyn||!uOpenEl)return;var pop=_findUsgPop(uOpenEl),tg=ev?.target;if(!tg||(!uOpenEl.contains?.(tg)&&!pop?.contains?.(tg)))_closeUsg(uOpenEl,ev);}
-function onDocUsgLeave(ev){if(!uSyn&&uOpenEl&&!ev?.relatedTarget)_closeUsg(uOpenEl,ev,null);}
-function onWinUsgBlur(ev){if(!uSyn&&uOpenEl)_closeUsg(uOpenEl,ev,null);}
-function _emitUsg(trigger, cx, cy, pid, pt) {
-if (!trigger || !panel.contains(trigger)) return;
-uOk = true; uOpenEl = trigger; _setDocTrack(true); uSyn = true;
-try {
-_fireUsgEv(trigger, [["pointerenter", false], ["pointerover", true], ["pointermove", true]], [["mouseenter", false], ["mouseover", true], ["mousemove", true]], { pointerId: pid, pointerType: pt, clientX: cx, clientY: cy });
-} catch {} finally { uSyn = false; }
-}
-function _dismissUsgIfOutside(ev, rel) {
-clrUsgTm();
-if (uOpenEl && !_isInsideUsg(ev, uOpenEl, _findUsgPop(uOpenEl), rel)) _closeUsg(uOpenEl, ev, rel);
-}
-function _dismissUsgMenu(prevTrig){_MS?.dismissOpenUsageMenu?.(panel,doc,win,prevTrig,activePanel,activeShell,fUsg,()=>{if(activePanel===panel)_relInert(panel);},qM,(flag)=>{uSyn=flag;});}
-function onPeC(ev) {
-if (uSyn) return;
-if (fEg(ev.target)) { var prevU = uOk ? uEl : null; _dismissUsgIfOutside(ev); _dismissUsgMenu(prevU); _stp(ev); return; }
-var trigger = fUsg(ev.target);
-if (!trigger) { _dismissUsgIfOutside(ev); return; }
-if ((uOk || uTm) && (uEl === trigger || uOpenEl === trigger)) { uCx = ev.clientX; uCy = ev.clientY; if (!uOk) _stp(ev); return; }
-_stp(ev); rstUsg(); uEl = trigger;
-uCx = ev.clientX; uCy = ev.clientY; uPid = ev.pointerId || 1; uPt = ev.pointerType || "mouse";
-uTm = setTimeout(() => { uTm = null; _emitUsg(trigger, uCx, uCy, uPid, uPt); }, USAGE_HOVER_DELAY_MS);
-}
-function onPoC(ev) {
-if (uSyn) return;
-if (fEg(ev.target)) { var prevU = uOk ? uEl : null; _dismissUsgIfOutside(ev); _dismissUsgMenu(prevU); _stp(ev); return; }
-var trigger = fUsg(ev.target);
-if (!trigger) { _dismissUsgIfOutside(ev); return; }
-if (!uOk) { if (!uTm || uEl !== trigger) onPeC(ev); else { uCx = ev.clientX; uCy = ev.clientY; _stp(ev); } }
-}
-function onPouC(ev) {
-if (uSyn) return;
-var trigger = fUsg(ev.target);
-if (!trigger || (ev.relatedTarget && trigger.contains?.(ev.relatedTarget))) return;
-if (uTm) return clrUsgTm();
-if (uOpenEl === trigger && !_isInsideUsg(ev, trigger, _findUsgPop(trigger), ev.relatedTarget)) _closeUsg(trigger, ev, ev.relatedTarget);
-}
-function onPmC(ev) {
-if (uSyn) return;
-if (fEg(ev.target)) { _dismissUsgIfOutside(ev); _stp(ev); return; }
-if (fUsg(ev.target)) { uCx = ev.clientX; uCy = ev.clientY; if (!uOk) _stp(ev); return; }
-_dismissUsgIfOutside(ev);
-}
-function onPlC(ev) {
-if (!ev.relatedTarget || !panel.contains(ev.relatedTarget)) _dismissUsgIfOutside(ev, ev.relatedTarget);
-}
+var usgGuard = _MS?.createUsageHoverGuard?.({
+panel, doc, win,
+getActivePanel: () => activePanel,
+getActiveShell: () => activeShell,
+isEffortGroup: fEg,
+onRelease: () => { if (activePanel === panel) _relInert(panel); },
+queueMicro: qM,
+stopEv: _stp,
+}) || null;
 var evPairs = [
-["pointerenter", onPeC], ["mouseenter", onPeC], ["pointerover", onPoC], ["mouseover", onPoC],
-["pointerout", onPouC], ["mouseout", onPouC], ["pointerleave", onPlC], ["mouseleave", onPlC], ["pointermove", onPmC], ["mousemove", onPmC],
 ["keydown", onKdC], ["pointerdown", onMdC], ["mousedown", onMdC], ["pointerup", onUpC], ["mouseup", onUpC], ["click", onCkC]
 ];
+if (usgGuard) {
+for (var pair of [["enter", usgGuard.onEnter], ["over", usgGuard.onOver], ["out", usgGuard.onOut], ["leave", usgGuard.onLeave], ["move", usgGuard.onMove]]) {
+evPairs.push(["pointer" + pair[0], pair[1]], ["mouse" + pair[0], pair[1]]);
+}
+}
 for (var ei = 0; ei < evPairs.length; ei++) panel.addEventListener(evPairs[ei][0], evPairs[ei][1], true);
-panel.__cesAgResetUsageHover = rstUsg;
-panel.__cesAgUnbindPanel = function () {
-rstUsg();
+panel.__cesAgResetUsageHover = () => usgGuard?.reset?.();
+panel.__cesAgSyncUsageTrack = () => usgGuard?.syncOpen?.();
+panel.__cesAgUnbindPanel = () => {
+usgGuard?.destroy?.();
 for (var ui = 0; ui < evPairs.length; ui++) panel.removeEventListener(evPairs[ui][0], evPairs[ui][1], true);
 delete panel.__cesAgResetUsageHover;
+delete panel.__cesAgSyncUsageTrack;
 delete panel.__cesAgUnbindPanel;
 delete panel.__cesAgBound;
 };
@@ -2215,7 +2109,7 @@ activeMount?.refresh?.();
 }
 _setReady(Boolean(activeMount && activeSection));
 var liveProf = getActiveProfile(ctx);
-_syncAgDom(ctx, liveProf); _sySubs(panel, ctx, liveProf); notifySeatListeners();
+_syncAgDom(ctx, liveProf); _sySubs(panel, ctx, liveProf); panel.__cesAgSyncUsageTrack?.(); notifySeatListeners();
 });
 }
 var onMC=null;

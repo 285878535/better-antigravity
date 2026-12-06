@@ -300,3 +300,153 @@ test('W11-U1: View Usage hover uses 150ms intent delay, stays open inside trigge
   agObs.stop();
   assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Teardown must leave 0 doc pointermove listeners');
 });
+
+test('W11-U1 regression: survives Base UI async open delay with pointer jitter, closes deterministically via Fiber store.setOpen on all exits, kills delayed ghost pops, and adopts externally opened usage menus', async () => {
+  const { doc, win, body, makeNode } = createDomEnv();
+  const neonHigh = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high', value: 1532 };
+  const neonMed = { label: 'Gemini 4 Neon (Medium)', modelId: 'gemini-4-neon-medium', value: 1533 };
+  let outerClosed = 0;
+  const selectorCtx = {
+    effortIndex: new Map([['gemini-4-neon', new Map([['medium', neonMed], ['high', neonHigh]])]]),
+    modelOptions: [neonMed, neonHigh],
+    selectedModel: neonHigh,
+    setIsOpen() { outerClosed += 1; },
+  };
+
+  const triggerBtn = makeNode('button', { attrs: { 'data-testid': 'model-selector-trigger' }, text: 'Gemini 4 Neon High' });
+  body.appendChild(triggerBtn);
+
+  const shell = makeNode('div', { attrs: { role: 'menu' }, className: 'agy-overlay' });
+  const panel = makeNode('div', {
+    attrs: { 'data-testid': 'model-selector-panel', role: 'menu' },
+    className: 'agy-overlay',
+    rect: { left: 756, top: 650, right: 1108, bottom: 970, width: 352, height: 320 },
+  });
+  const modelRow = makeNode('div', {
+    attrs: { role: 'menuitem', 'data-testid': 'model-selector-effort-group-row' },
+    className: 'agy-overlay-item',
+    rect: { left: 760, top: 680, right: 1100, bottom: 716, width: 340, height: 36 },
+  });
+  modelRow.appendChild(makeNode('span', { attrs: { 'data-testid': 'model-selector-effort-group', 'data-model-base': 'Gemini 4 Neon' }, text: 'Gemini 4 Neon' }));
+  panel.appendChild(modelRow);
+
+  const viewUsageRow = makeNode('div', {
+    attrs: { role: 'menuitem', 'data-testid': 'model-selector-view-usage', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+    className: 'agy-overlay-item',
+    text: '查看用量明细',
+    rect: { left: 756, top: 943, right: 1108, bottom: 973, width: 352, height: 30 },
+  });
+  panel.appendChild(viewUsageRow);
+  shell.appendChild(panel);
+  body.appendChild(shell);
+
+  panel.__reactFiber$test = {
+    memoizedProps: { value: selectorCtx },
+    return: { memoizedProps: { value: { setModelConfigByLabelForConversation() {} } }, return: null },
+  };
+
+  const usagePop = makeNode('div', {
+    attrs: { id: 'usage-async-1', role: 'menu', 'data-side': 'top', 'data-nested': '' },
+    className: 'agy-overlay',
+    text: 'Usage Weekly limit 65% left',
+    rect: { left: 800, top: 712, right: 1104, bottom: 925, width: 304, height: 213 },
+  });
+
+  const storeSetOpenCalls = [];
+  let popupOpen = false;
+  let delayedOpenTimer = null;
+  const openPopupNow = () => {
+    popupOpen = true;
+    viewUsageRow.setAttribute('aria-expanded', 'true');
+    viewUsageRow.setAttribute('aria-controls', 'usage-async-1');
+    shell.style.pointerEvents = 'none';
+    if (!usagePop.parentNode) {
+      usagePop.isConnected = true;
+      // Mirror live Antigravity v2.38+ Base UI: Usage submenu portal mounts INSIDE model-selector-panel!
+      panel.appendChild(usagePop);
+    }
+  };
+  const submenuStore = {
+    state: { open: false, floatingParentNodeId: ':root-menu:' },
+    setOpen(open, details) {
+      storeSetOpenCalls.push({ open, reason: details?.reason });
+      submenuStore.state.open = !!open;
+      if (open === false) {
+        if (delayedOpenTimer) { clearTimeout(delayedOpenTimer); delayedOpenTimer = null; }
+        popupOpen = false;
+        viewUsageRow.setAttribute('aria-expanded', 'false');
+        viewUsageRow.removeAttribute('aria-controls');
+        if (usagePop.parentNode) usagePop.remove();
+      }
+    },
+  };
+  const sharedFiber = {
+    memoizedProps: { value: { store: submenuStore } },
+    return: { memoizedProps: { modelOptions: selectorCtx.modelOptions, setIsOpen: selectorCtx.setIsOpen }, return: null },
+  };
+  usagePop.__reactFiber$pop = sharedFiber;
+  viewUsageRow.__reactFiber$trig = sharedFiber;
+
+  // Simulate real Base UI: pointerenter starts an async 90ms open timer (NOT synchronous!),
+  // and synthetic pointerleave alone does NOT close it (simulating Base UI safePolygon/stickIfOpen).
+  viewUsageRow.addEventListener('pointerenter', () => {
+    if (delayedOpenTimer) clearTimeout(delayedOpenTimer);
+    delayedOpenTimer = setTimeout(() => {
+      delayedOpenTimer = null;
+      submenuStore.state.open = true;
+      openPopupNow();
+    }, 90);
+  });
+
+  const agObs = upstreamLib.installAntigravityObserver({ document: doc, window: win, MutationObserver: win.MutationObserver });
+
+  // Case 1: Hover View Usage >=150ms, jitter 2px DURING Base UI's 90ms async open delay,
+  // verify tracker does NOT self-destruct, move into popup, then exit left blank -> closes immediately via store.setOpen(false)
+  viewUsageRow.dispatchEvent(new FakePointerEvent('pointerenter', { clientX: 900, clientY: 958, pointerId: 1, pointerType: 'mouse' }));
+  await new Promise((r) => setTimeout(r, 175)); // _emitUsg fired at 150ms; Base UI still opening (+90ms = 240ms)
+  assert.equal(popupOpen, false, 'Simulates Base UI async open not yet mounted 25ms after _emitUsg');
+  // Pointer jitter on trigger during open grace window (previously killed tracker via rstUsg()!)
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 903, clientY: 958, target: viewUsageRow }));
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length > 0, true, 'Doc tracker must stay alive during Base UI async open grace window');
+  await new Promise((r) => setTimeout(r, 95)); // Base UI finishes opening
+  assert.equal(popupOpen, true, 'Base UI async open completes cleanly');
+
+  // Move across 18px vertical gap into popup -> stays open
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 920, clientY: 934, target: panel }));
+  assert.equal(popupOpen, true, 'Bridge between trigger and popup keeps popup open');
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 920, clientY: 820, target: usagePop }));
+  assert.equal(popupOpen, true, 'Hovering inside usage popup keeps popup open');
+
+  // Jump outside left blank area -> must close IMMEDIATELY via Fiber store.setOpen(false), NOT hang on Base UI safePolygon!
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 520, clientY: 820, target: body }));
+  await Promise.resolve();
+  assert.equal(popupOpen, false, 'Exiting popup to blank area must close immediately via Fiber store.setOpen(false)');
+  assert.equal(storeSetOpenCalls.length, 1);
+  assert.equal(storeSetOpenCalls[0].open, false);
+  assert.equal(outerClosed, 0, 'Closing Usage submenu must never close parent model selector');
+  assert.equal(shell.style.pointerEvents, '', 'Parent inert pointer-events lock must be released');
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Doc listeners must detach immediately after close');
+
+  // Case 2: Leave trigger right AFTER _emitUsg fired (during Base UI async open window) -> cancels pending open and kills any delayed ghost pop
+  viewUsageRow.dispatchEvent(new FakePointerEvent('pointerenter', { clientX: 900, clientY: 958, pointerId: 1, pointerType: 'mouse' }));
+  await new Promise((r) => setTimeout(r, 175)); // _emitUsg fired; Base UI async timer pending
+  doc.dispatchEvent(new FakePointerEvent('pointermove', { clientX: 500, clientY: 958, target: body }));
+  await new Promise((r) => setTimeout(r, 130));
+  assert.equal(popupOpen, false, 'Leaving trigger during Base UI async open delay must cancel/prevent ghost popup');
+  // Simulate stubborn delayed Base UI timer STILL popping open 150ms after leaving during grace window -> syncOpen immediately kills ghost!
+  openPopupNow();
+  agObs.rescan();
+  assert.equal(popupOpen, false, 'Stubborn delayed ghost popup mounting right after leaving during grace window must be killed immediately by syncOpen');
+
+  // Case 3: Externally opened Usage popup (with no pending ghost-kill) is adopted on rescan and closes on exit or iframe/window blur
+  openPopupNow();
+  agObs.rescan();
+  assert.equal(popupOpen, true, 'Legitimate externally opened Usage popup must stay open until pointer exits');
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length > 0, true, 'syncOpen must attach doc tracker for externally opened Usage popup');
+  doc.dispatchEvent(new FakeMouseEvent('mouseout', { relatedTarget: null }));
+  assert.equal(popupOpen, false, 'Document mouseout with null relatedTarget (leaving window / entering iframe) must dismiss Usage popup immediately');
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Doc listeners must detach after mouseout close');
+
+  agObs.stop();
+  assert.equal((doc._docListeners.get('pointermove|1') || []).length, 0, 'Teardown leaves 0 doc listeners');
+});
