@@ -14,12 +14,33 @@ const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { tagChannelExpressionHash } = require('./channel-spec.cjs');
+const { HOST_INTERACTION_SELECTORS: DEFAULT_HOST_INTERACTION_SELECTORS } = require('../compat/host-selectors.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const SIDE_PANEL_VTABS_JS_FILES = Object.freeze([
-  'vtabs-constants.js', 'vtabs-dom.js', 'vtabs-fiber.js', 'vtabs-sash.js', 'vtabs-motion.js', 'vtabs-controller.js',
+  'vtabs-constants.js',
+  'vtabs-dom.js',
+  'vtabs-dom-actions.js',
+  'vtabs-fiber.js',
+  'vtabs-sash.js',
+  'vtabs-collapsed-ux.js',
+  'vtabs-motion.js',
+  'vtabs-controller.js',
 ]);
-const SIDE_PANEL_VTABS_CSS_FILES = Object.freeze(['vtabs-layout.css', 'vtabs-theme.css']);
+const SIDE_PANEL_VTABS_CSS_FILES = Object.freeze([
+  'vtabs-layout.css',
+  'vtabs-layout-cluster.css',
+  'vtabs-theme.css',
+  'vtabs-theme-light.css',
+]);
+const CH18_HOST_SELECTOR_KEYS = Object.freeze([
+  'agyShell', 'agyInsetShell', 'agySheet', 'sidePanelBody', 'sidePanelStrip', 'auxPaneSplit',
+  'conversationView', 'sidebarSplit', 'splitSized', 'browserHoleContainer', 'sidePanelTopClusterButtons',
+  'sidePanelMobileLayout', 'auxDrawerPopup', 'auxDrawerBackdrop',
+  'sidePanelNativeTabs', 'sidePanelTabTrigger', 'auxTabHoverActions', 'pinnedDockHost',
+  'sideQuestionPanel', 'sideQuestionConversation', 'statusLoadingSpinner', 'inputCancelButton',
+  'tilingFocusedCascade',
+]);
 const CUSTOM_ASSETS_FILES = Object.freeze([
   'vendor/custom-assets/custom-assets-i18n.js', 'vendor/custom-assets/terminal-font-sync.js', 'vendor/custom-assets/custom-assets-client.js',
 ]);
@@ -27,12 +48,14 @@ const CUSTOM_ASSETS_FILES = Object.freeze([
 const SIDE_PANEL_VTABS_ATTRS = Object.freeze([
   'data-ag-vtabs-host', 'data-ag-vtabs-body', 'data-ag-vtabs-body-slot', 'data-ag-vtabs-strip',
   'data-ag-vtabs-strip-slot', 'data-ag-vtabs-strip-wrap', 'data-ag-vtabs-list', 'data-ag-vtabs-wrap',
-  'data-ag-vtabs-actions', 'data-ag-vtabs-tab', 'data-ag-vtabs-close', 'data-ag-vtabs-label',
+  'data-ag-vtabs-actions', 'data-ag-vtabs-tab', 'data-ag-vtabs-close', 'data-ag-vtabs-close-wrap',
+  'data-ag-vtabs-close-ready', 'data-ag-vtabs-action', 'data-ag-vtabs-pinned', 'data-ag-vtabs-label',
   'data-ag-vtabs-meta', 'data-ag-vtabs-icon', 'data-ag-vtabs-no-icon', 'data-ag-vtabs-title',
-  'data-ag-vtabs-flat', 'data-ag-vtabs-collapsed', 'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-dock-yield',
-  'data-ag-vtabs-hole', 'data-ag-vtabs-dragging', 'data-ag-vtabs-cat', 'data-ag-vtabs-tone',
-  'data-ag-vtabs-ord', 'data-ag-vtabs-active', 'data-ag-vtabs-gliding', 'data-ag-vtabs-caustic',
-  'data-ag-vtabs-ready', 'data-ag-vtabs-top-inset', 'data-ag-vtabs-owned',
+  'data-ag-vtabs-flat', 'data-ag-vtabs-collapsed', 'data-ag-vtabs-auto-collapsed', 'data-ag-vtabs-hover-expanded',
+  'data-ag-vtabs-dock-yield', 'data-ag-vtabs-hole', 'data-ag-vtabs-dragging', 'data-ag-vtabs-cat',
+  'data-ag-vtabs-tone', 'data-ag-vtabs-ord', 'data-ag-vtabs-active', 'data-ag-vtabs-gliding',
+  'data-ag-vtabs-caustic', 'data-ag-vtabs-ready', 'data-ag-vtabs-top-inset', 'data-ag-vtabs-top-cluster',
+  'data-ag-vtabs-top-cluster-row', 'data-ag-vtabs-owned',
 ]);
 const VTABS_SWEEP_SEL = SIDE_PANEL_VTABS_ATTRS.map((a) => `[${a}]`).join(', ');
 
@@ -40,11 +63,11 @@ const SIDE_PANEL_VTABS_CLEANUP_BODY = `
   try { (window.__agPrismSidePanelVtabsPending || globalThis.__agPrismSidePanelVtabsPending)?.(); } catch {}
   try { (window.__agPrismSidePanelVtabs || globalThis.__agPrismSidePanelVtabs)?.destroy?.(); } catch {}
   try { document.getElementById?.('ag-prism-side-panel-vtabs-css')?.remove?.(); } catch {}
-  try { document.querySelectorAll?.('.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord, [data-ag-vtabs-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
+  try { document.querySelectorAll?.('.ag-cs-vtabs-head, .ag-cs-vtabs-toggle, .ag-cs-vtabs-hover-btn, .ag-cs-vtabs-sash, .ag-cs-vtabs-glide-bar, .ag-cs-vtabs-ord, [data-ag-vtabs-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
   try { document.querySelectorAll?.('[data-ag-vtabs-title="1"]')?.forEach?.((el) => { el.removeAttribute?.('title'); el.removeAttribute?.('data-ag-vtabs-title'); }); } catch {}
-  try { document.querySelectorAll?.('[data-ag-vtabs-host], [data-ag-vtabs-strip]')?.forEach?.((el) => { el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
-  try { document.documentElement?.style?.removeProperty?.('--ag-vtabs-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-top-inset'); document.documentElement?.removeAttribute?.('data-ag-cs-side-panel-vertical-tabs'); } catch {}
-  try { document.querySelectorAll?.(${serializeJsonForEval(VTABS_SWEEP_SEL)})?.forEach?.((el) => { const ns = el.getAttributeNames?.(); if (Array.isArray(ns)) { for (let i = 0; i < ns.length; i++) if (ns[i].startsWith('data-ag-vtabs-')) el.removeAttribute?.(ns[i]); } else { ${serializeJsonForEval(SIDE_PANEL_VTABS_ATTRS)}.forEach((a) => el.removeAttribute?.(a)); } el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
+  try { document.querySelectorAll?.('[data-ag-vtabs-host], [data-ag-vtabs-strip], [data-ag-vtabs-top-cluster]')?.forEach?.((el) => { el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-hover-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
+  try { document.documentElement?.style?.removeProperty?.('--ag-vtabs-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-hover-w'); document.documentElement?.style?.removeProperty?.('--ag-vtabs-top-inset'); document.documentElement?.removeAttribute?.('data-ag-cs-side-panel-vertical-tabs'); } catch {}
+  try { document.querySelectorAll?.(${serializeJsonForEval(VTABS_SWEEP_SEL)})?.forEach?.((el) => { const ns = el.getAttributeNames?.(); if (Array.isArray(ns)) { for (let i = 0; i < ns.length; i++) if (ns[i].startsWith('data-ag-vtabs-')) el.removeAttribute?.(ns[i]); } else { ${serializeJsonForEval(SIDE_PANEL_VTABS_ATTRS)}.forEach((a) => el.removeAttribute?.(a)); } el.style?.removeProperty?.('--ag-vtabs-w'); el.style?.removeProperty?.('--ag-vtabs-hover-w'); el.style?.removeProperty?.('--ag-vtabs-top-inset'); }); } catch {}
   for (const k of ['__agPrismSidePanelVtabs', '__agPrismSidePanelVtabsCss', '__agPrismSidePanelVtabsPending']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} }
 `.trim();
 
@@ -136,6 +159,27 @@ function createCh18Ch19ChannelBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig 
     return false;
   }
 
+  function resolveCh18HostSelectors(effectiveRoot) {
+    const hostSelFile = path.join(effectiveRoot, 'src', 'compat', 'host-selectors.cjs');
+    let srcSelectors = DEFAULT_HOST_INTERACTION_SELECTORS;
+    let hostSelSig = '';
+    if (fs.existsSync(hostSelFile)) {
+      hostSelSig = getFileSig(hostSelFile);
+      try {
+        const resolved = path.resolve(hostSelFile);
+        delete require.cache[resolved];
+        const loaded = require(resolved);
+        if (loaded && loaded.HOST_INTERACTION_SELECTORS) srcSelectors = loaded.HOST_INTERACTION_SELECTORS;
+      } catch {}
+    }
+    const subset = {};
+    for (const k of CH18_HOST_SELECTOR_KEYS) {
+      if (typeof srcSelectors[k] === 'string' && srcSelectors[k]) subset[k] = srcSelectors[k];
+    }
+    const subsetJson = serializeJsonForEval(subset);
+    return { subsetJson, hostSelSig: hostSelSig || computeHash(subsetJson), hostSelFile };
+  }
+
   function readCompiledSidePanelVtabsAssets(opts = null) {
     const effectiveRoot = resolveEffectiveRoot(opts);
     const baseDir = path.join(effectiveRoot, 'vendor', 'side-panel-vtabs');
@@ -143,26 +187,25 @@ function createCh18Ch19ChannelBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig 
     const cssEntries = SIDE_PANEL_VTABS_CSS_FILES.map((name) => ({ name, rel: `vendor/side-panel-vtabs/${name}`, fullPath: path.join(baseDir, name) }));
     const allEntries = [...jsEntries, ...cssEntries];
     if (allEntries.some((item) => !fs.existsSync(item.fullPath))) return { sig: '', minRuntime: '', codeHash: '' };
+    const { subsetJson, hostSelSig } = resolveCh18HostSelectors(effectiveRoot);
 
     return resolveCompiledWithCache({
       channelName: 'sidePanelVtabs', effectiveRoot,
-      sig: allEntries.map((item) => `${item.name}:${getFileSig(item.fullPath)}`).join('|'),
+      sig: `${allEntries.map((item) => `${item.name}:${getFileSig(item.fullPath)}`).join('|')}|hostSel:${hostSelSig}`,
       fileEntries: allEntries.map(({ rel, fullPath }) => ({ rel, fullPath })),
-      extraTag: allEntries.map((item) => item.name).join(','),
+      extraTag: `${allEntries.map((item) => item.name).join(',')}|hs:${computeHash(subsetJson)}`,
       opts, memMap: vtabsMemCache,
       compileFn: () => {
-        const jsParts = [];
-        for (const item of jsEntries) {
-          const minPart = minifySingleSource(fs.readFileSync(item.fullPath, 'utf8'), { allowMemberProps: false });
-          if (minPart) jsParts.push(minPart);
-        }
+        const rawJs = jsEntries.map((item) => fs.readFileSync(item.fullPath, 'utf8')).join('\n');
+        const minJs = minifySingleSource(rawJs, { allowMemberProps: false });
         const minCss = minifyCss(cssEntries.map((item) => fs.readFileSync(item.fullPath, 'utf8')).join('\n'));
-        if (jsParts.length !== jsEntries.length || !minCss) return { minRuntime: '', codeHash: '' };
+        if (!minJs || !minCss) return { minRuntime: '', codeHash: '' };
         const cssAssign = `globalThis.__agPrismSidePanelVtabsCss=window.__agPrismSidePanelVtabsCss=${packCssJsExpr(minCss, { flatten: false })};`;
         const bootTail = 'if(!(globalThis.__agPrismSidePanelVtabs||window.__agPrismSidePanelVtabs)&&typeof __vtabsNs.createSidePanelVerticalTabsController==="function"){const _c=__vtabsNs.createSidePanelVerticalTabsController({win:window,doc:document});window.__agPrismSidePanelVtabs=_c;globalThis.__agPrismSidePanelVtabs=_c;}';
-        const minRuntime = '(()=>{const __vtabsNs={};const __vtabsInit=(fn)=>{if(typeof fn==="function")fn(__vtabsNs);};__CSS_ASSIGN____JS_BODY__;__BOOT_TAIL__})()'
+        const minRuntime = '(()=>{const __vtabsNs={__hostSelectors:__HOST_SEL__};const __vtabsInit=(fn)=>{if(typeof fn==="function")fn(__vtabsNs);};__CSS_ASSIGN____JS_BODY__;__BOOT_TAIL__})()'
+          .replace('__HOST_SEL__', () => subsetJson)
           .replace('__CSS_ASSIGN__', () => cssAssign)
-          .replace('__JS_BODY__', () => jsParts.join(';\n'))
+          .replace('__JS_BODY__', () => minJs)
           .replace('__BOOT_TAIL__', () => bootTail);
         return { minRuntime, codeHash: computeHash(minRuntime) };
       },

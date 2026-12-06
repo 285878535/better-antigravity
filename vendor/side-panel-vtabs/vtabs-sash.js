@@ -4,18 +4,21 @@
 
   function init(ns) {
     const {
-      NARROW_WIDTH_PX, EXPANDED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
+      NARROW_WIDTH_PX, EXPANDED_WIDTH_PX, MIN_EXPANDED_WIDTH_PX, MAX_EXPANDED_WIDTH_PX, SNAP_COLLAPSE_WIDTH_PX,
+      HOST_SEL,
       safe, isFn, clampNum, ha, sa, ra, setAttrIfChanged, qs, qa,
       computeMaxExpandedWidth, markOwned, removeEl, resolveToggleLabels, getOwnDomBus,
-      buildToggleIcon, detectBrowserHole, readElementBoxWidth, findClipTarget,
+      buildToggleIcon, buildHoverExpandIcon, detectBrowserHole, readElementBoxWidth, findClipTarget,
       detectDockSheetYieldSqueeze, readResizeEntryWidth,
     } = ns;
 
     function createSashAndToggleManager(ctx) {
       let toggleHeadEl = null;
       let toggleBtnEl = null;
+      let hoverBtnEl = null;
       let toggleArrowEl = null;
       let toggleClickUnsub = null;
+      let hoverClickUnsub = null;
       let sashEl = null;
       let sashUnsubs = [];
       let dragging = false;
@@ -28,7 +31,7 @@
         setAttrIfChanged(sashEl, 'aria-valuenow', String(effW));
       }
 
-      function syncToggleChrome(effectiveCollapsed, autoCollapsed) {
+      function syncToggleChrome(effectiveCollapsed, autoCollapsed, hoverAutoExpand) {
         if (!toggleBtnEl) return;
         const labels = resolveToggleLabels(ctx.resolveLang(), ctx.win);
         const label = effectiveCollapsed ? labels.expand : labels.collapse;
@@ -39,6 +42,13 @@
         else if (ha(toggleBtnEl, 'aria-disabled')) ra(toggleBtnEl, 'aria-disabled');
         if (toggleArrowEl) {
           setAttrIfChanged(toggleArrowEl, 'points', effectiveCollapsed ? '7.2 6.2 5.2 8 7.2 9.8' : '5.2 6.2 7.2 8 5.2 9.8');
+        }
+        if (hoverBtnEl) {
+          const on = Boolean(hoverAutoExpand);
+          const hLabel = on ? labels.hoverExpandOn : labels.hoverExpandOff;
+          setAttrIfChanged(hoverBtnEl, 'aria-pressed', on ? 'true' : 'false');
+          setAttrIfChanged(hoverBtnEl, 'aria-label', hLabel);
+          setAttrIfChanged(hoverBtnEl, 'title', hLabel);
         }
       }
 
@@ -243,24 +253,41 @@
 
       function unmountToggle() {
         if (toggleClickUnsub) { safe(toggleClickUnsub); toggleClickUnsub = null; }
+        if (hoverClickUnsub) { safe(hoverClickUnsub); hoverClickUnsub = null; }
         if (toggleHeadEl) { removeEl(toggleHeadEl); toggleHeadEl = null; }
         toggleBtnEl = null;
+        hoverBtnEl = null;
         toggleArrowEl = null;
       }
 
       function onToggleClick(ev) {
         ev?.preventDefault?.();
         ev?.stopPropagation?.();
+        ctx.onBeforeManualToggle?.();
         ctx.toggleCollapsed();
+      }
+
+      function onHoverBtnClick(ev) {
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+        ctx.toggleHoverAutoExpand?.();
       }
 
       function ensureToggleMounted(strip, effectiveCollapsed) {
         const doc = ctx.doc;
         if (!doc || !strip) return;
         qa(doc, '.ag-cs-vtabs-head').forEach((n) => { if (n !== toggleHeadEl) removeEl(n); });
-        if (!toggleHeadEl || !toggleBtnEl) {
+        if (!toggleHeadEl || !toggleBtnEl || !hoverBtnEl) {
+          unmountToggle();
           const head = markOwned(doc.createElement('div'), false);
           head.className = 'ag-cs-vtabs-head';
+          const hBtn = markOwned(doc.createElement('button'), true);
+          hBtn.type = 'button';
+          hBtn.className = 'ag-cs-vtabs-hover-btn';
+          hBtn.appendChild(buildHoverExpandIcon(doc));
+          hBtn.addEventListener?.('click', onHoverBtnClick);
+          hoverClickUnsub = () => hBtn.removeEventListener?.('click', onHoverBtnClick);
+          head.appendChild(hBtn);
           const btn = markOwned(doc.createElement('button'), true);
           btn.type = 'button';
           btn.className = 'ag-cs-vtabs-toggle';
@@ -270,6 +297,7 @@
           btn.addEventListener?.('click', onToggleClick);
           toggleClickUnsub = () => btn.removeEventListener?.('click', onToggleClick);
           toggleHeadEl = head;
+          hoverBtnEl = hBtn;
           toggleBtnEl = btn;
           toggleArrowEl = icon.arrow;
         }
@@ -378,9 +406,9 @@
       function attachRo(host) {
         if (!host) return;
         const nextClip = findClipTarget(host);
-        const rawSheet = host.closest?.('.agy-sheet') || null;
+        const rawSheet = host.closest?.(HOST_SEL.agySheet) || null;
         const nextSheet = rawSheet && rawSheet !== host && rawSheet !== nextClip ? rawSheet : null;
-        const rawDock = qs(rawSheet || ctx.doc, '[data-testid="ag-prism-dock-host"][data-dock-layout="pinned"]');
+        const rawDock = qs(rawSheet || ctx.doc, HOST_SEL.pinnedDockHost);
         const nextDock = rawDock && rawDock !== host && rawDock !== nextClip && rawDock !== nextSheet ? rawDock : null;
         if (
           roTarget === host && roClipTarget === nextClip &&

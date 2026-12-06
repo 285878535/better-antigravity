@@ -3,7 +3,10 @@
 (function (G) {
   'use strict';
 
-  const HOST_SEL = (() => {
+  const MAX_FIBER_VISIT_BUDGET = 2500;
+
+  function resolveHostSel(ns) {
+    if (ns && ns.__hostSelectors && typeof ns.__hostSelectors === 'object') return ns.__hostSelectors;
     try {
       if (typeof require === 'function') {
         const mod = require('../../src/compat/host-selectors.cjs');
@@ -11,17 +14,17 @@
       }
     } catch {}
     return (G && G.__agPrismHostSelectors) || {};
-  })();
-  const SEL_AUX_SPLIT = HOST_SEL.auxPaneSplit || '[data-testid="aux-pane-split"]';
-  const SEL_CONV_VIEW = '[data-testid="conversation-view"]';
-  const SEL_TILING_FOCUSED = HOST_SEL.tilingFocusedCascade || '[data-tiling-pane][data-focused="true"] [data-cascade-id]';
-  const SEL_SQ_PANEL = HOST_SEL.sideQuestionPanel || '[data-testid="side-question-panel"]';
-  const SEL_SQ_CONV = HOST_SEL.sideQuestionConversation || '[data-testid="side-question-conversation"]';
-  const SEL_STATUS_SPIN = (HOST_SEL.statusLoadingSpinner || '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]') + ', .animate-spin';
-  const SEL_CANCEL_OR_SPIN = (HOST_SEL.inputCancelButton || '[data-testid="input-cancel-button"]') + ', [data-testid="status-loading-spinner"]';
-  const MAX_FIBER_VISIT_BUDGET = 2500;
+  }
 
   function init(ns) {
+    const HOST_SEL = ns.HOST_SEL || resolveHostSel(ns);
+    const SEL_AUX_SPLIT = HOST_SEL.auxPaneSplit;
+    const SEL_CONV_VIEW = HOST_SEL.conversationView;
+    const SEL_TILING_FOCUSED = HOST_SEL.tilingFocusedCascade;
+    const SEL_SQ_PANEL = HOST_SEL.sideQuestionPanel;
+    const SEL_SQ_CONV = HOST_SEL.sideQuestionConversation;
+    const SEL_STATUS_SPIN = `${HOST_SEL.statusLoadingSpinner}, .animate-spin`;
+    const SEL_CANCEL_OR_SPIN = `${HOST_SEL.inputCancelButton}, [data-testid="status-loading-spinner"]`;
     const { REDUX_MISS_COOLDOWN_MS, safe, isFn, ga, qs, qa, isTreeVisible, isOwnNode, getTabId } = ns;
     const CASCADE_RUNNING_STR_RE = /running|canceling|busy|streaming|in_progress|loading/i;
 

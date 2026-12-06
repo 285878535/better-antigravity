@@ -1,17 +1,40 @@
-// Obsidian Prism - Right Side Panel Vertical Tabs DOM Discovery, Anatomy, Mutations & Cleanup (vtabs-dom.js)
+// Obsidian Prism - Right Side Panel Vertical Tabs DOM Discovery, Layout, Cleanup & Mutation Guards (vtabs-dom.js)
+// @host-compat: 选择器统一收口至 src/compat/host-selectors.cjs (HOST_INTERACTION_SELECTORS)
 (function (G) {
   'use strict';
 
   function init(ns) {
     const {
-      STYLE_ID, NARROW_WIDTH_PX, MAX_ANCESTOR_STEPS, SVG_NS, TOP_INSET_CLUSTER_SEL, ALL_MARK_ATTRS,
-      VTABS_SWEEP_SEL, OWNED_NODE_SEL, OWNED_CLOSEST_SEL, CLOSE_HINT_RE, NON_CLOSE_BTN_RE,
-      CLOSE_GLYPH_RE, ACTION_TID_RE, LABEL_HINT_RE, META_HINT_RE,
-      CAT_BTW_RE, CAT_BTW_ICON_RE, CAT_BROWSER_RE, CAT_BROWSER_ICON_RE, CAT_DIFF_RE,
-      CAT_DIFF_ICON_RE, CAT_TERM_RE, CAT_TERM_ICON_RE, CAT_DOC_RE, CAT_DOC_ICON_RE,
-      CAT_PLUGIN_RE, CAT_PLUGIN_ICON_RE,
-      safe, isFn, ga, ha, sa, ra, qs, qa, tagU, isEl, clsOf, removeCssVar, markOwned, removeEl,
+      HOST_SEL, STYLE_ID, NARROW_WIDTH_PX, MAX_ANCESTOR_STEPS, TOP_INSET_CLUSTER_SEL,
+      ALL_MARK_ATTRS, VTABS_SWEEP_SEL, OWNED_NODE_SEL, OWNED_CLOSEST_SEL,
+      ACTION_TID_RE, ATTR_TOP_CLUSTER, ATTR_TOP_CLUSTER_ROW,
+      safe, ga, ha, ra, qs, qa, tagU, isEl, clsOf, removeCssVar, removeEl,
     } = ns;
+    const hostSel = HOST_SEL || {};
+    const drawerOrMobSel = `${hostSel.auxDrawerPopup}, ${hostSel.sidePanelMobileLayout}`;
+    const convOrSidebarSel = `${hostSel.conversationView}, ${hostSel.sidebarSplit}`;
+    const stripOrBodySel = `${hostSel.sidePanelStrip}, ${hostSel.sidePanelBody}`;
+    const specialSurfaceSel = `${hostSel.sidePanelStrip}, ${hostSel.browserHoleContainer}`;
+
+    function isExcluded(el, skip) {
+      if (!el || !skip) return false;
+      if (skip instanceof Set) { for (const s of skip) if (s && (el === s || s.contains?.(el))) return true; return false; }
+      if (Array.isArray(skip)) { for (let i = 0; i < skip.length; i++) { const s = skip[i]; if (s && (el === s || s.contains?.(el))) return true; } return false; }
+      return el === skip || Boolean(skip.contains?.(el));
+    }
+
+    function isOrContainsAny(el, skip) {
+      if (!el || !skip) return false;
+      if (skip instanceof Set) { for (const s of skip) if (s && (el === s || el.contains?.(s))) return true; return false; }
+      if (Array.isArray(skip)) { for (let i = 0; i < skip.length; i++) { const s = skip[i]; if (s && (el === s || el.contains?.(s))) return true; } return false; }
+      return el === skip || Boolean(el.contains?.(skip));
+    }
+
+    function getBtnHint(btn) {
+      const base = `${ga(btn, 'aria-label') || ''} ${ga(btn, 'title') || ''} ${ga(btn, 'data-testid') || ''} ${clsOf(btn)}`;
+      const ic = qs(btn, 'svg, img, [data-icon], [class*="pin"], [class*="codicon"]');
+      return ic ? `${base} ${ga(ic, 'aria-label') || ''} ${ga(ic, 'data-icon') || ''} ${ga(ic, 'data-testid') || ''} ${clsOf(ic)}` : base;
+    }
 
     function isElVisible(el) {
       if (!isEl(el) || el.isConnected === false) return false;
@@ -39,20 +62,21 @@
       const cl = el.classList;
       if (
         cl?.contains?.('ag-cs-vtabs-head') || cl?.contains?.('ag-cs-vtabs-toggle') ||
-        cl?.contains?.('ag-cs-vtabs-sash') || cl?.contains?.('ag-cs-vtabs-sash-line') ||
-        cl?.contains?.('ag-cs-vtabs-glide-bar') || cl?.contains?.('ag-cs-vtabs-ord')
+        cl?.contains?.('ag-cs-vtabs-hover-btn') || cl?.contains?.('ag-cs-vtabs-sash') ||
+        cl?.contains?.('ag-cs-vtabs-sash-line') || cl?.contains?.('ag-cs-vtabs-glide-bar') ||
+        cl?.contains?.('ag-cs-vtabs-ord')
       ) return true;
       return Boolean(el.closest?.(OWNED_CLOSEST_SEL));
     }
 
-    function getTabId(tab, closeBtn) {
+    function getTabId(tab, skip) {
       if (!tab) return '';
       const direct = String(ga(tab, 'data-tab-id') || '').trim();
       if (direct) return direct;
       const inner = qa(tab, '[data-tab-id]');
       for (let i = 0; i < inner.length; i++) {
         const n = inner[i];
-        if (isOwnNode(n) || (closeBtn && (n === closeBtn || closeBtn.contains?.(n)))) continue;
+        if (isOwnNode(n) || isExcluded(n, skip)) continue;
         const v = String(ga(n, 'data-tab-id') || '').trim();
         if (v) return v;
       }
@@ -73,18 +97,18 @@
       return null;
     }
 
-    function isTabActive(tab, stripActiveTabId, reduxActiveTabId, tabId, closeBtn) {
+    function isTabActive(tab, stripActiveTabId, reduxActiveTabId, tabId, skip) {
       if (!tab) return false;
       const ownExplicit = checkExplicitTabActiveAttr(tab);
       if (ownExplicit !== null) return ownExplicit;
       const roleTabs = qa(tab, '[role="tab"]');
       for (let i = 0; i < roleTabs.length; i++) {
         const rt = roleTabs[i];
-        if (isOwnNode(rt) || (closeBtn && (rt === closeBtn || closeBtn.contains?.(rt)))) continue;
+        if (isOwnNode(rt) || isExcluded(rt, skip)) continue;
         const childExplicit = checkExplicitTabActiveAttr(rt);
         if (childExplicit !== null) return childExplicit;
       }
-      const effTabId = tabId || getTabId(tab, closeBtn);
+      const effTabId = tabId || getTabId(tab, skip);
       if (effTabId && stripActiveTabId) return effTabId === stripActiveTabId;
       if (effTabId && reduxActiveTabId) return effTabId === reduxActiveTabId;
       const cls = clsOf(tab);
@@ -97,28 +121,28 @@
     function isMobileOrDrawerActive(doc, strip, body) {
       if (!doc) return false;
       if (ga(doc.body, 'data-has-drawer-browser-hole') === 'true') return true;
-      const mobEls = qa(doc, '[data-testid="mobile-layout"]');
+      const mobEls = qa(doc, hostSel.sidePanelMobileLayout);
       for (let i = 0; i < mobEls.length; i++) if (isTreeVisible(mobEls[i], doc)) return true;
-      const backdrops = qa(doc, '.aux-drawer-backdrop');
+      const backdrops = qa(doc, hostSel.auxDrawerBackdrop);
       for (let i = 0; i < backdrops.length; i++) if (isTreeVisible(backdrops[i], doc)) return true;
-      if (strip?.closest?.('.aux-drawer-popup, [data-testid="mobile-layout"]')) return true;
-      if (body?.closest?.('.aux-drawer-popup, [data-testid="mobile-layout"]')) return true;
+      if (strip?.closest?.(drawerOrMobSel)) return true;
+      if (body?.closest?.(drawerOrMobSel)) return true;
       return false;
     }
 
     // @host-compat: reject shell / aux-pane-split / sidebar-split left / conversation-view
     function isForbiddenHost(cand, doc) {
       if (!isEl(cand) || cand === doc.body || cand === doc.documentElement) return true;
-      if (cand.classList?.contains?.('agy-shell') || cand.classList?.contains?.('aux-drawer-popup')) return true;
+      if (cand.matches?.(`${hostSel.agyShell}, ${hostSel.auxDrawerPopup}`) || cand.classList?.contains?.('agy-shell') || cand.classList?.contains?.('aux-drawer-popup')) return true;
       const tid = ga(cand, 'data-testid');
       if (tid === 'aux-pane-split' || tid === 'mobile-layout' || tid === 'sidebar-split' || tid === 'conversation-view') return true;
-      if (cand.closest?.('aside, [data-testid="conversation-view"]')) return true;
-      const sbSplit = cand.closest?.('[data-testid="sidebar-split"]');
+      if (cand.closest?.(`aside, ${hostSel.conversationView}`)) return true;
+      const sbSplit = cand.closest?.(hostSel.sidebarSplit);
       if (sbSplit) {
         const leftPane = sbSplit.firstElementChild || sbSplit.children?.[0] || null;
         if (leftPane && (cand === leftPane || leftPane.contains?.(cand))) return true;
       }
-      return Boolean(qs(cand, '[data-testid="conversation-view"], [data-testid="sidebar-split"]'));
+      return Boolean(qs(cand, convOrSidebarSel));
     }
 
     function resolveBranchSlot(ancestor, descendant, maxSteps) {
@@ -135,7 +159,7 @@
     // @host-compat: native tab selectors .agy-aux-tab / [role="tab"]
     function findNativeTabs(strip) {
       if (!strip) return [];
-      const raw = qa(strip, '.agy-aux-tab, [role="tab"]');
+      const raw = qa(strip, hostSel.sidePanelNativeTabs);
       if (!raw.length) return [];
       const valid = [];
       const validSet = new Set();
@@ -157,8 +181,8 @@
     // @host-compat: discover paired [data-side-panel-strip] & [data-side-panel-body]
     function discoverSidePanel(doc) {
       if (!doc || isMobileOrDrawerActive(doc, null, null)) return null;
-      const strips = qa(doc, '[data-side-panel-strip]');
-      const bodies = qa(doc, '[data-side-panel-body]');
+      const strips = qa(doc, hostSel.sidePanelStrip);
+      const bodies = qa(doc, hostSel.sidePanelBody);
       if (!strips.length || !bodies.length) return null;
       const visibleBodies = bodies.filter((b) => isTreeVisible(b, doc) && !isOwnNode(b));
       if (!visibleBodies.length) return null;
@@ -243,180 +267,56 @@
       }
     }
 
-    function extractTextExcluding(node, skipEl) {
-      if (!node || node === skipEl || isOwnNode(node)) return '';
-      if (node.nodeType === 3) return String(node.nodeValue ?? node.data ?? '');
-      if (!isEl(node)) return '';
-      const tag = tagU(node);
-      if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT') return '';
-      const cn = node.childNodes;
-      if (cn && cn.length > 0) {
-        let out = '';
-        for (let i = 0; i < cn.length; i++) {
-          const child = cn[i];
-          if (!child || child === skipEl || isOwnNode(child)) continue;
-          const part = extractTextExcluding(child, skipEl);
-          if (!part) continue;
-          if (child.nodeType === 3) out += part;
-          else { if (out && !/\s$/.test(out) && !/^\s/.test(part)) out += ' '; out += part; }
-        }
-        return out.replace(/\s+/g, ' ').trim();
-      }
-      return String(node.textContent || '').replace(/\s+/g, ' ').trim();
-    }
-
-    function detectCloseButton(tab) {
-      const btns = qa(tab, 'button, [role="button"]').filter((b) => b !== tab && !isOwnNode(b) && ga(b, 'role') !== 'tab');
-      if (!btns.length) return null;
-      for (let i = 0; i < btns.length; i++) {
-        const b = btns[i];
-        const hint = `${ga(b, 'aria-label') || ''} ${ga(b, 'title') || ''} ${ga(b, 'data-testid') || ''} ${clsOf(b)}`;
-        if (CLOSE_HINT_RE.test(hint)) return b;
-        const txt = String(b.textContent || '').trim();
-        if (txt && CLOSE_GLYPH_RE.test(txt)) return b;
-      }
-      const last = btns[btns.length - 1];
-      const lastHint = `${ga(last, 'aria-label') || ''} ${ga(last, 'title') || ''} ${ga(last, 'data-testid') || ''} ${clsOf(last)}`;
-      if (NON_CLOSE_BTN_RE.test(lastHint) || qs(last, '[role="tab"]')) return null;
-      const lastText = extractTextExcluding(last, null);
-      if (lastText.length > 1 && !CLOSE_GLYPH_RE.test(lastText)) return null;
-      const wrapsLabel = qa(last, 'span, div, p, label').some((el) => {
-        const t = extractTextExcluding(el, null);
-        return t.length > 1 && !CLOSE_GLYPH_RE.test(t);
-      });
-      if (wrapsLabel || extractTextExcluding(tab, last).length === 0) return null;
-      return last;
-    }
-
-    function hasNonCloseIcon(tab, closeBtn) {
-      const icons = qa(tab, 'svg, img');
-      for (let i = 0; i < icons.length; i++) {
-        const ic = icons[i];
-        if (isOwnNode(ic) || (closeBtn && (ic === closeBtn || closeBtn.contains?.(ic)))) continue;
-        return true;
-      }
-      return false;
-    }
-
-    function findTabIconTarget(tab, closeBtn) {
-      const wrapped = qs(tab, '[data-ag-vtabs-icon="1"]');
-      if (wrapped && !isOwnNode(wrapped)) return wrapped;
-      const icons = qa(tab, 'svg, img');
-      for (let i = 0; i < icons.length; i++) {
-        const ic = icons[i];
-        if (isOwnNode(ic) || (closeBtn && (ic === closeBtn || closeBtn.contains?.(ic)))) continue;
-        return ic;
-      }
-      return null;
-    }
-
-    function containsIconOrButton(el, closeBtn) {
-      if (!isEl(el)) return false;
-      const tag = tagU(el);
-      if (tag === 'SVG' || tag === 'IMG' || tag === 'BUTTON' || ga(el, 'role') === 'button' || ga(el, 'role') === 'tab') return true;
-      if (closeBtn && (el === closeBtn || el.contains?.(closeBtn))) return true;
-      return Boolean(qs(el, 'svg, img, button, [role="button"], [role="tab"]'));
-    }
-
-    function isPureIconWrapper(el, closeBtn) {
-      if (!isEl(el) || el === closeBtn || isOwnNode(el)) return false;
-      if (closeBtn && (closeBtn.contains?.(el) || el.contains?.(closeBtn))) return false;
-      const tag = tagU(el);
-      const role = ga(el, 'role');
-      if (tag === 'SVG' || tag === 'IMG' || tag === 'BUTTON' || role === 'button' || role === 'tab') return false;
-      if (qs(el, 'button, [role="button"], [role="tab"]') || !qs(el, 'svg, img')) return false;
-      return extractTextExcluding(el, closeBtn) === '';
-    }
-
-    function inspectTabElements(tab, closeBtn) {
-      const labelCandidates = [];
-      const iconWrappers = [];
-      const walk = (parent, depth) => {
-        const kids = parent?.children || [];
-        for (let i = 0; i < kids.length; i++) {
-          const ch = kids[i];
-          if (!isEl(ch) || ch === closeBtn || isOwnNode(ch) || (closeBtn && closeBtn.contains?.(ch))) continue;
-          const tag = tagU(ch);
-          if (tag === 'SVG' || tag === 'IMG') continue;
-          if (isPureIconWrapper(ch, closeBtn)) { iconWrappers.push(ch); continue; }
-          const role = ga(ch, 'role');
-          if (tag === 'BUTTON' || role === 'button') {
-            if (role === 'tab') { if (depth < 6) walk(ch, depth + 1); continue; }
-            const btnTxt = extractTextExcluding(ch, closeBtn);
-            if (btnTxt && !CLOSE_GLYPH_RE.test(btnTxt)) {
-              if (ch.children?.length > 0 && depth < 6) walk(ch, depth + 1);
-              else if (!qs(ch, 'svg, img') && btnTxt.length > 1) labelCandidates.push({ el: ch, score: btnTxt.length * 10 - depth });
-            }
-            continue;
-          }
-          if (containsIconOrButton(ch, closeBtn)) { if (depth < 6) walk(ch, depth + 1); continue; }
-          const txt = extractTextExcluding(ch, closeBtn);
-          if (!txt) continue;
-          const hint = `${clsOf(ch)} ${ga(ch, 'data-testid') || ''}`;
-          const score = txt.length * 10 + (LABEL_HINT_RE.test(hint) ? 50 : 0) - (META_HINT_RE.test(hint) ? 80 : 0) - (ga(ch, 'aria-hidden') === 'true' ? 500 : 0) - depth;
-          labelCandidates.push({ el: ch, score });
-        }
-      };
-      walk(tab, 0);
-      let labelEl = null;
-      let bestScore = -Infinity;
-      for (let i = 0; i < labelCandidates.length; i++) {
-        if (labelCandidates[i].score > bestScore) { bestScore = labelCandidates[i].score; labelEl = labelCandidates[i].el; }
-      }
-      const metaEls = [];
-      for (let i = 0; i < labelCandidates.length; i++) if (labelCandidates[i].el !== labelEl) metaEls.push(labelCandidates[i].el);
-      return { labelEl, metaEls, iconWrappers };
-    }
-
-    function collectIconHints(tab, closeBtn) {
-      const hints = [];
-      const nodes = qa(tab, 'svg, img, [data-host-icon], [data-icon], [data-ag-vtabs-icon="1"]');
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        if (isOwnNode(n) || (closeBtn && (n === closeBtn || closeBtn.contains?.(n)))) continue;
-        for (const v of [ga(n, 'data-host-icon'), ga(n, 'data-icon'), ga(n, 'aria-label'), clsOf(n)]) {
-          if (v) hints.push(v);
-        }
-      }
-      return hints.join(' ');
-    }
-
-    function classifyFromDom(tab, closeBtn, visibleText, tabId) {
-      const effTabId = tabId || getTabId(tab, closeBtn);
-      const combined = `${ga(tab, 'data-testid') || ''} ${ga(tab, 'aria-label') || ''} ${effTabId} ${ga(tab, 'id') || ''} ${visibleText || ''}`.trim();
-      const iconHints = collectIconHints(tab, closeBtn);
-      if (CAT_BTW_RE.test(combined) || CAT_BTW_ICON_RE.test(iconHints)) return 'btw';
-      if (CAT_BROWSER_RE.test(combined) || CAT_BROWSER_ICON_RE.test(iconHints)) return 'browser';
-      if (CAT_DIFF_RE.test(combined) || CAT_DIFF_ICON_RE.test(iconHints)) return 'diff';
-      if (CAT_TERM_RE.test(combined) || CAT_TERM_ICON_RE.test(iconHints)) return 'term';
-      if (CAT_DOC_RE.test(combined) || CAT_DOC_ICON_RE.test(iconHints)) return 'doc';
-      if (CAT_PLUGIN_RE.test(combined) || CAT_PLUGIN_ICON_RE.test(iconHints)) return 'plugin';
-      return 'other';
-    }
-
     // @host-compat: detect WebContentsView browser hole on body/host/ancestors/panelBody
     function detectBrowserHole(doc, host, body) {
       return Boolean(
         ga(doc?.body, 'data-has-browser-hole') === 'true' ||
         ga(host, 'data-has-browser-hole') === 'true' ||
-        host?.closest?.('[data-has-browser-hole="true"]') ||
+        host?.closest?.(hostSel.browserHoleContainer) ||
         ga(body, 'data-has-browser-hole') === 'true' ||
-        qs(body, '[data-has-browser-hole="true"]')
+        qs(body, hostSel.browserHoleContainer)
       );
     }
 
-    // @host-compat: RC-3 detect opaque z-50 top-right host cluster inside .agy-inset-shell
-    function hasHostTopRightCluster(host, doc) {
-      if (!host) return false;
-      const shell = host.classList?.contains?.('agy-inset-shell') ? host : host.closest?.('.agy-inset-shell') || null;
-      if (!shell) return false;
-      const btns = qa(shell, TOP_INSET_CLUSTER_SEL);
-      for (let i = 0; i < btns.length; i++) {
-        const btn = btns[i];
-        if (isOwnNode(btn) || !isTreeVisible(btn, doc) || btn.closest?.('[data-side-panel-body]')) continue;
-        return true;
+    // @host-compat: RC-3 resolve z-50 top-right host cluster inside .agy-inset-shell
+    function resolveHostTopRightCluster(host, doc) {
+      const empty = { present: false, el: null, rowEls: [], count: 0 };
+      if (!host) return empty;
+      const shell = (host.matches?.(hostSel.agyInsetShell) || host.classList?.contains?.('agy-inset-shell'))
+        ? host
+        : host.closest?.(hostSel.agyInsetShell) || null;
+      if (!shell) return empty;
+      const raw = qa(shell, TOP_INSET_CLUSTER_SEL);
+      const btns = [];
+      for (let i = 0; i < raw.length; i++) {
+        const b = raw[i];
+        if (isOwnNode(b) || !isTreeVisible(b, doc) || b.closest?.(hostSel.sidePanelBody)) continue;
+        btns.push(b);
       }
-      return false;
+      if (!btns.length) return empty;
+      let common = btns[0].parentElement || null;
+      if (btns.length > 1) {
+        while (common && common !== shell) {
+          let all = true;
+          for (let i = 1; i < btns.length; i++) if (!common.contains?.(btns[i])) { all = false; break; }
+          if (all) break;
+          common = common.parentElement;
+        }
+      }
+      let clusterEl = null;
+      const rowEls = [];
+      let cur = common;
+      while (cur && cur !== shell) {
+        if (cur === host || cur.contains?.(host) || host.contains?.(cur) || qs(cur, stripOrBodySel)) break;
+        if (clusterEl) rowEls.push(clusterEl);
+        clusterEl = cur;
+        cur = cur.parentElement;
+      }
+      return { present: true, el: clusterEl, rowEls, count: btns.length };
+    }
+
+    function hasHostTopRightCluster(host, doc) {
+      return resolveHostTopRightCluster(host, doc).present;
     }
 
     function readElementBoxWidth(el) {
@@ -427,14 +327,22 @@
       return Number.isFinite(clientW) && clientW > 0 ? clientW : 0;
     }
 
+    function readElementBoxHeight(el) {
+      if (!el) return 0;
+      const rectH = Number(safe(() => el.getBoundingClientRect?.()?.height));
+      if (Number.isFinite(rectH) && rectH > 0) return rectH;
+      const clientH = Number(el.clientHeight);
+      return Number.isFinite(clientH) && clientH > 0 ? clientH : 0;
+    }
+
     // @host-compat: resolve read-only ResizeObserver clip target (.agy-sheet / [data-split-sized] parent / aux-pane-split)
     function findClipTarget(host) {
       if (!host) return null;
-      const splitParent = host.closest?.('[data-split-sized]')?.parentElement || null;
+      const splitParent = host.closest?.(hostSel.splitSized)?.parentElement || null;
       if (splitParent && splitParent !== host) return splitParent;
-      const sheet = host.closest?.('.agy-sheet') || null;
+      const sheet = host.closest?.(hostSel.agySheet) || null;
       if (sheet && sheet !== host) return sheet;
-      const auxSplit = host.closest?.('[data-testid="aux-pane-split"]') || null;
+      const auxSplit = host.closest?.(hostSel.auxPaneSplit) || null;
       return auxSplit && auxSplit !== host ? auxSplit : null;
     }
 
@@ -442,9 +350,8 @@
     function detectDockSheetYieldSqueeze(doc, win, host, measuredHostWidth) {
       const yieldOn = ga(doc?.documentElement, 'data-ag-dock-sheet-yield') === '1';
       if (!yieldOn) return { yieldOn: false, squeezed: false };
-      const sheetEl = host?.closest?.('.agy-sheet') || qs(doc, '.agy-sheet');
-      const dockEl = (sheetEl ? qs(sheetEl, '[data-testid="ag-prism-dock-host"][data-dock-layout="pinned"]') : null)
-        || qs(doc, '[data-testid="ag-prism-dock-host"][data-dock-layout="pinned"]');
+      const sheetEl = host?.closest?.(hostSel.agySheet) || qs(doc, hostSel.agySheet);
+      const dockEl = (sheetEl ? qs(sheetEl, hostSel.pinnedDockHost) : null) || qs(doc, hostSel.pinnedDockHost);
       const measuredDockW = readElementBoxWidth(dockEl);
       const dockW = measuredDockW > 0 ? measuredDockW : 420;
       const sheetW = readElementBoxWidth(sheetEl);
@@ -470,35 +377,13 @@
       return typeof w === 'number' && Number.isFinite(w) ? w : -1;
     }
 
-    function upsertOrdChip(doc, tab, ord) {
-      const existing = qa(tab, '.ag-cs-vtabs-ord');
-      let chip = existing[0] || null;
-      for (let i = 1; i < existing.length; i++) removeEl(existing[i]);
-      const txt = `#${ord}`;
-      if (!chip) {
-        chip = markOwned(doc.createElement('span'), false);
-        chip.className = 'ag-cs-vtabs-ord';
-        sa(chip, 'aria-hidden', 'true');
-        chip.textContent = txt;
-        tab.appendChild(chip);
-      } else {
-        markOwned(chip, false);
-        if (chip.textContent !== txt) chip.textContent = txt;
-        const kids = tab.children || [];
-        if (kids[kids.length - 1] !== chip) tab.appendChild(chip);
-      }
-    }
-
-    function removeOrdChips(tab) {
-      qa(tab, '.ag-cs-vtabs-ord').forEach(removeEl);
-    }
-
     function stripNodeVtabsAttrs(el, styleMutSet) {
       if (!el) return;
       if (ga(el, 'data-ag-vtabs-title') === '1') { ra(el, 'title'); ra(el, 'data-ag-vtabs-title'); }
-      if (ha(el, 'data-ag-vtabs-host') || ha(el, 'data-ag-vtabs-strip') || ha(el, 'data-ag-vtabs-top-inset')) {
+      if (ha(el, 'data-ag-vtabs-host') || ha(el, 'data-ag-vtabs-strip') || ha(el, 'data-ag-vtabs-top-inset') || ha(el, ATTR_TOP_CLUSTER) || ha(el, ATTR_TOP_CLUSTER_ROW)) {
         if (removeCssVar(el, '--ag-vtabs-w') && styleMutSet) styleMutSet.add(el);
         if (removeCssVar(el, '--ag-vtabs-top-inset') && styleMutSet) styleMutSet.add(el);
+        if (removeCssVar(el, '--ag-vtabs-hover-w') && styleMutSet) styleMutSet.add(el);
       }
       for (let i = 0; i < ALL_MARK_ATTRS.length; i++) if (ha(el, ALL_MARK_ATTRS[i])) ra(el, ALL_MARK_ATTRS[i]);
     }
@@ -510,32 +395,40 @@
       qa(doc, VTABS_SWEEP_SEL).forEach((el) => stripNodeVtabsAttrs(el, null));
     }
 
-    function buildToggleIcon(doc, collapsed) {
-      if (!doc || !isFn(doc.createElementNS)) {
-        const sp = doc.createElement('span');
-        sa(sp, 'aria-hidden', 'true');
-        return { svg: sp, arrow: null };
+    function createStyleManager(ctx) {
+      let styleEl = null;
+      function ensureStyleInjected() {
+        const doc = ctx.doc;
+        if (!doc) return;
+        const css = ctx.resolveCssText();
+        const target = doc.head || doc.documentElement || doc.body;
+        if (!target) return;
+        let el = styleEl && styleEl.isConnected !== false ? styleEl : doc.getElementById?.(STYLE_ID) || qs(doc, '#' + STYLE_ID);
+        if (!el) {
+          el = doc.createElement('style');
+          el.id = STYLE_ID;
+          ns.markOwned(el, false);
+          el.textContent = css;
+          target.appendChild(el);
+        } else {
+          ns.markOwned(el, false);
+          if (css && el.textContent !== css) el.textContent = css;
+          if (el.isConnected === false) target.appendChild(el);
+        }
+        styleEl = el;
       }
-      const mkSvg = (tag, attrs) => {
-        const n = doc.createElementNS(SVG_NS, tag);
-        for (const [k, v] of Object.entries(attrs)) sa(n, k, v);
-        return n;
-      };
-      const svg = mkSvg('svg', {
-        width: '14', height: '14', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-        'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
-      });
-      svg.appendChild(mkSvg('rect', { x: '2', y: '2.5', width: '12', height: '11', rx: '2' }));
-      svg.appendChild(mkSvg('line', { x1: '10', y1: '2.5', x2: '10', y2: '13.5' }));
-      const arrow = mkSvg('polyline', { points: collapsed ? '7.2 6.2 5.2 8 7.2 9.8' : '5.2 6.2 7.2 8 5.2 9.8' });
-      svg.appendChild(arrow);
-      return { svg, arrow };
+      function removeStyleTag() {
+        if (styleEl) { removeEl(styleEl); styleEl = null; }
+        const orphan = ctx.doc?.getElementById?.(STYLE_ID) || qs(ctx.doc, '#' + STYLE_ID);
+        if (orphan) removeEl(orphan);
+      }
+      return { ensureStyleInjected, removeStyleTag, hasStyleEl: () => Boolean(styleEl) };
     }
 
     function nodeHasSpecialSurface(node) {
       if (!isEl(node)) return false;
-      if (node.matches?.('[data-side-panel-strip], [data-has-browser-hole="true"]')) return true;
-      return Boolean(qs(node, '[data-side-panel-strip], [data-has-browser-hole="true"]'));
+      if (node.matches?.(specialSurfaceSel)) return true;
+      return Boolean(qs(node, specialSurfaceSel));
     }
 
     function isRelevantMutation(records, ownTitles, ownStyles, state) {
@@ -548,7 +441,7 @@
         if (tgt && isOwnNode(tgt)) continue;
         if (m.type === 'characterData') {
           const parentEl = isEl(tgt) ? tgt : tgt?.parentElement;
-          if (parentEl && !isOwnNode(parentEl) && ((boundStrip && boundStrip.contains?.(parentEl)) || parentEl.closest?.('[data-side-panel-strip]'))) return true;
+          if (parentEl && !isOwnNode(parentEl) && ((boundStrip && boundStrip.contains?.(parentEl)) || parentEl.closest?.(hostSel.sidePanelStrip))) return true;
           continue;
         }
         if (m.type === 'attributes') {
@@ -556,15 +449,15 @@
           if (name.startsWith('data-ag-vtabs-') || name === 'data-ag-cs-resizing') continue;
           if (name === 'title' && ownTitles?.has(tgt)) continue;
           if (name === 'style' && ownStyles?.has(tgt)) continue;
-          if (name !== 'data-has-browser-hole' && name !== 'data-has-drawer-browser-hole' && tgt?.closest?.('[data-testid="conversation-view"]')) continue;
+          if (name !== 'data-has-browser-hole' && name !== 'data-has-drawer-browser-hole' && tgt?.closest?.(hostSel.conversationView)) continue;
           return true;
         }
         if (m.type === 'childList') {
           const added = m.addedNodes ? Array.from(m.addedNodes) : [];
           const removed = m.removedNodes ? Array.from(m.removedNodes) : [];
           if (
-            tgt?.closest?.('[data-testid="conversation-view"]') &&
-            !qs(tgt, '[data-side-panel-strip]') && !qs(tgt, '[data-has-browser-hole="true"]') &&
+            tgt?.closest?.(hostSel.conversationView) &&
+            !qs(tgt, hostSel.sidePanelStrip) && !qs(tgt, hostSel.browserHoleContainer) &&
             !added.some(nodeHasSpecialSurface) && !removed.some(nodeHasSpecialSurface)
           ) continue;
           if (added.some((n) => !isOwnNode(n)) || removed.some((n) => !isOwnNode(n))) return true;
@@ -580,14 +473,13 @@
     }
 
     Object.assign(ns, {
+      isExcluded, isOrContainsAny, getBtnHint,
       isElVisible, isTreeVisible, isOwnNode, getTabId, checkExplicitTabActiveAttr, isTabActive,
       isMobileOrDrawerActive, isForbiddenHost, resolveBranchSlot, findNativeTabs, discoverSidePanel,
-      findTabListContainer, isActionSibling, stampStripTopology, extractTextExcluding,
-      detectCloseButton, hasNonCloseIcon, findTabIconTarget, containsIconOrButton,
-      isPureIconWrapper, inspectTabElements, collectIconHints, classifyFromDom, detectBrowserHole,
-      hasHostTopRightCluster, readElementBoxWidth, findClipTarget, detectDockSheetYieldSqueeze,
-      readResizeEntryWidth, upsertOrdChip, removeOrdChips, stripNodeVtabsAttrs, cleanupOrphanDom,
-      buildToggleIcon, nodeHasSpecialSurface, isRelevantMutation,
+      findTabListContainer, isActionSibling, stampStripTopology, detectBrowserHole,
+      resolveHostTopRightCluster, hasHostTopRightCluster, readElementBoxWidth, readElementBoxHeight,
+      findClipTarget, detectDockSheetYieldSqueeze, readResizeEntryWidth, stripNodeVtabsAttrs,
+      cleanupOrphanDom, createStyleManager, nodeHasSpecialSurface, isRelevantMutation,
     });
   }
 
