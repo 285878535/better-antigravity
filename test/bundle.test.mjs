@@ -1544,7 +1544,7 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     claudeMenuItem.setAttribute('data-ces-model-selected', 'false');
     claudeMenuItem.className = 'agy-overlay-item text-secondary-foreground hover:text-foreground';
 
-    // Switch committed model to Gemini 4 Hydrogen Extra -> hides crystal bar, restores native effort row, updates modelInfo to gemini/xhigh
+    // Switching to a normal model releases crystal controls and restores the native effort row.
     orchOpt.setAttribute('data-selected', 'false');
     hoverHydrogenOpt.setAttribute('data-selected', 'true');
     modelBtn.setAttribute('aria-label', 'Select model, current: Gemini 4 Hydrogen Extra');
@@ -1553,8 +1553,9 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     assert.equal(sandbox.window.__agClaudeStyle.getState().modelInfo?.brand, 'gemini');
     assert.equal(sandbox.window.__agClaudeStyle.getState().modelInfo?.tier, 'xhigh');
     assert.equal(modelPanel.hasAttribute('data-ag-cs-orch-active'), false);
-    assert.equal(orchBar.getAttribute('data-row-hidden'), 'true');
-    assert.equal(cesRow.getAttribute('data-row-hidden'), 'false');
+    assert.equal(modelPanel.querySelector('[data-testid="orchestrator-effort-bar"]'), null);
+    assert.notEqual(cesRow.getAttribute('data-row-hidden'), 'true');
+    assert.notEqual(cesRow.getAttribute('aria-hidden'), 'true');
 
     // Toggling composerRestyle keeps panel rows free of legacy glyphs
     sandbox.window.__agClaudeStyle.refreshConfig({ ...cdp.DEFAULT_CONFIG, composerRestyle: false });

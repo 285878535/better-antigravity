@@ -673,9 +673,9 @@
       if (t.classList?.contains?.('ag-cs-smooth-caret') || T(() => t.closest?.(ANIM_IGN))) return;
       const hit = (b) => !!(b && (b === t || ancOf(t, b)));
       if (!pB.some((e) => hit(e?.box)) && !hit(oE?.box)) return;
-      if (/border.*radius/i.test(pName)) { for (const e of pB) if (hit(e?.box)) e.br = -1; }
+      if (/border.*radius/i.test(pName)) { for (const e of pB) if (hit(e?.box)) e.br = -1; pD = true; }
       const wakeOk = hasLitRim() || (ptrIn() && (/transform|translate|scale/i.test(pName) || !farAll()) && canDraw());
-      rectAt = 0; pD = true; rstP();
+      rectAt = 0; rstP();
       if (wakeOk) wake();
     };
     const bindEv = (m) => {
