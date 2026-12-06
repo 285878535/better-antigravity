@@ -538,6 +538,8 @@ const HOME_STUDIO_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agHomeStudioPanel; } catch {}
   try { delete window.__agPrismHomeStorage; } catch {}
   try { delete globalThis.__agPrismHomeStorage; } catch {}
+  try { delete window.__agPrismHomeExpand; } catch {}
+  try { delete globalThis.__agPrismHomeExpand; } catch {}
   try { delete window.__agCsUsageCore; } catch {}
   try { delete globalThis.__agCsUsageCore; } catch {}
   return { ok: true, status: 'off' };

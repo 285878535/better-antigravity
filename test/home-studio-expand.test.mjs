@@ -1,0 +1,518 @@
+// Home Studio 可记忆双栏展开模式 + 300Hz GPU 动效 + 9 语与额度阵营色回归测试
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+const usageCore = require(path.join(ROOT, 'usage-core.js'));
+const homeExpand = require(path.join(ROOT, 'src', 'runtime', 'home-studio-expand.js'));
+const homeStudio = require(path.join(ROOT, 'home-studio-panel.js'));
+const cdp = require(path.join(ROOT, 'cdp.js'));
+
+function makeNode(tag, attrs = {}) {
+  const attrMap = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+  const listeners = new Map();
+  const styleProps = new Map();
+  const node = {
+    tagName: String(tag || 'div').toUpperCase(),
+    children: [],
+    parentElement: null,
+    textContent: '',
+    title: '',
+    type: '',
+    value: '',
+    disabled: false,
+    isConnected: false,
+    offsetWidth: 0,
+    style: {
+      transition: '',
+      transform: '',
+      transformOrigin: '',
+      clipPath: '',
+      willChange: '',
+      width: '',
+      height: '',
+      left: '',
+      bottom: '',
+      background: '',
+      setProperty(k, v) { styleProps.set(k, String(v)); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; },
+      removeProperty(k) { styleProps.delete(k); },
+    },
+    get className() { return attrMap.get('class') || ''; },
+    set className(v) { attrMap.set('class', String(v || '')); },
+    get id() { return attrMap.get('id') || ''; },
+    set id(v) { attrMap.set('id', String(v || '')); },
+    get firstChild() { return this.children[0] || null; },
+    get childElementCount() { return this.children.length; },
+    get nextSibling() {
+      if (!this.parentElement) return null;
+      const idx = this.parentElement.children.indexOf(this);
+      return idx >= 0 ? (this.parentElement.children[idx + 1] || null) : null;
+    },
+    get previousSibling() {
+      if (!this.parentElement) return null;
+      const idx = this.parentElement.children.indexOf(this);
+      return idx > 0 ? this.parentElement.children[idx - 1] : null;
+    },
+    setAttribute(k, v) { attrMap.set(k, String(v)); },
+    getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+    hasAttribute(k) { return attrMap.has(k); },
+    removeAttribute(k) { attrMap.delete(k); },
+    appendChild(child) {
+      if (!child) return child;
+      if (child.tagName === '#FRAGMENT') {
+        for (const sub of [...child.children]) this.appendChild(sub);
+        child.children.length = 0;
+        return child;
+      }
+      if (child.parentElement) child.parentElement.removeChild(child);
+      child.parentElement = this;
+      this.children.push(child);
+      setConnectedTree(child, this.isConnected);
+      return child;
+    },
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.parentElement) child.parentElement.removeChild(child);
+      const idx = this.children.indexOf(ref);
+      child.parentElement = this;
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.push(child);
+      setConnectedTree(child, this.isConnected);
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentElement = null;
+        setConnectedTree(child, false);
+      }
+      return child;
+    },
+    replaceChildren(...items) {
+      for (const c of [...this.children]) this.removeChild(c);
+      for (const it of items) this.appendChild(it);
+    },
+    remove() {
+      if (this.parentElement) this.parentElement.removeChild(this);
+    },
+    contains(target) {
+      let cur = target;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
+    addEventListener(ev, fn) {
+      const list = listeners.get(ev) || [];
+      list.push(fn);
+      listeners.set(ev, list);
+    },
+    click() {
+      for (const fn of listeners.get('click') || []) fn({ target: this, currentTarget: this });
+    },
+    matches(sel) {
+      const s = String(sel || '').trim();
+      if (!s) return false;
+      if (s.startsWith('#')) return this.id === s.slice(1);
+      if (s.startsWith('.')) {
+        const cls = this.className.split(/\s+/).filter(Boolean);
+        return cls.includes(s.slice(1));
+      }
+      const attrMatch = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+      if (attrMatch) {
+        const [, k, val] = attrMatch;
+        return val === undefined ? this.hasAttribute(k) : this.getAttribute(k) === val;
+      }
+      return false;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children) {
+          if (c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+  };
+  return node;
+}
+
+function setConnectedTree(node, connected) {
+  node.isConnected = !!connected;
+  for (const c of node.children || []) setConnectedTree(c, connected);
+}
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(String(k)) ? map.get(String(k)) : null),
+    setItem: (k, v) => { map.set(String(k), String(v)); },
+    removeItem: (k) => { map.delete(String(k)); },
+    dump: () => Object.fromEntries(map),
+  };
+}
+
+function createHarness({ initialStorage = {}, quotaGroups = null, lang = 'zh-CN' } = {}) {
+  const html = makeNode('html');
+  html.isConnected = true;
+  const head = makeNode('head');
+  const body = makeNode('body');
+  const home = makeNode('div', { class: 'agy-home' });
+  const greeting = makeNode('div', { 'data-testid': 'home-greeting' });
+  home.appendChild(greeting);
+  body.appendChild(home);
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    title: 'obsidian-prism',
+    activeElement: null,
+    createElement: (t) => makeNode(t),
+    createElementNS: (_ns, t) => makeNode(t),
+    createDocumentFragment: () => makeNode('#FRAGMENT'),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+  };
+  const ls = createMemoryStorage(initialStorage);
+  let quotaCalls = 0;
+
+  const sampleQuotas = quotaGroups || [
+    {
+      id: 'gemini-pro',
+      name: 'Gemini Pro',
+      models: ['gemini-3.5-pro'],
+      fiveHour: { remainingFraction: 0.82, resetAt: Date.now() + 2 * 3600000 + 18 * 60000 },
+    },
+    {
+      id: 'claude-sonnet',
+      name: 'Claude',
+      models: ['claude-4.5-sonnet'],
+      fiveHour: { remainingFraction: 0.28, resetAt: Date.now() + 95 * 60000 },
+    },
+    {
+      id: 'gemini-argon',
+      name: 'Gemini Flash (Argon)',
+      models: ['gemini-3-flash'],
+      fiveHour: { remainingFraction: 0.11, resetAt: Date.now() + 42 * 60000 },
+    },
+  ];
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLs = globalThis.localStorage;
+  const fakeWin = {
+    document: doc,
+    location: { href: 'vscode-file://vscode-app/index.html' },
+    agPulseHost: {
+      getMetrics: async () => {
+        quotaCalls += 1;
+        return { groups: sampleQuotas };
+      },
+    },
+    __agPrismUsageBridge: {
+      isOnline: () => true,
+      listSummaries: async () => ({
+        scopeKey: 'local',
+        summaries: [{ id: 'conv-1', workspace: 'obsidian-prism', stepCount: 12, lastModifiedSec: Math.floor(Date.now() / 1000) }],
+        records: [{
+          id: 'conv-1',
+          archived: false,
+          record: {
+            cascadeId: 'conv-1',
+            workspace: 'obsidian-prism',
+            calls: 128,
+            days: {
+              [usageCore.homeDayKey(new Date())]: {
+                calls: 128,
+                total: 2450000,
+                input: 1600000,
+                output: 350000,
+                cacheRead: 1380000,
+                models: { 'Gemini 4 Neon': { calls: 90, total: 1850000 }, 'Claude 4.5 Sonnet': { calls: 38, total: 600000 } },
+              },
+            },
+          },
+        }],
+      }),
+      fetchBatch: async () => ({ ok: true, records: [] }),
+    },
+  };
+
+  globalThis.document = doc;
+  globalThis.window = fakeWin;
+  globalThis.localStorage = ls;
+
+  const ctl = homeStudio.createHomeStudioPanelController({
+    usageCore,
+    isDestroyed: () => false,
+    getHomeLayout: () => 'studio',
+    getLang: () => lang,
+    uiText: () => ({}),
+    getDisplayName: () => 'Dev',
+    ensureHooks: () => ({ store: { getState: () => ({ trajectorySummaries: { summaries: {} } }) } }),
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const restore = () => {
+    ctl.dispose();
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+  };
+
+  return { ctl, doc, html, home, ls, fakeWin, restore, getQuotaCalls: () => quotaCalls };
+}
+
+test('Home Studio defaults to compact 520px view with 6 KPI cards + full 7-row heatmap and remembers expand/collapse in localStorage', async () => {
+  const h = createHarness();
+  try {
+    await h.ctl.refreshUsageRollup(true);
+    await h.ctl.refreshLiveTelemetrySnapshot(true);
+    h.ctl.renderHomePanel(true);
+
+    const seat = h.home.querySelector('.ag-cs-home-panel-seat');
+    const panel = h.home.querySelector('.ag-cs-home-panel');
+    const toggleBtn = h.home.querySelector('[data-ag-hs-expand]');
+    assert.ok(seat && panel && toggleBtn, 'panel seat, panel shell, and expand toggle must render');
+    assert.equal(seat.getAttribute('data-expanded'), null, 'must default to compact collapsed state');
+    assert.equal(panel.getAttribute('data-expanded'), null, 'panel shell must default to compact collapsed state');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+
+    const compactStats = h.home.querySelectorAll('.ag-cs-home-stat');
+    const compactHeatCells = h.home.querySelectorAll('.ag-cs-home-heat-cell');
+    const expectedHeatCells = usageCore.homeHeatGrid(new Map()).cells.length;
+    assert.equal(compactStats.length, 6, 'compact mode must preserve all 6 KPI cards');
+    assert.equal(compactHeatCells.length, expectedHeatCells, 'compact heatmap must preserve full 7-row 26-week weekday grid');
+
+    // Click expand -> 2-column editorial view + persisted in localStorage
+    toggleBtn.click();
+    assert.equal(h.ls.getItem(homeExpand.EXPAND_STORAGE_KEY), '1', 'expand preference must persist as "1"');
+    assert.equal(seat.getAttribute('data-expanded'), '1');
+    assert.equal(panel.getAttribute('data-expanded'), '1');
+    assert.equal(h.home.querySelector('[data-ag-hs-expand]').getAttribute('aria-expanded'), 'true');
+    assert.ok(h.home.querySelector('.ag-cs-hs-split'), 'expanded Overview must render two-column .ag-cs-hs-split');
+    assert.equal(h.home.querySelectorAll('.ag-cs-home-stat').length, 0, 'expanded Overview replaces 6-card grid with editorial layout');
+
+    const expandedHeatCells = h.home.querySelectorAll('.ag-cs-home-heat-cell');
+    assert.equal(expandedHeatCells.length, compactHeatCells.length, 'expanded Overview MUST preserve the exact full 7-row weekday heatmap');
+
+    // Verify camp kinds & warn thresholds on right-side 5h quota pools
+    const pools = h.home.querySelectorAll('.ag-cs-hs-pool');
+    assert.equal(pools.length, 3, 'all 3 live 5h quota pools must render');
+    assert.equal(pools[0].getAttribute('data-quota-kind'), 'gemini');
+    assert.equal(pools[0].getAttribute('data-warn'), null);
+    assert.equal(pools[1].getAttribute('data-quota-kind'), 'claude');
+    assert.equal(pools[1].getAttribute('data-warn'), '1', '28% remaining must trigger data-warn="1"');
+    assert.equal(pools[2].getAttribute('data-quota-kind'), 'gemini-argon');
+    assert.equal(pools[2].getAttribute('data-warn'), '2', '11% remaining must trigger data-warn="2"');
+
+    // Verify Inspect jumps to Quotas tab while keeping expanded mode
+    const inspectBtn = h.home.querySelector('[data-ag-hs-inspect]');
+    assert.ok(inspectBtn, 'Inspect button must render in right column footer');
+    inspectBtn.click();
+    assert.ok(h.home.querySelector('.ag-cs-quota-grid'), 'Inspect must jump to full Quotas tab');
+    assert.equal(panel.getAttribute('data-expanded'), '1', 'expanded state persists across tab switch');
+
+    // Return to Overview and collapse back
+    h.home.querySelector('[data-tab="overview"]').click();
+    h.home.querySelector('[data-ag-hs-expand]').click();
+    assert.equal(h.ls.getItem(homeExpand.EXPAND_STORAGE_KEY), '0', 'collapse preference must persist as "0"');
+    assert.equal(panel.getAttribute('data-expanded'), null);
+    assert.equal(h.home.querySelectorAll('.ag-cs-home-stat').length, 6, 'collapsing restores 6-KPI compact view cleanly');
+  } finally {
+    h.restore();
+  }
+
+  // Fresh boot restores remembered expanded state automatically
+  const h2 = createHarness({ initialStorage: { [homeExpand.EXPAND_STORAGE_KEY]: '1' } });
+  try {
+    await h2.ctl.refreshUsageRollup(true);
+    await h2.ctl.refreshLiveTelemetrySnapshot(true);
+    h2.ctl.renderHomePanel(true);
+    assert.equal(h2.home.querySelector('.ag-cs-home-panel').getAttribute('data-expanded'), '1');
+    assert.ok(h2.home.querySelector('.ag-cs-hs-split'), 'fresh boot must restore remembered expanded two-column view');
+  } finally {
+    h2.restore();
+  }
+});
+
+test('9-locale expansion dictionary is complete and strictly 0 CJK in non-CJK locales', () => {
+  const expectedLocales = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  const nonCjkLocales = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
+  const cjkRe = /[\u4e00-\u9fff\u3040-\u30ff]/;
+  for (const loc of expectedLocales) {
+    const entry = homeExpand.EXPAND_I18N[loc];
+    assert.ok(entry, `missing locale ${loc}`);
+    for (const key of ['expand', 'collapse', 'pools', 'sync', 'inspect', 'loading', 'empty']) {
+      assert.equal(typeof entry[key], 'string', `missing ${loc}.${key}`);
+      assert.ok(entry[key].trim().length > 0, `empty ${loc}.${key}`);
+      if (nonCjkLocales.includes(loc)) {
+        assert.equal(cjkRe.test(entry[key]), false, `non-CJK locale ${loc}.${key} leaked CJK: ${entry[key]}`);
+      }
+    }
+  }
+});
+
+test('animatePanelToggle obeys 0ms reduced-motion/performance/battery-saving guards and handles rapid toggle races cleanly', () => {
+  const makeAnimEnv = ({ htmlAttrs = {}, reducedMotion = false } = {}) => {
+    const html = makeNode('html', htmlAttrs);
+    const panel = makeNode('section', { class: 'ag-cs-home-panel' });
+    let expanded = false;
+    panel.getBoundingClientRect = () => (expanded ? { left: 20, top: 40, width: 768, height: 276 } : { left: 20, top: 40, width: 520, height: 292 });
+    const rafQueue = [];
+    const timerQueue = [];
+    let nextId = 1;
+    const win = {
+      matchMedia: (q) => ({ matches: reducedMotion && String(q).includes('prefers-reduced-motion') }),
+      requestAnimationFrame: (fn) => { const id = nextId++; rafQueue.push({ id, fn }); return id; },
+      cancelAnimationFrame: (id) => { const i = rafQueue.findIndex((x) => x.id === id); if (i >= 0) rafQueue.splice(i, 1); },
+      setTimeout: (fn, ms) => { const id = nextId++; timerQueue.push({ id, fn, ms }); return id; },
+      clearTimeout: (id) => { const i = timerQueue.findIndex((x) => x.id === id); if (i >= 0) timerQueue.splice(i, 1); },
+    };
+    const doc = { documentElement: html };
+    const commit = (next) => () => {
+      expanded = next;
+      panel.replaceChildren();
+      if (next) {
+        panel.setAttribute('data-expanded', '1');
+        panel.appendChild(makeNode('aside', { class: 'ag-cs-hs-side' }));
+      } else {
+        panel.removeAttribute('data-expanded');
+        panel.appendChild(makeNode('div', { class: 'ag-cs-home-stats' }));
+      }
+    };
+    const flushAll = () => {
+      for (let guard = 0; guard < 20 && (rafQueue.length || timerQueue.length); guard++) {
+        while (rafQueue.length) rafQueue.shift().fn();
+        while (timerQueue.length) timerQueue.shift().fn();
+      }
+    };
+    return { panel, doc, win, commit, rafQueue, timerQueue, flushAll, getExpanded: () => expanded };
+  };
+
+  // 1) 0ms instant switches for motion="off", perf-mode="performance", battery-saving="1", prefers-reduced-motion
+  for (const cfg of [
+    { htmlAttrs: { 'data-ag-cs-motion': 'off' } },
+    { htmlAttrs: { 'data-ag-cs-perf-mode': 'performance' } },
+    { htmlAttrs: { 'data-ag-cs-battery-saving': '1' } },
+    { htmlAttrs: {}, reducedMotion: true },
+  ]) {
+    const env = makeAnimEnv(cfg);
+    const res = homeExpand.animatePanelToggle(env.panel, true, env.commit(true), env.doc, env.win);
+    assert.equal(res.animated, false);
+    assert.equal(res.durationMs, 0);
+    assert.equal(env.rafQueue.length, 0);
+    assert.equal(env.timerQueue.length, 0);
+    assert.equal(env.panel.getAttribute('data-expanded'), '1');
+    assert.equal(env.panel.style.transform, '');
+    assert.equal(env.panel.style.clipPath, '');
+  }
+
+  // 2) ignore-rm="1" overrides prefers-reduced-motion and animates smoothly
+  {
+    const env = makeAnimEnv({ htmlAttrs: { 'data-ag-cs-ignore-rm': '1' }, reducedMotion: true });
+    const res = homeExpand.animatePanelToggle(env.panel, true, env.commit(true), env.doc, env.win);
+    assert.equal(res.animated, true);
+    assert.ok(res.durationMs > 0);
+    assert.equal(env.panel.getAttribute('data-ag-hs-anim'), 'expand');
+    env.flushAll();
+    assert.equal(env.panel.getAttribute('data-ag-hs-anim'), null);
+    assert.equal(env.panel.style.transform, '');
+    assert.equal(env.panel.style.clipPath, '');
+    assert.equal(env.panel.style.willChange, '');
+  }
+
+  // 3) Rapid 6-click stress test never leaves stale inline transforms, clipPath, or stuck state
+  {
+    const env = makeAnimEnv();
+    for (const next of [true, false, true, false, true, false]) {
+      homeExpand.animatePanelToggle(env.panel, next, env.commit(next), env.doc, env.win);
+      if (env.rafQueue.length) env.rafQueue.shift().fn();
+    }
+    env.flushAll();
+    assert.equal(env.getExpanded(), false, 'final rapid toggle state must match last click (collapsed)');
+    assert.equal(env.panel.getAttribute('data-expanded'), null);
+    assert.equal(env.panel.getAttribute('data-ag-hs-anim'), null);
+    assert.equal(env.panel.style.transform, '');
+    assert.equal(env.panel.style.clipPath, '');
+    assert.equal(env.panel.style.transition, '');
+    assert.equal(env.panel.style.willChange, '');
+  }
+});
+
+test('CSS hygiene, narrow-viewport stacking, light theme rules, and Ch12 bundle mount/teardown parity', () => {
+  const expandRaw = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'home-studio-expand.js'));
+  assert.equal(expandRaw[0] === 0xef && expandRaw[1] === 0xbb && expandRaw[2] === 0xbf, false, '0 UTF-8 BOM');
+  const expandText = expandRaw.toString('utf8');
+  assert.equal(expandText.includes('\r\n'), false, 'LF only');
+  assert.equal(expandText.includes('innerHTML'), false, '0 innerHTML');
+  assert.equal(expandText.includes(':has('), false, '0 :has(');
+  assert.equal(expandText.includes('steps('), false, '0 steps()');
+  assert.equal(/Noto Serif SC/i.test(expandText), false, 'must not introduce Noto Serif SC');
+
+  const css = homeExpand.EXPAND_CSS;
+  assert.ok(css.includes('[data-quota-kind="gemini"]'), 'gemini camp color rule');
+  assert.ok(css.includes('[data-quota-kind="claude"]'), 'claude camp color rule');
+  assert.ok(css.includes('[data-quota-kind="gemini-argon"]'), 'gemini-argon camp color rule');
+  assert.ok(css.includes('[data-warn="1"]') && css.includes('[data-warn="2"]'), 'warning threshold rules');
+  assert.ok(css.includes('max-width:680px') && css.includes('grid-template-columns:1fr'), 'narrow viewport graceful stack');
+  assert.ok(css.includes('data-ag-cs-theme="light"'), 'light theme rules present');
+  assert.ok(
+    css.includes(':where(html[data-ag-cs-theme="light"],') &&
+      css.indexOf(':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool[data-quota-kind="gemini-argon"]') <
+        css.indexOf('.ag-cs-hs-pool[data-warn="1"] .ag-cs-hs-fill'),
+    'light theme camp rules must use zero-specificity :where() and precede data-warn overrides so warn bars always win in light mode'
+  );
+  assert.ok(css.includes('.ag-cs-hs-cache-lbl{font-size:11px;'), 'Cache Hit Rate label uses small unified typography');
+
+  // Ch12 compiled bundle mounts __agPrismHomeExpand and teardown clears it cleanly
+  const expr = cdp.buildHomeStudioChannelExpression({ homeLayout: 'studio' });
+  const ctx = {
+    setTimeout,
+    clearTimeout,
+    document: {
+      documentElement: { removeAttribute() {} },
+      getElementById: () => null,
+      querySelectorAll: () => [],
+    },
+    location: { href: 'vscode-file://vscode-app/index.html' },
+    console,
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  ctx.top = ctx;
+
+  const mounted = vm.runInNewContext(expr, ctx);
+  assert.equal(mounted.ok, true);
+  assert.equal(mounted.status, 'mounted');
+  assert.equal(typeof ctx.__agPrismHomeExpand?.renderExpandedOverview, 'function');
+  assert.equal(typeof ctx.__agPrismHomeExpand?.animatePanelToggle, 'function');
+
+  const teardown = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs')).HOME_STUDIO_REMOVE_EXPRESSION;
+  vm.runInNewContext(teardown, ctx);
+  assert.equal(ctx.__agPrismHomeExpand, undefined, 'HOME_STUDIO_REMOVE_EXPRESSION must clean __agPrismHomeExpand');
+});
