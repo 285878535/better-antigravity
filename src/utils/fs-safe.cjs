@@ -94,6 +94,9 @@ function writeFileAtomicNoSymlinkSync(filePath, data, opts = null) {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       throw new Error(`Refusing symbolic link directory: ${dir}`);
     }
+    if (isSymlinkPathSync(resolved)) {
+      throw new Error(`Refusing symbolic link path: ${resolved}`);
+    }
   }
 
   if (checkExistingRegular && fs.existsSync(resolved)) {
@@ -141,24 +144,15 @@ function writeFileAtomicNoSymlinkSync(filePath, data, opts = null) {
         if (!IS_WIN || !['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(err && err.code)) {
           throw err;
         }
+        if (attempt < 2) {
+          try {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt === 0 ? 15 : 40);
+          } catch {}
+        }
       }
     }
-    if (!renamed) {
-      if (IS_WIN && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr && lastErr.code)) {
-        if (isSymlinkPathSync(dir) || isSymlinkPathSync(resolved)) {
-          throw new Error(`Refusing symbolic link path: ${resolved}`);
-        }
-        if (checkExistingRegular && fs.existsSync(resolved)) {
-          assertSafeRegularFileSync(resolved, maxBytes);
-        }
-        fs.copyFileSync(tmpPath, resolved);
-        try {
-          fs.unlinkSync(tmpPath);
-        } catch {}
-      } else {
-        throw lastErr;
-      }
-    }
+    // Never copy over a live target: copyFile can truncate it before failing.
+    if (!renamed) throw lastErr;
     try {
       fs.chmodSync(resolved, mode);
     } catch {}
