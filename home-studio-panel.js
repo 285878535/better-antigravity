@@ -8,7 +8,7 @@
   const toNum = (v) => { const t = typeof v, n = t === 'number' || t === 'bigint' || t === 'string' ? Number(v) : 0; return isFin(n) ? n : 0; };
   const markNoTr = (e) => { if (e?.setAttribute) for (const s of 'translate=no,data-no-translate=true,data-ag-localization-skip=true,data-agy-no-translate=true,data-antigravity-zh-skip=1,data-ag-no-i18n='.split(',')) { const p = s.split('='); e.setAttribute(p[0], p[1]); } return e; };
 
-  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d);}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l);}.ag-cs-home-head-left{min-width:0}.ag-cs-home-tabs,.ag-cs-home-ranges{display:flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--_k1);border:1px solid var(--_kb);box-shadow:var(--_kw)}.ag-cs-home-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}@media (max-width:540px){.ag-cs-home-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}.ag-cs-home-stat-label{color:var(--muted-foreground);font-size:10.5px;font-weight:500;line-height:15px;letter-spacing:.02em;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ag-cs-home-fun{color:var(--secondary-foreground);font-size:12px;line-height:16px}.ag-cs-home-chart-plot{position:relative;height:152px;margin-left:var(--_ax);border-bottom:1px solid var(--_kd)}.ag-cs-home-chart-tick{position:absolute;left:calc(-1 * var(--_ax));width:calc(var(--_ax) - 6px);transform:translateY(50%);color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:10.5px;line-height:14px;text-align:right;font-variant-numeric:tabular-nums}.ag-cs-home-chart-bars{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;gap:2px}.ag-cs-home-chart-col{display:flex;flex:1;flex-direction:column;justify-content:flex-end;min-width:0;border-radius:2px 2px 0 0;overflow:hidden;opacity:.74;transition:opacity .12s ease;transform-origin:50% 100%;animation:ag-b-gr .26s cubic-bezier(.22,1,.36,1) both;&:hover{opacity:1}}@keyframes ag-b-gr{0%{transform:scaleY(0)}to{transform:scaleY(1)}}.ag-cs-home-chart-axis{position:relative;height:14px;margin-left:var(--_ax)}.ag-cs-home-chart-label{position:absolute;top:0;color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:10.5px;line-height:14px;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-model-name{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--foreground);font-size:12.5px;font-weight:500;line-height:18px;white-space:nowrap;text-overflow:ellipsis}.ag-cs-home-model-split{margin-left:auto;color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:11px;line-height:18px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-model-share{flex:none;width:46px;color:var(--foreground);font-family:var(--ag-cs-mono-stack);font-size:11.5px;font-weight:600;line-height:18px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-models-more{align-self:flex-start;padding:4px 4px 0}.ag-cs-home-models-more:hover{color:var(--foreground)}.ag-cs-quota-wrap{gap:10px;margin-top:4px;position:relative;z-index:1}.ag-cs-quota-toolbar,.ag-cs-quota-card-head,.ag-cs-quota-win-row{display:flex;align-items:center;justify-content:space-between;gap:6px}.ag-cs-quota-toolbar{font-size:11px;color:var(--muted-foreground)}.ag-cs-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.ag-cs-quota-name,.ag-cs-quota-pace,.ag-cs-quota-win-val{font-weight:600}.ag-cs-quota-name{font-size:12px;letter-spacing:-.01em;color:var(--foreground)}.ag-cs-quota-pace{padding:1.5px 7px;font-size:10px;border:1px solid var(--_kb);color:var(--muted-foreground);background:color-mix(in srgb,currentColor 7%,#0000);box-shadow:var(--_sp);&[data-pace="ok"]{color:var(--ag-cs-accent);border-color:color-mix(in srgb,currentColor 24%,var(--_kb))}&[data-pace="tight"]{color:#FBBF24;border-color:#F59E0B47}&[data-pace="low"]{color:#F87171;border-color:#EF44444D}}.ag-cs-quota-win{gap:4px}.ag-cs-quota-win-row{align-items:baseline;font-size:11px}.ag-cs-quota-win-lbl{color:var(--muted-foreground);font-size:10.5px}.ag-cs-quota-win-val{color:var(--foreground);font-family:var(--ag-cs-mono-stack);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}.ag-cs-quota-bar{position:relative;height:5px;background:var(--_k1);box-shadow:var(--_kw);overflow:hidden}.ag-cs-qbar-solid{position:absolute;inset:0 auto 0 0;color:var(--ag-cs-accent);background:linear-gradient(90deg,currentColor,color-mix(in srgb,currentColor 72%,#FFF))}.ag-cs-quota-win[data-warn="1"] .ag-cs-qbar-solid{background:linear-gradient(90deg,#D97706,#FBBF24)}.ag-cs-quota-win[data-warn="2"] .ag-cs-qbar-solid{background:linear-gradient(90deg,#DC2626,#F87171)}';
+  const STUDIO_EXTRA_CSS = '.ag-cs-home-panel' + '-body{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;flex:auto;min-height:0;padding:14px;overflow:hidden auto}.' + 'ag-cs-home-panel' + '-head{flex-wrap:wrap;row-gap:8px}.ag-cs-home-tab,.ag-cs-home-range{white-space:nowrap}.ag-cs-home-ws-select{color-scheme:inherit}.ag-cs-home-ws-select option{background:var(--card,#141418);color:var(--foreground,#F2F2F5);}.agy-home{--_a:var(--ag-cs-accent);--_b:1px solid var(--_kb)}.ag-cs-hs-tg,.ag-cs-home-local-note{font-size:11px}.ag-cs-hs-tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--_b);border-radius:6px;background:var(--_tb);color:var(--foreground);font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;&:hover{background:var(--ag-cs-hover-wash)}&[aria-pressed="true"]{color:var(--_a);border-color:color-mix(in srgb,currentColor 32%,#0000);background:color-mix(in srgb,currentColor 11%,#0000)}& svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}}:is(.ag-cs-home-ws-select,.ag-cs-hs-tg,.ag-cs-quota-refresh):focus-visible{outline:2px solid var(--_a);outline-offset:1px}.ag-cs-home-local-note{line-height:1.4;color:var(--muted-foreground);opacity:.86;padding-top:8px;border-top:var(--_b)}html :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-d);}:is(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) :is(.ag-cs-home-chart-seg,.ag-cs-home-model-swatch)[data-ag-mc]{background-color:var(--_mc-l);}.ag-cs-home-head-left{min-width:0}.ag-cs-home-tabs,.ag-cs-home-ranges{display:flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--_k1);border:1px solid var(--_kb);box-shadow:var(--_kw)}.ag-cs-home-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}@media (max-width:540px){.ag-cs-home-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}.ag-cs-home-stat-label{color:var(--muted-foreground);font-size:10.5px;font-weight:500;line-height:15px;letter-spacing:.02em;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ag-cs-home-fun{color:var(--secondary-foreground);font-size:12px;line-height:16px}.ag-cs-home-chart-plot{position:relative;height:152px;margin-left:var(--_ax);border-bottom:1px solid var(--_kd)}.ag-cs-home-chart-tick{position:absolute;left:calc(-1 * var(--_ax));width:calc(var(--_ax) - 6px);transform:translateY(50%);color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:10.5px;line-height:14px;text-align:right;font-variant-numeric:tabular-nums}.ag-cs-home-chart-bars{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;gap:2px}.ag-cs-home-chart-col{display:flex;flex:1;flex-direction:column;justify-content:flex-end;min-width:0;border-radius:2px 2px 0 0;overflow:hidden;opacity:.74;transition:opacity .12s ease;transform-origin:50% 100%;animation:ag-b-gr .26s cubic-bezier(.22,1,.36,1) both;&:hover{opacity:1}}@keyframes ag-b-gr{0%{transform:scaleY(0)}to{transform:scaleY(1)}}.ag-cs-home-chart-axis{position:relative;height:14px;margin-left:var(--_ax)}.ag-cs-home-chart-label{position:absolute;top:0;color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:10.5px;line-height:14px;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-model-name{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--foreground);font-size:12.5px;font-weight:500;line-height:18px;white-space:nowrap;text-overflow:ellipsis}.ag-cs-home-model-split{margin-left:auto;color:var(--muted-foreground);font-family:var(--ag-cs-mono-stack);font-size:11px;line-height:18px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-model-share{flex:none;width:46px;color:var(--foreground);font-family:var(--ag-cs-mono-stack);font-size:11.5px;font-weight:600;line-height:18px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.ag-cs-home-models-more{align-self:flex-start;padding:4px 4px 0}.ag-cs-home-models-more:hover{color:var(--foreground)}';
 
   const pH = (s) => s.split(' ').map((p) => p.split('/').map((x) => '#' + x));
   const [P_GM, P_CL, P_GP, P_DS, P_OV] = '4F8BFF/2563EB 22D3EE/0891B2 818CF8/4F46E5 2DD4BF/0D9488 93C5FD/1E40AF|F59E0B/D97706 FB7185/E11D48 F97316/C2410C FBBF24/B45309 F43F5E/BE123C|34D399/059669 A3E635/65A30D 4ADE80/16A34A 5EEAD4/0F766E|A78BFA/7C3AED E879F9/C026D3 C084FC/9333EA F472B6/DB2777|38BDF8/0284C7 EC4899/BE185D 84CC16/4D7C0F FB923C/EA580C C4B5FD/6D28D9 FACC15/CA8A04 14B8A6/115E59 94A3B8/475569'.split('|').map(pH);
@@ -102,15 +102,17 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
   const sT = (f, m) => G.setTimeout(f, m), cT = (t) => G.clearTimeout(t);
   const hasRealUsage = (r) => hasTok(r, 1), hasPersistedTokens = (r) => hasTok(r), sleep = (ms) => new Promise((r) => sT(r, ms));
   const getDoc = () => (typeof document < 'u' ? document : null), getWin = () => (typeof window < 'u' ? window : G);
-  const getStoreApi = () => G.__agPrismHomeStorage || (typeof require === 'function' ? (() => { try { return require('./src/runtime/home-studio-storage.js'); } catch { return null; } })() : null);
+  const loadRuntimeMod = (key, relPath) => G[key] || (typeof require === 'function' ? (() => { try { return require(relPath); } catch { return null; } })() : null);
+  const getStoreApi = () => loadRuntimeMod('__agPrismHomeStorage', './src/runtime/home-studio-storage.js');
+  const getExpandApi = () => loadRuntimeMod('__agPrismHomeExpand', './src/runtime/home-studio-expand.js');
 
   const createHomeStudioPanelController = (cfg) => {
     const { usageCore, storageUsageCacheKey = 'ag-prism:trajRollup.v1', waitTickMs = 120, getHomeLayout, getLang, uiText, getDisplayName, ensureHooks, canMountRealCanvas, setAttrIfChanged, runGuardedMut } = cfg;
     const scOpt = cfg.scopeKey || '', isHostDead = cfg.isDestroyed;
     let disposed = false;
-    const isDestroyed = () => disposed || !!isHostDead?.(), usageRecords = new Map(), replacedGreetings = new Map(), stApi = getStoreApi();
+    const isDestroyed = () => disposed || !!isHostDead?.(), usageRecords = new Map(), replacedGreetings = new Map(), stApi = getStoreApi(), expApi = getExpandApi();
     const isColdRec = (id, r) => (stApi ? stApi.isColdId(id, r) : !!r?._cold);
-    let usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false;
+    let usageLoading = false, usageHasData = false, modelsExpanded = false, wasHero = false, localSaveBlocked = false, isExpanded = false;
     let lastUsageFetchAt = 0, lastQuotaFetchAt = 0, lastQuotaFailAt = 0, lastQuotaTabTriggerAt = 0, lastManualRefreshAt = 0, lastOfflineWaitAt = 0, quotaEpoch = 0, quotaBindingSeq = 0, usageDataEpoch = 0, deferredUsageTimer = 0, heatTipRaf = 0;
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
     let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local';
@@ -159,6 +161,8 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
 
     const getLs = () => typeof localStorage < 'u' && localStorage;
     try { if (getLs()?.getItem(scopePrefKey) === 'active') includeArchived = false; } catch {}
+    isExpanded = !!expApi?.readExpandedPref?.(getLs());
+    const needsQuotaUi = () => activeTab === 'quotas' || (activeTab === 'overview' && isExpanded);
     const cacheStore = stApi?.createScopeCacheStore?.(
       usageRecords, scopeStorageKey, fixRec, hasRealUsage, isDestroyed,
       () => { usageHasData = true; usageDataEpoch += 1; cachedAggKey = ''; if (panelEl?.isConnected) renderHomePanel(); }
@@ -256,11 +260,11 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           gen = chk(snap?.[qk]);
           if (hasUsableQuotas(snap)) { liveQuotaSnap = snap; lastQuotaFetchAt = Date.now(); lastQuotaFailAt = 0; quotaEpoch++; ok = 1; }
         } catch {}
-        finally { if (gen === qGen) { if (!ok) lastQuotaFailAt = Date.now(); quotaPending = null; if (!isDestroyed() && activeTab === 'quotas') renderHomePanel(); } }
+        finally { if (gen === qGen) { if (!ok) lastQuotaFailAt = Date.now(); quotaPending = null; if (!isDestroyed() && needsQuotaUi()) renderHomePanel(); } }
         return liveQuotaSnap;
       })();
       quotaPending = p;
-      if (activeTab === 'quotas') renderHomePanel();
+      if (needsQuotaUi()) renderHomePanel();
       return p;
     };
 
@@ -481,32 +485,30 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       if (isFn(G.requestAnimationFrame)) heatTipRaf ||= G.requestAnimationFrame(flushHeatTip);
       else flushHeatTip();
     };
-    const parkPanelSeat = () => { hideHeatTip(); panelSeat?.parentElement?.removeChild(panelSeat); };
+    const parkPanelSeat = () => { hideHeatTip(); expApi?.cancelPanelAnim?.(panelEl, getWin()); panelSeat?.parentElement?.removeChild(panelSeat); };
     const unmountPanelSeat = () => { if (deferredUsageTimer) deferredUsageTimer = (cT(deferredUsageTimer), 0); parkPanelSeat(); panelSeat = panelEl = panelBody = heatTipEl = null; lastPanelRenderKey = ''; };
     const ensurePanelSeat = () => {
       if (getHomeLayout() !== 'studio') { unmountPanelSeat(); return null; }
-      const d = getDoc(), st = d?.head && d.getElementById(STUDIO_STYLE_ID);
-      if (d?.head && (!st || st.textContent !== STUDIO_EXTRA_CSS)) runGuardedMut(() => { if (st) st.textContent = STUDIO_EXTRA_CSS; else { const s = mk('style', '', STUDIO_EXTRA_CSS, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; ap(d.head, s); } });
+      const d = getDoc(), st = d?.head && d.getElementById(STUDIO_STYLE_ID), css = STUDIO_EXTRA_CSS + (expApi?.EXPAND_CSS || '');
+      if (d?.head && (!st || st.textContent !== css)) runGuardedMut(() => { if (st) st.textContent = css; else { const s = mk('style', '', css, { 'data-ag-owned': '1' }); s.id = STUDIO_STYLE_ID; ap(d.head, s); } });
       const home = d?.querySelector('.agy-home');
       if (!home) { parkPanelSeat(); return null; }
       const greeting = home.querySelector('[data-testid="home-greeting"]');
       if (!greeting?.parentElement) return null;
       if (!panelBody) { panelSeat = markNoTr(dv(HC + 'panel-seat', { 'data-ag-owned': '1' })); panelEl = mk('section', HC + 'panel'); panelBody = dv(HC + 'panel-body'); ap(panelSeat, panelEl); }
+      expApi?.syncExpandedAttrs?.(panelSeat, panelEl, isExpanded);
       if (panelBody.parentElement !== panelEl) ap(panelEl, panelBody);
       if (!panelSeat.isConnected || panelSeat.parentElement !== greeting.parentElement || panelSeat.previousSibling !== greeting) greeting.parentElement.insertBefore(panelSeat, greeting.nextSibling);
       return panelBody;
     };
 
     const dAct = (k, v, on) => (on ? { [k]: v, 'data-active': '' } : { [k]: v });
+    const syncQuotaNow = () => { const now = Date.now(); if (quotaPending || inCooldown(lastManualRefreshAt, 5000, now)) return; lastManualRefreshAt = lastQuotaTabTriggerAt = now; void refreshLiveTelemetrySnapshot(true); };
+    const warmQuotaSnap = () => { if (!liveQuotaSnap && !inCooldown(lastQuotaTabTriggerAt, 20000)) { lastQuotaTabTriggerAt = Date.now(); void refreshLiveTelemetrySnapshot(false, { quotaRefresh: true, ignoreFailCooldown: true }); } };
 
     const renderQuotasView = (panel, lang, ui) => {
       const fmtTok = usageCore.formatCompactTokens, qWin = usageCore.quotaWindows, wrap = dv(QC + 'wrap');
-      const refreshBtn = bt(QC + 'refresh', quotaPending ? ui.thinkingEllipsis || 'Loading…' : ui.refreshBtnTitle || 'Refresh', () => {
-        const now = Date.now();
-        if (quotaPending || inCooldown(lastManualRefreshAt, 5000, now)) return;
-        lastManualRefreshAt = lastQuotaTabTriggerAt = now;
-        void refreshLiveTelemetrySnapshot(true);
-      });
+      const refreshBtn = bt(QC + 'refresh', quotaPending ? ui.thinkingEllipsis || 'Loading…' : ui.refreshBtnTitle || 'Refresh', syncQuotaNow);
       refreshBtn.disabled = !!quotaPending;
       ap(wrap, ap(dv(QC + 'toolbar'), sp('', ui.quotaPoolsTitle || 'Model Quota Pools Remaining'), refreshBtn));
       const groups = (liveQuotaSnap?.groups || []).filter((g) => g && (!qWin || qWin(g).length > 0));
@@ -550,13 +552,13 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       const data = cachedAggData, dm = data.model || '—', wsList = Array.isArray(data.workspaces) ? data.workspaces : [];
       if (activeWorkspace !== 'all' && wsList.length && !wsList.some((w) => w.id === activeWorkspace)) { activeWorkspace = 'all'; return renderHomePanel(true); }
       const isQuotasTab = activeTab === 'quotas', arch = toNum(data.archivedSessions), hasArch = !!(data.hasArchived || arch > 0);
-      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? `${+!!quotaPending}:${quotaEpoch}` : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, dm].join('|');
+      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +isExpanded, +skeleton, needsQuotaUi() ? `${+!!quotaPending}:${quotaEpoch}` : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, dm].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
       const d = getDoc(), ae = d?.activeElement;
       let focusSel = '';
-      if (ae && panel.contains?.(ae)) for (const a of ['data-ag-scope-toggle', 'data-tab', 'data-range', 'data-ag-cs-ws-filter']) { const v = ae.getAttribute?.(a); if (v != null) { focusSel = a === 'data-ag-scope-toggle' ? `[${a}]` : `[${a}="${v}"]`; break; } }
+      if (ae && panel.contains?.(ae)) for (const a of ['data-ag-hs-expand', 'data-ag-scope-toggle', 'data-tab', 'data-range', 'data-ag-cs-ws-filter']) { const v = ae.getAttribute?.(a); if (v != null) { focusSel = a.startsWith('data-ag-') && a !== 'data-ag-cs-ws-filter' ? `[${a}]` : `[${a}="${v}"]`; break; } }
 
       const clrEl = (e) => { const u = G.__agPrismSvgUtil; if (u) u.mount(e); else if (e.replaceChildren) e.replaceChildren(); else for (let c; (c = e.firstChild || e.children?.[0]); ) e.removeChild ? e.removeChild(c) : (e.children.length = 0); };
       runGuardedMut(() => { clrEl(panel);
@@ -565,7 +567,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
         for (const [id, k, fbT] of [['overview', 'tabOverview', 'Overview'], ['models', 'tabModels', 'Models'], ['quotas', 'tabQuotas', 'Quotas']]) {
           ap(tabs, bt(HC + 'tab', ui[k] || fbT, () => {
             activeTab = id;
-            if (id === 'quotas' && !liveQuotaSnap && !inCooldown(lastQuotaTabTriggerAt, 20000)) { lastQuotaTabTriggerAt = Date.now(); void refreshLiveTelemetrySnapshot(false, { quotaRefresh: true, ignoreFailCooldown: true }); }
+            if (id === 'quotas') warmQuotaSnap();
             renderHomePanel();
           }, dAct('data-tab', id, activeTab === id)));
         }
@@ -595,20 +597,46 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           for (const r of usageCore.HOME_RANGES) ap(ranges, bt(HC + 'range', usageCore.homeRangeLabel?.(r, lang) || r.labelEn, () => { activeRange = r.id; renderHomePanel(); }, dAct('data-range', r.id, activeRange === r.id)));
           ap(headRight, ranges);
         }
+        if (expApi) {
+          ap(headRight, expApi.createExpandToggleButton(d, isExpanded, lang, () => {
+            isExpanded = !isExpanded;
+            expApi.writeExpandedPref(getLs(), isExpanded);
+            if (isExpanded) warmQuotaSnap();
+            expApi.animatePanelToggle(panelEl, isExpanded, () => { expApi.syncExpandedAttrs(panelSeat, panelEl, isExpanded); renderHomePanel(true); }, d, getWin());
+          }));
+        }
         ap(panel, ap(dv(HC + 'panel-head'), headLeft, headRight));
         if (isQuotasTab) return renderQuotasView(panel, lang, ui);
 
         const makeLocalNote = () => dv(HC + 'local-note', scL[5], { 'data-local-scope-note': '1' });
         const ac = fmtCnt(toNum(data.activeSessions)), ar = fmtCnt(arch), arSplit = arch > 0 ? `${scL[2]} ${ac} · ${scL[3]} ${ar}` : '', sS = arSplit || (!includeArchived ? scL[1] : ''), stC = HC + 'stat', skA = skeleton ? { 'data-skeleton': '' } : null, fmt = usageCore.homeShortDateFormat(lang);
         if (activeTab === 'overview') {
-          const stats = dv(stC + 's'), cacheVal = isFin(data.cacheHitRate) ? usageCore.fmtPct(data.cacheHitRate * 100, 1) : '—';
+          const cacheVal = isFin(data.cacheHitRate) ? usageCore.fmtPct(data.cacheHitRate * 100, 1) : '—';
           const cacheTitle = isFin(data.cacheHitRate) ? `${ui.cacheRead || 'Cache'}: ${fmtTok(data.cacheReadTokens || 0)} / ${fmtTok(data.totalInput || 0)}${data.peakHour ? ` · ${data.peakHour}` : ''}` : data.peakHour || '—';
           const subTok = toNum(data.subagentTokens), subSes = toNum(data.subagentSessions), subPct = data.tokens > 0 && subTok > 0 ? Math.round((subTok / data.tokens) * 100) : 0;
           const uL = 'subagentsUnit,tokenUnit,swarmBadge'.split(',').map((k, i) => ui[k] || fb[i]);
           const swarmSub = subTok > 0 ? (isFn(ui.swarmSplitSub) ? ui.swarmSplitSub(100 - subPct, subPct) : `Main ${100 - subPct}% · ${uL[2]} ${subPct}%`) : '';
           const sT = `${data.sessions}${subSes > 0 ? ` + ${subSes} ${uL[0]}` : ''}${arSplit ? ` (${arSplit})` : ''}`;
           const sTip = arch > 0 && scL[6] ? `${sT} · ${scL[6]}` : sT;
-
+          const heat = dv(HC + 'heat', { ...skA, 'data-local-only': '1', 'aria-label': scL[5] }), heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
+          for (const c of data.grid.cells) {
+            const lv = c.level, tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}`;
+            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
+          }
+          if (heatFrag !== heat) ap(heat, heatFrag);
+          ap(heat, heatTipEl = markNoTr(sp(HC + 'heat-hint', { 'aria-hidden': 'true' })));
+          heat.addEventListener('mouseover', (ev) => { const t = ev.target?.closest?.('.' + HC + 'heat-cell'); if (t) showHeatTip(t, heat); });
+          heat.addEventListener('mouseleave', hideHeatTip);
+          if (isExpanded && expApi) {
+            const mSpec = dm && dm !== '—' ? resolveHomeModelColours([dm], modelColours([dm]))[dm] : null;
+            expApi.renderExpandedOverview({
+              panel, doc: d, data, heat, lang, ui, scL, uL, skeleton, liveQuotaSnap, quotaPending, usageCore, cacheVal, cacheTitle, sTip, swarmSub, dm, modelSpec: mSpec, fmtTok, fmtCnt,
+              onSyncQuota: syncQuotaNow,
+              onInspectQuotas: () => { activeTab = 'quotas'; warmQuotaSnap(); renderHomePanel(); },
+            });
+            return;
+          }
+          const stats = dv(stC + 's');
           for (const [k, lb, vt, tt, stx] of [
             ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sTip, sS],
             ['calls', ui.kpiCalls || 'Messages', fmtCnt(data.calls), data.calls],
@@ -621,18 +649,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
             if (!skeleton) { val.title = tt; if (sEl) sEl.title = tt; }
             ap(stats, ap(cell, sp(stC + '-label', lb), val, sEl));
           }
-          ap(panel, stats);
-
-          const heat = dv(HC + 'heat', { ...skA, 'data-local-only': '1', 'aria-label': scL[5] }), heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
-          for (const c of data.grid.cells) {
-            const lv = c.level, tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}`;
-            ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
-          }
-          if (heatFrag !== heat) ap(heat, heatFrag);
-          ap(heat, heatTipEl = markNoTr(sp(HC + 'heat-hint', { 'aria-hidden': 'true' })));
-          heat.addEventListener('mouseover', (ev) => { const t = ev.target?.closest?.('.' + HC + 'heat-cell'); if (t) showHeatTip(t, heat); });
-          heat.addEventListener('mouseleave', hideHeatTip);
-          ap(panel, heat, data.funBook ? sp(HC + 'fun', data.funBook) : null, makeLocalNote());
+          ap(panel, stats, heat, data.funBook ? sp(HC + 'fun', data.funBook) : null, makeLocalNote());
         } else {
           const models = data.models || [], emptyMsg = ui.noModelUsage || 'No model usage data yet';
           if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), makeLocalNote());
