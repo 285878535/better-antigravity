@@ -521,8 +521,6 @@
       setDocTrack(true);
       isSynthetic = true;
       try {
-        const ME = win?.MouseEvent || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
-        if (isFn(ME) && isFn(panel.dispatchEvent)) panel.dispatchEvent(new ME('mousemove', { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
         fireUsageEvents(
           win,
           trig,
