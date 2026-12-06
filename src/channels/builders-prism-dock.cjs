@@ -303,11 +303,11 @@ function extractCompactI18nData(i18nEntries) {
           const flat = [sortedKeys.join('|'), ...langs.map((l) => [l, ...idxOrder.map((i) => rows[l][i])].join('|'))].join('\n');
           return { flat, fallback: '' };
         }
-        const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+        const json = serializeJsonForEval({ k: keys, r: rows });
         const packed = packI18nTextExpr(json);
         return {
           flat: '',
-          fallback: `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`,
+          fallback: '(()=>{const d=JSON.parse(__PACKED__),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()'.replace('__PACKED__', () => packed),
         };
       }
     }
@@ -324,13 +324,14 @@ function extractCompactI18nData(i18nEntries) {
 function buildI18nUnpackCode(packedExprVar, packedExprInline, hasGW) {
   const srcExpr = packedExprVar || packedExprInline;
   const gwDecl = hasGW ? '' : ',g=typeof globalThis!="undefined"?globalThis:window,w=typeof window!="undefined"?window:g';
-  return `let l=${srcExpr}.split("\\n"),k=l[0].split("|")${gwDecl},r=g.__agPrismDockI18n||={packs:{}},P=r.packs;if(!P||typeof P!="object")P=r.packs={};for(let a=1,c,p,i;a<l.length;a++){for(c=l[a].split("|"),p={},i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";P[c[0]]=p}w!=g&&(w.__agPrismDockI18n=r)`;
+  return 'let l=__SRC__.split("\\n"),k=l[0].split("|")__GW__,r=g.__agPrismDockI18n||={packs:{}},P=r.packs;if(!P||typeof P!="object")P=r.packs={};for(let a=1,c,p,i;a<l.length;a++){for(c=l[a].split("|"),p={},i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";P[c[0]]=p}w!=g&&(w.__agPrismDockI18n=r)'
+    .replace('__SRC__', () => srcExpr).replace('__GW__', () => gwDecl);
 }
 
 function compileFallbackI18nPart(i18nEntries, i18nData) {
   if (i18nData.flat) {
     const packed = packI18nTextExpr(i18nData.flat);
-    return `(()=>{${buildI18nUnpackCode(null, packed)}})()`;
+    return '(()=>{__UNPACK__})()'.replace('__UNPACK__', () => buildI18nUnpackCode(null, packed));
   }
   if (i18nData.fallback) return i18nData.fallback;
   return i18nEntries
@@ -554,12 +555,14 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
           mergedCss = true;
           mergedI18n = true;
           const allExpr = packI18nTextExpr(`${minCss}\x02${joined}\x02${i18nFlat}`);
-          return `(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=${allExpr}.split("\\x02");try{g.__agPrismDockCssText=w.__agPrismDockCssText=__p[0]}catch{}${buildI18nUnpackCode('__p[2]', null, true)};let[${varNames.join(',')}]=__p[1].split("\\x7f")${poolTail}})()`;
+          return '(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=__ALL__.split("\\x02");try{g.__agPrismDockCssText=w.__agPrismDockCssText=__p[0]}catch{}__UNPACK__;let[__VARS__]=__p[1].split("\\x7f")__TAIL__})()'
+            .replace('__ALL__', () => allExpr).replace('__UNPACK__', () => buildI18nUnpackCode('__p[2]', null, true)).replace('__VARS__', () => varNames.join(',')).replace('__TAIL__', () => poolTail);
         }
         if (i18nFlat && !i18nFlat.includes('\x02') && !joined.includes('\x02')) {
           mergedI18n = true;
           const bothExpr = packI18nTextExpr(`${joined}\x02${i18nFlat}`);
-          return `(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=${bothExpr}.split("\\x02");${buildI18nUnpackCode('__p[1]', null, true)};let[${varNames.join(',')}]=__p[0].split("\\x7f")${poolTail}})()`;
+          return '(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=__BOTH__.split("\\x02");__UNPACK__;let[__VARS__]=__p[0].split("\\x7f")__TAIL__})()'
+            .replace('__BOTH__', () => bothExpr).replace('__UNPACK__', () => buildI18nUnpackCode('__p[1]', null, true)).replace('__VARS__', () => varNames.join(',')).replace('__TAIL__', () => poolTail);
         }
         const poolExpr = packI18nTextExpr(joined);
         return `{let[${varNames.join(',')}]=${poolExpr}.split("\\x7f")${poolTail}}`;

@@ -160,7 +160,10 @@ function createCh18Ch19ChannelBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig 
         if (jsParts.length !== jsEntries.length || !minCss) return { minRuntime: '', codeHash: '' };
         const cssAssign = `globalThis.__agPrismSidePanelVtabsCss=window.__agPrismSidePanelVtabsCss=${packCssJsExpr(minCss, { flatten: false })};`;
         const bootTail = 'if(!(globalThis.__agPrismSidePanelVtabs||window.__agPrismSidePanelVtabs)&&typeof __vtabsNs.createSidePanelVerticalTabsController==="function"){const _c=__vtabsNs.createSidePanelVerticalTabsController({win:window,doc:document});window.__agPrismSidePanelVtabs=_c;globalThis.__agPrismSidePanelVtabs=_c;}';
-        const minRuntime = `(()=>{const __vtabsNs={};const __vtabsInit=(fn)=>{if(typeof fn==="function")fn(__vtabsNs);};${cssAssign}${jsParts.join(';\n')};${bootTail}})()`;
+        const minRuntime = '(()=>{const __vtabsNs={};const __vtabsInit=(fn)=>{if(typeof fn==="function")fn(__vtabsNs);};__CSS_ASSIGN____JS_BODY__;__BOOT_TAIL__})()'
+          .replace('__CSS_ASSIGN__', () => cssAssign)
+          .replace('__JS_BODY__', () => jsParts.join(';\n'))
+          .replace('__BOOT_TAIL__', () => bootTail);
         return { minRuntime, codeHash: computeHash(minRuntime) };
       },
     });

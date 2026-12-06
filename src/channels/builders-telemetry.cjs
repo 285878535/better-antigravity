@@ -81,20 +81,20 @@ function preprocessTelemetryEntry(rel, rawSrc) {
     src = src.replace(/const CSS=\(\(\)=>\{[\s\S]*?\}\)\(\);/, (m) => {
       try {
         const val = vm.runInNewContext(m.replace(/^const CSS=/, ''), { Z: (s) => s.split('|') }, { timeout: 500 });
-        return typeof val === 'string' ? `const CSS=${JSON.stringify(val)};` : m;
+        return typeof val === 'string' ? `const CSS=${serializeJsonForEval(val)};` : m;
       } catch { return m; }
     });
     src = src.replace(/const CSS\s*=\s*\[([\s\S]*?)\]\.join\(''\);/, (m, body) => {
       try {
         const joined = vm.runInNewContext(`[${body}].join('')`, {}, { timeout: 500 });
-        return typeof joined === 'string' ? `const CSS=${JSON.stringify(joined)};` : m;
+        return typeof joined === 'string' ? `const CSS=${serializeJsonForEval(joined)};` : m;
       } catch { return m; }
     });
     src = src.replace(/const RAW_LOCALES\s*=\s*\[([\s\S]*?)\];/, (m, body) => {
       try {
         const arr = vm.runInNewContext(`[${body}]`, {}, { timeout: 500 });
         if (Array.isArray(arr) && arr.every((x) => typeof x === 'string' && !x.includes('\n'))) {
-          return `const RAW_LOCALES=${JSON.stringify(arr.join('\n'))}.split("\\n");`;
+          return `const RAW_LOCALES=${serializeJsonForEval(arr.join('\n'))}.split("\\n");`;
         }
       } catch {}
       return m;
@@ -105,7 +105,7 @@ function preprocessTelemetryEntry(rel, rawSrc) {
         const obj = vm.runInNewContext(`({${body}})`, {}, { timeout: 500 });
         const rows = Object.entries(obj).map(([k, v]) => `${k}=${v}`);
         if (rows.length && rows.every((r) => !r.includes('\n'))) {
-          return `const RAW_LOCALES=Object.fromEntries(${JSON.stringify(rows.join('\n'))}.split("\\n").map(r=>{const i=r.indexOf("=");return[r.slice(0,i),r.slice(i+1)]}));`;
+          return `const RAW_LOCALES=Object.fromEntries(${serializeJsonForEval(rows.join('\n'))}.split("\\n").map(r=>{const i=r.indexOf("=");return[r.slice(0,i),r.slice(i+1)]}));`;
         }
       } catch {}
       return m;
@@ -116,7 +116,7 @@ function preprocessTelemetryEntry(rel, rawSrc) {
         const ctx = {};
         vm.runInNewContext(`${m};globalThis.__W=wpCss;globalThis.__D=WD;`, ctx, { timeout: 500 });
         if (typeof ctx.__W === 'string' && typeof ctx.__D === 'string') {
-          return `const WD=${JSON.stringify(ctx.__D)},wpCss=${JSON.stringify(ctx.__W)};\n`;
+          return `const WD=${serializeJsonForEval(ctx.__D)},wpCss=${serializeJsonForEval(ctx.__W)};\n`;
         }
       } catch {}
       return m;
@@ -130,7 +130,7 @@ function preprocessTelemetryEntry(rel, rawSrc) {
         const ctx = { G: {} };
         vm.runInNewContext(`${src.slice(iN, iL0)};globalThis.__C=CSS;globalThis.__U=U0;`, ctx, { timeout: 800 });
         if (typeof ctx.__C === 'string' && typeof ctx.__U === 'string') {
-          src = `${src.slice(0, iCut)},CSS=${JSON.stringify(ctx.__C)},U0=${JSON.stringify(ctx.__U)}${src.slice(iL0)}`;
+          src = `${src.slice(0, iCut)},CSS=${serializeJsonForEval(ctx.__C)},U0=${serializeJsonForEval(ctx.__U)}${src.slice(iL0)}`;
         }
       } catch {}
     }
@@ -148,7 +148,7 @@ function preprocessTelemetryEntry(rel, rawSrc) {
         if (typeof ctx.__T === 'string' && typeof ctx.__S === 'string' && ctx.__F && typeof ctx.__F === 'object') {
           const fbFlat = Object.entries(ctx.__F).map(([k, v]) => `${k}=${v}`).join('\n');
           if (!fbFlat.includes('\x7f')) {
-            src = `${src.slice(0, iExp)}let TIER_CSS=${JSON.stringify(ctx.__T)},SHADOW_CSS=${JSON.stringify(ctx.__S)},FB_ROWS=Object.fromEntries(${JSON.stringify(fbFlat)}.split("\\n").map(r=>{let i=r.indexOf("=");return[r.slice(0,i),r.slice(i+1)]}))${src.slice(iLang)}`;
+            src = `${src.slice(0, iExp)}let TIER_CSS=${serializeJsonForEval(ctx.__T)},SHADOW_CSS=${serializeJsonForEval(ctx.__S)},FB_ROWS=Object.fromEntries(${serializeJsonForEval(fbFlat)}.split("\\n").map(r=>{let i=r.indexOf("=");return[r.slice(0,i),r.slice(i+1)]}))${src.slice(iLang)}`;
           }
         }
       } catch {}
@@ -187,7 +187,7 @@ const mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!
 if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()`;
   const combined = buildCombined(mangledBodies);
   const baseBodies = minifySingleSource(`(()=>{${bodies.join(';')}})()`, { allowMemberProps: false });
-  const baseline = `(bC,tH)=>{${minifyJs(buildCombined(baseBodies))}}`;
+  const baseline = '(bC,tH)=>{__BODY__}'.replace('__BODY__', () => minifyJs(buildCombined(baseBodies)));
 
   try {
     const tokens = desugarInterpolatedTemplateTokens(foldStaticCssConstTokens(tokenizeJs(combined)));
@@ -242,7 +242,10 @@ if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventLis
         const safeBody = iStrict > 0
           ? bodyCode.slice(0, iStrict).replace(/=(setTimeout|clearTimeout|setInterval|clearInterval|performance)(?=[,;])/g, (_, gn) => `=(typeof ${gn}<'u'?${gn}:void 0)`) + bodyCode.slice(iStrict)
           : bodyCode;
-        return `(bC,tH)=>{'use strict';const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${safeBody}}`;
+        return '(bC,tH)=>{\'use strict\';const[__VARS__]=__POOL__.split("\\x7f");__BODY__}'
+          .replace('__VARS__', () => varNames.join(','))
+          .replace('__POOL__', () => poolExpr)
+          .replace('__BODY__', () => safeBody);
       });
       const packed = packedRaw ? minifyJs(packedRaw) : '';
       if (packed && Buffer.byteLength(packed, 'utf8') + 20 < Buffer.byteLength(baseline, 'utf8')) {

@@ -266,7 +266,7 @@ const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!
 if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}return _m();`;
         const combined = buildCombined(mangledEnh);
         const baseEnh = minifySingleSource(`(()=>{${enhRaw}})()`, { allowMemberProps: false });
-        let minRuntime = `(_h,_cl)=>{${minifyJs(buildCombined(baseEnh))}}`;
+        let minRuntime = '(_h,_cl)=>{__BODY__}'.replace('__BODY__', () => minifyJs(buildCombined(baseEnh)));
         try {
           const tokens = desugarInterpolatedTemplateTokens(foldStaticCssConstTokens(tokenizeJs(combined)));
           const occurrences = scanModulePoolCandidates(tokens, false);
@@ -285,7 +285,10 @@ if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventLi
               const varNames = activeItems.map((x) => x.varName);
               const joined = activeItems.map((x) => x.strVal).join('\x7f');
               const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
-              return `(_h,_cl)=>{'use strict';const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+              return '(_h,_cl)=>{\'use strict\';const[__VARS__]=__POOL__.split("\\x7f");__BODY__}'
+                .replace('__VARS__', () => varNames.join(','))
+                .replace('__POOL__', () => poolExpr)
+                .replace('__BODY__', () => bodyCode);
             });
             if (packed && Buffer.byteLength(packed, 'utf8') + 20 < Buffer.byteLength(minRuntime, 'utf8')) {
               new vm.Script(packed, { filename: 'workbench-enhancer-bundle.js' });
@@ -293,7 +296,9 @@ if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventLi
             }
           }
         } catch {}
-        const wrapExpr = clipMin ? `((_h)=>(${minRuntime})(_h,()=>{${clipMin}}))` : `((_h)=>(${minRuntime})(_h,0))`;
+        const wrapExpr = (clipMin ? '((_h)=>(__RT__)(_h,()=>{__CLIP__}))' : '((_h)=>(__RT__)(_h,0))')
+          .replace('__RT__', () => minRuntime)
+          .replace('__CLIP__', () => clipMin);
         const codeHash = computeHash(wrapExpr);
         return { minRuntime: wrapExpr, codeHash };
       },
