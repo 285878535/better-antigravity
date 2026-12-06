@@ -8,7 +8,7 @@ import {
   normalizeRendererSummaries,
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
-import { quotaContextKey, quotaAccountHash, withoutQuotaForce } from './quota-guard.mjs';
+import { quotaContextKey, quotaAccountHash, withoutQuotaForce, isValidQuotaSuccess, QUOTA_ACCOUNT_ROUTE_STORAGE } from './quota-guard.mjs';
 import { FORBIDDEN_SCOPE_SEGMENTS, RPC_ROUTE_STORAGE } from './constants.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
 import storageMessages from '../utils/service-messages-storage.cjs';
@@ -386,6 +386,14 @@ export function resolveActiveRpcScope(tel) {
 export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   const asyncCtx = RPC_ROUTE_STORAGE.getStore();
   const routeOpts = opts || (asyncCtx && asyncCtx.owner === tel ? asyncCtx : null);
+  const quotaRouteCtx = QUOTA_ACCOUNT_ROUTE_STORAGE.getStore();
+  const isQuotaRpc = method === 'RetrieveUserQuotaSummary';
+  const expectedAccountHash = routeOpts?.quotaAccountHash ?? quotaRouteCtx?.accountHash ?? null;
+  const rawExpectedScope = routeOpts?.scopeKey ?? quotaRouteCtx?.scopeKey ?? null;
+  const expectedScopeKey = rawExpectedScope
+    ? (normalizeUsageScopeKey(rawExpectedScope) || String(rawExpectedScope).trim().toLowerCase())
+    : null;
+  const originalEntry = routeOpts?.preferredEntry || null;
   const telLang = resolveServiceLocale(
     { lang: opts?.lang || opts?.locale || '', getConfig: () => tel?._getCdp?.()?.readConfig?.() },
     'en'
@@ -397,18 +405,48 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   const timeoutMs = method === 'Probe' ? 2600 : 12000;
   let lastErr = null;
   let dispatchedQuota = false;
+  let emptyQuotaFallback = null;
+  let failedAccountHash = null;
   for (const entry of candidates) {
     const generation = entry.sidebarDocument;
     const scopeKey = resolveEntryScopeKey(entry);
+    if (isQuotaRpc) {
+      if (expectedScopeKey && expectedScopeKey !== 'unverified' && scopeKey !== expectedScopeKey) {
+        continue;
+      }
+      if (expectedAccountHash) {
+        if (entry.quotaAccountHash) {
+          if (entry.quotaAccountHash !== expectedAccountHash) continue;
+        } else if (entry !== originalEntry && (originalEntry || candidates.length !== 1)) {
+          continue;
+        }
+      } else {
+        if (failedAccountHash && (!entry.quotaAccountHash || entry.quotaAccountHash !== failedAccountHash)) {
+          continue;
+        }
+        if (originalEntry && !originalEntry.quotaAccountHash && entry !== originalEntry) {
+          continue;
+        }
+        if (originalEntry?.quotaAccountHash && entry !== originalEntry && entry.quotaAccountHash !== originalEntry.quotaAccountHash) {
+          continue;
+        }
+      }
+    }
     const unverified = scopeKey === 'local' && (routeOpts?.strictEntry || entry._usageScopeVerified === false) && !entry._usageScopeVerified;
-    const context = method === 'RetrieveUserQuotaSummary' && quotaContextKey(unverified ? 'unverified' : scopeKey, entry.quotaAccountHash ?? null);
+    const effectiveAccountHash = entry.quotaAccountHash ?? expectedAccountHash ?? null;
+    const quotaScope = unverified
+      ? `unverified:${entry?.pageId || '0'}`
+      : (expectedAccountHash && !entry.quotaAccountHash ? `${scopeKey}:page:${entry?.pageId || '0'}` : scopeKey);
+    const context = isQuotaRpc && quotaContextKey(quotaScope, effectiveAccountHash);
+    const allowReplay =
+      !(unverified && (routeOpts?.strictEntry || (!entry?.pageId && !entry?.quotaAccountHash))) &&
+      !(expectedAccountHash && !entry?.quotaAccountHash && !entry?.pageId);
     let effectiveBody = body;
     if (context) {
       if (dispatchedQuota) effectiveBody = withoutQuotaForce(body);
-      const decision = tel._quotaForceRefreshGuard.prepare(effectiveBody, context, !unverified);
+      const decision = tel._quotaForceRefreshGuard.prepare(effectiveBody, context, allowReplay);
       if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };
       effectiveBody = decision.body;
-      dispatchedQuota = true;
     }
     try {
       if (!(tel._rendererEvalInFlight instanceof Map)) tel._rendererEvalInFlight = new Map();
@@ -423,6 +461,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       const res = await evalPromise;
       if (entry.sidebarDocument !== generation || entry.session.closed) throw new Error('renderer_document_replaced');
       if (!res || res.ok !== true) {
+        if (isQuotaRpc && entry.quotaAccountHash) failedAccountHash ||= entry.quotaAccountHash;
         lastErr = new Error(String(res?.error || 'renderer_ls_unavailable'));
         continue;
       }
@@ -443,7 +482,15 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       }
       if (method === 'RetrieveUserQuotaSummary') {
         const normalized = normalizeRendererQuotaSummary(raw);
-        return { ...normalized, fetchedAt: tel._quotaForceRefreshGuard.recordSuccess(normalized, context) };
+        const fetchedAt = tel._quotaForceRefreshGuard.recordSuccess(normalized, context);
+        const result = { ...normalized, fetchedAt };
+        if (isValidQuotaSuccess(normalized)) {
+          dispatchedQuota = true;
+          return result;
+        }
+        if (entry.quotaAccountHash) failedAccountHash ||= entry.quotaAccountHash;
+        emptyQuotaFallback ||= result;
+        continue;
       }
       if (method === 'GetAllCascadeTrajectories') {
         const scopeHint = normalizeUsageScopeKey(raw?.scopeHint || '');
@@ -473,8 +520,10 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       }
       return raw;
     } catch (err) {
+      if (isQuotaRpc && entry.quotaAccountHash) failedAccountHash ||= entry.quotaAccountHash;
       lastErr = err;
     }
   }
+  if (emptyQuotaFallback) return emptyQuotaFallback;
   throw lastErr || new Error(getStorageMessage('rendererTelemetryUnavailable', telLang));
 }

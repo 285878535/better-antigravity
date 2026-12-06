@@ -12,11 +12,15 @@ import {
   clearVerifiedRefusedHubCache,
   probeWindowsStorageBusySync,
   probeWindowsStorageBusyAsync,
+  sampleStorageSettleSnapshot,
+  probeStorageBaselineDriftSync,
 } from '../sidecars/daemon/archive-storage-probe.mjs';
 import {
   decodeWindowsConsoleOutput,
   evaluateWindowsHostExitGateAsync,
   evaluateWindowsHostExitGateSync,
+  evaluateWindowsFastLoopGuardSync,
+  createLoopRunningChecker,
   probeWindowsLockfileReleasedSync,
   parseCsvFields,
   isWindowlessTasklistTitle,
@@ -27,6 +31,10 @@ import {
   assertChainNoSymlinkSync,
   safeMoveBrainDirSync,
   computeMemoryPressureReport,
+  parseDarwinVmStatAvailableMb,
+  parseLinuxMeminfoAvailableMb,
+  getAvailableOsMemoryMbAsync,
+  collectStorageHealthExtrasAsync,
 } from '../sidecars/daemon/brain-archive.mjs';
 import { DaemonLoop } from '../src/daemon/daemon-loop.mjs';
 import { PrismDaemon } from '../sidecars/daemon/main.mjs';
@@ -1837,6 +1845,827 @@ test('Mid-archive unknown agy.exe PID 99999 triggers immediate fail-closed abort
     const traceText = fs.readFileSync(path.join(archiveDir, 'archive-trace.log'), 'utf8');
     assert.ok(traceText.includes('MID_ARCHIVE_ABSENT_RELAUNCH'));
     assert.ok(traceText.includes('unverified-new-agy-mid-archive'));
+  } finally {
+    clearVerifiedRefusedHubCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('PR #333: parseDarwinVmStatAvailableMb & parseLinuxMeminfoAvailableMb handle 16KB/4KB pages, clamping & malformed input', () => {
+  // macOS Apple Silicon 16KB pages: (32768 + 16384 + 16384) * 16384 / 1048576 = 1024.0 MB
+  const vm16k = [
+    'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+    'Pages free:                               32768.',
+    'Pages active:                            200000.',
+    'Pages inactive:                           16384.',
+    'Pages speculative:                        16384.',
+  ].join('\n');
+  assert.equal(parseDarwinVmStatAvailableMb(vm16k), 1024);
+  assert.equal(parseDarwinVmStatAvailableMb(vm16k, 512), 512, 'Must clamp Darwin available MB to totalMb');
+
+  // macOS Intel 4KB pages without speculative line: (262144 + 131072) * 4096 / 1048576 = 1536.0 MB
+  const vm4k = [
+    'Mach Virtual Memory Statistics: (page size of 4096 bytes)',
+    'Pages free:                              262144.',
+    'Pages inactive:                          131072.',
+  ].join('\n');
+  assert.equal(parseDarwinVmStatAvailableMb(vm4k), 1536);
+
+  // Only Pages free present (inactive missing) still succeeds
+  assert.equal(parseDarwinVmStatAvailableMb('page size of 4096 bytes\nPages free: 1024.'), 4);
+
+  // Malformed Darwin outputs -> null
+  assert.equal(parseDarwinVmStatAvailableMb(''), null);
+  assert.equal(parseDarwinVmStatAvailableMb('Pages free: 100.'), null);
+  assert.equal(parseDarwinVmStatAvailableMb('page size of 256 bytes\nPages free: 100.'), null);
+  assert.equal(parseDarwinVmStatAvailableMb('page size of 2097152 bytes\nPages free: 100.'), null);
+  assert.equal(parseDarwinVmStatAvailableMb('page size of 4096 bytes\nPages speculative: 500.'), null);
+
+  // Linux /proc/meminfo MemAvailable
+  const meminfo = 'MemTotal:       16384000 kB\nMemFree:          512000 kB\nMemAvailable:    8388608 kB\n';
+  assert.equal(parseLinuxMeminfoAvailableMb(meminfo), 8192);
+  assert.equal(parseLinuxMeminfoAvailableMb(meminfo, 4096), 4096, 'Must clamp Linux MemAvailable to totalMb');
+  assert.equal(parseLinuxMeminfoAvailableMb('MemTotal: 1024 kB\nMemFree: 512 kB\n'), null);
+  assert.equal(parseLinuxMeminfoAvailableMb('MemAvailable: invalid kB\n'), null);
+  assert.equal(parseLinuxMeminfoAvailableMb(''), null);
+});
+
+test('PR #333: getAvailableOsMemoryMbAsync & collectStorageHealthExtrasAsync probe Darwin/Linux, fallback safely & keep level-3 pressure', async () => {
+  const mib = 1048576;
+
+  // 1) Darwin vm_stat avoids false low freemem() warning
+  let darwinCmd = null;
+  const darwinFreeMb = await getAvailableOsMemoryMbAsync({
+    platform: 'darwin',
+    freememFn: () => 512 * mib,
+    totalmemFn: () => 16384 * mib,
+    execFileAsync: async (file, args, opts) => {
+      darwinCmd = { file, args, opts };
+      return 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 65536.\nPages inactive: 458752.\nPages speculative: 0.\n';
+    },
+  });
+  assert.equal(darwinCmd.file, 'vm_stat');
+  assert.deepEqual(darwinCmd.args, []);
+  assert.equal(darwinCmd.opts.windowsHide, true);
+  assert.equal(darwinFreeMb, 8192);
+
+  // 2) Darwin timeout/error falls back to freememFn
+  const darwinFallbackMb = await getAvailableOsMemoryMbAsync({
+    platform: 'darwin',
+    freememFn: () => 2048 * mib,
+    totalmemFn: () => 16384 * mib,
+    execFileAsync: async () => {
+      const err = new Error('ETIMEDOUT');
+      err.code = 'ETIMEDOUT';
+      throw err;
+    },
+  });
+  assert.equal(darwinFallbackMb, 2048);
+
+  // 3) Linux reads /proc/meminfo & falls back on ENOENT
+  let linuxReadPath = '';
+  const linuxMb = await getAvailableOsMemoryMbAsync({
+    platform: 'linux',
+    freememFn: () => 400 * mib,
+    totalmemFn: () => 16384 * mib,
+    readFileAsync: async (p) => {
+      linuxReadPath = p;
+      return 'MemTotal: 16777216 kB\nMemFree: 409600 kB\nMemAvailable: 10485760 kB\n';
+    },
+  });
+  assert.equal(linuxReadPath, '/proc/meminfo');
+  assert.equal(linuxMb, 10240);
+
+  const linuxFallbackMb = await getAvailableOsMemoryMbAsync({
+    platform: 'linux',
+    freememFn: () => 3072 * mib,
+    totalmemFn: () => 16384 * mib,
+    readFileAsync: async () => {
+      const err = new Error('ENOENT');
+      err.code = 'ENOENT';
+      throw err;
+    },
+  });
+  assert.equal(linuxFallbackMb, 3072);
+
+  // 4) Windows uses zero subprocesses & zero /proc reads
+  const winMb = await getAvailableOsMemoryMbAsync({
+    platform: 'win32',
+    freememFn: () => 6144 * mib,
+    totalmemFn: () => 16384 * mib,
+    execFileAsync: async () => { throw new Error('must not spawn on win32'); },
+    readFileAsync: async () => { throw new Error('must not read /proc on win32'); },
+  });
+  assert.equal(winMb, 6144);
+
+  // 5) collectStorageHealthExtrasAsync clears false positive on macOS, triggers level 3 on real low memory
+  const healthyMac = await collectStorageHealthExtrasAsync({
+    scanTotalMb: 200,
+    _testOverrides: {
+      brainMb: 0,
+      brainCount: 0,
+      agyFamilyMb: 0,
+      gomemlimitCurrent: '',
+      osMemProbe: {
+        platform: 'darwin',
+        freememFn: () => 400 * mib,
+        totalmemFn: () => 16384 * mib,
+        execFileAsync: async () =>
+          'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 65536.\nPages inactive: 458752.\n',
+      },
+    },
+  });
+  assert.equal(healthyMac.osFreeMb, 8192);
+  assert.equal(healthyMac.osTotalMb, 16384);
+  assert.equal(healthyMac.memoryPressureLevel, 0);
+
+  const criticalMac = await collectStorageHealthExtrasAsync({
+    scanTotalMb: 200,
+    _testOverrides: {
+      brainMb: 0,
+      brainCount: 0,
+      agyFamilyMb: 0,
+      gomemlimitCurrent: '',
+      osMemProbe: {
+        platform: 'darwin',
+        freememFn: () => 400 * mib,
+        totalmemFn: () => 16384 * mib,
+        execFileAsync: async () =>
+          'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 32768.\nPages inactive: 32768.\n',
+      },
+    },
+  });
+  assert.equal(criticalMac.osFreeMb, 1024);
+  assert.equal(criticalMac.memoryPressureLevel, 3);
+  assert.ok(criticalMac.pressureReasons.includes('os-free-critical'));
+});
+
+test('evaluateWindowsFastLoopGuardSync omits /V, tolerates localized no-task lines, fails closed & supports 2000ms loop throttle', () => {
+  const tmpRoot = mkTmp('prism-fast-loop-guard-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const lockfilePath = path.join(tmpRoot, 'antigravity.lockfile');
+    fs.mkdirSync(convDir, { recursive: true });
+    const oldTime = new Date(Date.now() - 600_000);
+    const summariesDbPath = path.join(baseDir, 'conversation_summaries.db');
+    fs.writeFileSync(summariesDbPath, 'summaries-old');
+    fs.utimesSync(summariesDbPath, oldTime, oldTime);
+
+    const execCalls = [];
+    const execMock = (reply) => (file, args, opts) => {
+      execCalls.push({ file, args: [...args], opts });
+      assert.equal(file, 'tasklist.exe');
+      assert.deepEqual(args, ['/FI', 'IMAGENAME eq language_server*', '/NH', '/FO', 'CSV']);
+      assert.equal(args.includes('/V'), false, 'Fast loop guard must NEVER pass /V');
+      return reply;
+    };
+
+    // 1) English & Chinese localized no-match lines -> running: false
+    const enRes = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: execMock(Buffer.from('INFO: No tasks are running which match the specified criteria.\r\n', 'utf8')),
+    });
+    assert.equal(enRes.running, false);
+
+    // Exact GBK CP936 bytes for "信息: 没有运行的任务匹配指定标准。\r\n"
+    const zhGbkBuf = Buffer.from([
+      0xd0, 0xc5, 0xcf, 0xa2, 0x3a, 0x20, 0xc3, 0xbb, 0xd3, 0xd0, 0xd4, 0xcb,
+      0xd0, 0xd0, 0xb5, 0xc4, 0xc8, 0xce, 0xce, 0xf1, 0xc6, 0xa5, 0xc5, 0xe4,
+      0xd6, 0xb8, 0xb6, 0xa8, 0xb1, 0xea, 0xd7, 0xbc, 0xa1, 0xa3, 0x0d, 0x0a,
+    ]);
+    const zhRes = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: execMock(zhGbkBuf),
+    });
+    assert.equal(zhRes.running, false);
+    assert.equal(execCalls.length, 2);
+
+    // 2) language_server.exe & language_server_windows_x64.exe -> immediate running: true
+    const lsGeneric = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: execMock(Buffer.from('"language_server.exe","1234","Console","1","100,000 K"\r\n', 'utf8')),
+    });
+    assert.equal(lsGeneric.running, true);
+    assert.equal(lsGeneric.blockers[0].imageName, 'language_server.exe');
+    assert.equal(lsGeneric.blockers[0].pid, 1234);
+
+    const lsWin64 = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: execMock(Buffer.from('"language_server_windows_x64.exe","5678","Console","1","220,000 K"\r\n', 'utf8')),
+    });
+    assert.equal(lsWin64.running, true);
+    assert.equal(lsWin64.blockers[0].imageName, 'language_server_windows_x64.exe');
+    assert.equal(lsWin64.blockers[0].pid, 5678);
+
+    // 3) Lockfile recreated -> immediate running: true without needing tasklist
+    fs.writeFileSync(lockfilePath, '');
+    const lockRes = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: () => { throw new Error('must short-circuit before tasklist when lockfile exists'); },
+    });
+    assert.equal(lockRes.running, true);
+    assert.equal(lockRes.blockers[0].imageName, 'lockfile');
+    fs.unlinkSync(lockfilePath);
+
+    // 4) External write to conversation_summaries.db -> immediate running: true
+    fs.writeFileSync(summariesDbPath, 'external-write');
+    const storageRes = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: () => { throw new Error('must short-circuit before tasklist when storage busy'); },
+    });
+    assert.equal(storageRes.running, true);
+    assert.equal(storageRes.blockers[0].imageName, 'storage');
+    assert.equal(storageRes.blockers[0].reason, 'recent-metadata-write');
+
+    // 5) Fail-closed on exec error
+    fs.utimesSync(summariesDbPath, oldTime, oldTime);
+    const errRes = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      exec: () => { const e = new Error('timed out'); e.code = 'ETIMEDOUT'; throw e; },
+    });
+    assert.equal(errRes.running, true);
+    assert.equal(errRes.blockers[0].imageName, '<probe-error:ETIMEDOUT>');
+
+    // 6) createLoopRunningChecker honors __loopIntervalMs = 2000 while keeping default 500ms
+    let fakeNow = 10_000;
+    let calls2k = 0;
+    const probe2k = () => { calls2k += 1; return false; };
+    probe2k.__allowLoopThrottle = true;
+    probe2k.__loopIntervalMs = 2000;
+    const checker2k = createLoopRunningChecker(probe2k, probe2k, 500, () => fakeNow);
+    assert.equal(checker2k(), false);
+    assert.equal(calls2k, 1);
+    fakeNow += 1500;
+    assert.equal(checker2k(), false);
+    assert.equal(calls2k, 1, '1500ms elapsed must remain throttled under __loopIntervalMs=2000');
+    fakeNow += 500;
+    assert.equal(checker2k(), false);
+    assert.equal(calls2k, 2, '2000ms elapsed must re-probe');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('executeArchiveTaskSequence loop avoids /V with 500ms tasklist throttle & aborts at 0ms on lockfile/db drift', async () => {
+  clearVerifiedRefusedHubCache();
+  const tmpRoot = mkTmp('prism-seq-fast-loop-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const brainDir = path.join(baseDir, 'brain');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    const lockfilePath = path.join(tmpRoot, 'antigravity.lockfile');
+    const summariesDbPath = path.join(baseDir, 'conversation_summaries.db');
+    const keepMainId = makeGuid(810);
+
+    const seedFixture = (count = 3) => {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+      fs.rmSync(lockfilePath, { force: true });
+      fs.mkdirSync(convDir, { recursive: true });
+      fs.mkdirSync(brainDir, { recursive: true });
+      fs.mkdirSync(archiveDir, { recursive: true });
+
+      const now = Date.now();
+      const oldSubTime = new Date(now - 24 * 3600_000);
+      const keepMainTime = new Date(now - 60_000);
+      const oldBaseTime = new Date(now - 600_000);
+      fs.writeFileSync(summariesDbPath, 'summaries-old');
+      fs.utimesSync(summariesDbPath, oldBaseTime, oldBaseTime);
+      fs.writeFileSync(path.join(convDir, `${keepMainId}.db`), 'keep-main-db');
+      fs.utimesSync(path.join(convDir, `${keepMainId}.db`), keepMainTime, keepMainTime);
+
+      const catalog = {
+        [keepMainId]: { summary: 'Keep Main', status: 'IDLE', lastModifiedTime: keepMainTime.toISOString() },
+      };
+      const subIds = [];
+      for (let i = 1; i <= count; i++) {
+        const sid = makeGuid(810 + i);
+        subIds.push(sid);
+        const dbPath = path.join(convDir, `${sid}.db`);
+        fs.writeFileSync(dbPath, `sub-payload-${sid}`);
+        fs.utimesSync(dbPath, oldSubTime, oldSubTime);
+        fs.mkdirSync(path.join(brainDir, sid), { recursive: true });
+        fs.writeFileSync(path.join(brainDir, sid, 'notes.md'), `brain-${sid}`);
+        catalog[sid] = {
+          summary: `Sub ${sid}`,
+          status: 'IDLE',
+          parentConversationId: keepMainId,
+          lastModifiedTime: oldSubTime.toISOString(),
+        };
+      }
+      arch.saveCatalogIndex(archiveDir, catalog);
+      fs.utimesSync(convDir, oldBaseTime, oldBaseTime);
+      return subIds;
+    };
+
+    const cleanVerboseCsv = Buffer.from('"System","4","Services","0","128 K","Unknown","NT AUTHORITY\\\\SYSTEM","0:00:00","N/A"\r\n', 'utf8');
+    const noLsCsv = Buffer.from('INFO: No tasks are running which match the specified criteria.\r\n', 'utf8');
+    const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+    // 1) Normal multi-subagent archive: zero /V calls, __allowLoopThrottle=false so Layer 1 runs every item while 500ms Layer 2 keeps tasklist calls <= 2
+    const subIds1 = seedFixture(5);
+    const syncCalls1 = [];
+    const resOk = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: (file, args) => {
+          syncCalls1.push({ file, args: [...args] });
+          return noLsCsv;
+        },
+        archiveFn: (opts) => {
+          assert.equal(opts.checkRunning.__allowLoopThrottle, false);
+          assert.equal(opts.checkRunning.__loopIntervalMs, undefined);
+          return arch.archiveConversations(opts);
+        },
+      }
+    );
+    assert.equal(resOk.ok, true);
+    assert.equal(resOk.movedCount, 5);
+    assert.equal(resOk.movedBrainCount, 5);
+    assert.ok(syncCalls1.length >= 1 && syncCalls1.length <= 2, `500ms tasklist throttle must keep fast 5-item loop to 1-2 execSync calls (got ${syncCalls1.length})`);
+    assert.equal(syncCalls1.some((c) => c.args.includes('/V')), false);
+    assert.deepEqual(syncCalls1[0].args, ['/FI', 'IMAGENAME eq language_server*', '/NH', '/FO', 'CSV']);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds1[0]}.db`)), false);
+
+    // 2) Mid-archive language_server_windows_x64.exe after 500ms -> immediate LANGUAGE_SERVER_RUNNING abort
+    const subIds2 = seedFixture(3);
+    let lsSpawned = false;
+    const syncCalls2 = [];
+    const resLs = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: (file, args) => {
+          syncCalls2.push([...args]);
+          return lsSpawned
+            ? Buffer.from('"language_server_windows_x64.exe","44123","Console","1","220,000 K"\r\n', 'utf8')
+            : noLsCsv;
+        },
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const firstOk = realCheck();
+              sleepMs(520);
+              return firstOk;
+            }
+            if (calls === 3) lsSpawned = true;
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resLs.ok, false);
+    assert.equal(resLs.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resLs.movedCount, 1);
+    assert.equal(syncCalls2.some((a) => a.includes('/V')), false);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds2[1]}.db`)), true);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds2[2]}.db`)), true);
+
+    // 3) Mid-archive lockfile recreated after just 30ms (< 500ms) -> 0ms Layer 1 immediate abort
+    const subIds3 = seedFixture(3);
+    const resLock = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: () => noLsCsv,
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const firstOk = realCheck();
+              sleepMs(30);
+              return firstOk;
+            }
+            if (calls === 3) fs.writeFileSync(lockfilePath, '');
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resLock.ok, false);
+    assert.equal(resLock.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resLock.movedCount, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds3[1]}.db`)), true);
+
+    // 4) Mid-archive external write to conversation_summaries.db after just 30ms (< 500ms) -> 0ms Layer 1 immediate abort
+    const subIds4 = seedFixture(3);
+    const resDb = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: () => noLsCsv,
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const firstOk = realCheck();
+              sleepMs(30);
+              return firstOk;
+            }
+            if (calls === 3) fs.writeFileSync(summariesDbPath, 'external-db-write');
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resDb.ok, false);
+    assert.equal(resDb.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resDb.movedCount, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${subIds4[1]}.db`)), true);
+  } finally {
+    clearVerifiedRefusedHubCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('P1-1 & P1-2: settleBaseline avoids <12s false recent-metadata-write abort & fast loop has 0ms lockfile/WAL drift check + 500ms tasklist throttle', async () => {
+  clearVerifiedRefusedHubCache();
+  const tmpRoot = mkTmp('prism-p1-fast-baseline-');
+  try {
+    const baseDir = path.join(tmpRoot, 'antigravity');
+    const convDir = path.join(baseDir, 'conversations');
+    const brainDir = path.join(baseDir, 'brain');
+    const archiveDir = path.join(baseDir, 'conversations_archive');
+    const lockfilePath = path.join(tmpRoot, 'antigravity.lockfile');
+    const cleanVerboseCsv = Buffer.from('"System","4","Services","0","128 K","Unknown","NT AUTHORITY\\\\SYSTEM","0:00:00","N/A"\r\n', 'utf8');
+    const noLsCsv = Buffer.from('INFO: No tasks are running which match the specified criteria.\r\n', 'utf8');
+    const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+    const seedFreshExitFixture = (subCount = 2) => {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+      fs.rmSync(lockfilePath, { force: true });
+      fs.mkdirSync(convDir, { recursive: true });
+      fs.mkdirSync(brainDir, { recursive: true });
+      fs.mkdirSync(archiveDir, { recursive: true });
+
+      const now = Date.now();
+      const recentWriteTime = new Date(now - 2000);
+      const oldSubTime = new Date(now - 24 * 3600_000);
+      const keepMainTime = new Date(now - 60_000);
+
+      for (const baseName of ['conversation_summaries.db', 'conversation_summaries.db-wal', 'antigravity_state.pbtxt']) {
+        const p = path.join(baseDir, baseName);
+        fs.writeFileSync(p, `fresh-${baseName}`);
+        fs.utimesSync(p, recentWriteTime, recentWriteTime);
+      }
+
+      const keepMainId = makeGuid(910);
+      fs.writeFileSync(path.join(convDir, `${keepMainId}.db`), 'keep-main-db');
+      fs.utimesSync(path.join(convDir, `${keepMainId}.db`), keepMainTime, keepMainTime);
+
+      const catalog = {
+        [keepMainId]: { summary: 'Keep Main', status: 'IDLE', lastModifiedTime: keepMainTime.toISOString() },
+      };
+      const subIds = [];
+      for (let i = 1; i <= subCount; i++) {
+        const sid = makeGuid(910 + i);
+        subIds.push(sid);
+        const dbPath = path.join(convDir, `${sid}.db`);
+        fs.writeFileSync(dbPath, `sub-${sid}`);
+        fs.utimesSync(dbPath, oldSubTime, oldSubTime);
+        fs.mkdirSync(path.join(brainDir, sid), { recursive: true });
+        fs.writeFileSync(path.join(brainDir, sid, 'notes.md'), `brain-${sid}`);
+        catalog[sid] = {
+          summary: `Sub ${sid}`,
+          status: 'IDLE',
+          parentConversationId: keepMainId,
+          lastModifiedTime: oldSubTime.toISOString(),
+        };
+      }
+      arch.saveCatalogIndex(archiveDir, catalog);
+      return { subIds, keepMainId };
+    };
+
+    // a) Normal no-agy exit where base metadata flushed 2s before exit + settleMs=5500 (total age ~7.5s < 12s) -> must succeed with 0 '/V'
+    const { subIds: freshSubs } = seedFreshExitFixture(2);
+    const execCallsA = [];
+    const startedAt = Date.now();
+    const resFresh = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 5500,
+        recheckGapMs: 50,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: (file, args) => {
+          execCallsA.push({ file, args: [...args] });
+          return noLsCsv;
+        },
+      }
+    );
+    const elapsedA = Date.now() - startedAt;
+    assert.ok(elapsedA < 10_000, `Metadata age must still be <12s during loop (elapsed ${elapsedA}ms + 2000ms)`);
+    assert.equal(resFresh.ok, true, `Expected archive success when metadata unchanged after 5.5s settle, got ${resFresh.code}: ${resFresh.error}`);
+    assert.equal(resFresh.movedCount, 2);
+    assert.equal(resFresh.movedBrainCount, 2);
+    assert.equal(execCallsA.some((c) => c.args.includes('/V')), false);
+    assert.equal(fs.existsSync(path.join(convDir, `${freshSubs[0]}.db`)), false);
+    assert.equal(fs.existsSync(path.join(convDir, `${freshSubs[1]}.db`)), false);
+
+    // b-1) Direct evaluateWindowsFastLoopGuardSync unit check: 0ms lockfile/WAL drift block vs 500ms tasklist throttle, while normal archived file removal stays clear
+    const { subIds: directSubs } = seedFreshExitFixture(2);
+    const baseline = sampleStorageSettleSnapshot(convDir);
+    assert.ok(baseline);
+    assert.equal(probeStorageBaselineDriftSync(convDir, baseline).busy, false);
+
+    let fakeNow = 10_000;
+    let lsExecCount = 0;
+    let lsFound = false;
+    const lsState = { lastCheckedAt: 0 };
+    const evalGuard = () => evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      settleBaseline: baseline,
+      lsCheckState: lsState,
+      lsCheckIntervalMs: 500,
+      nowFn: () => fakeNow,
+      exec: (_f, args) => {
+        assert.equal(args.includes('/V'), false);
+        lsExecCount += 1;
+        return lsFound
+          ? Buffer.from('"language_server.exe","7788","Console","1","120,000 K"\r\n', 'utf8')
+          : noLsCsv;
+      },
+    });
+
+    assert.equal(evalGuard().running, false);
+    assert.equal(lsExecCount, 1);
+
+    // Simulate runArchive moving subIds[0] out of convDir; 30ms later must stay clear and NOT re-exec tasklist
+    fs.unlinkSync(path.join(convDir, `${directSubs[0]}.db`));
+    fakeNow += 30;
+    assert.equal(evalGuard().running, false, 'Normal archive removal of subagent DB must not trigger baseline drift');
+    assert.equal(lsExecCount, 1, 'Tasklist exec must stay throttled inside 500ms');
+
+    // Recreate lockfile at 30ms -> immediate 0-throttle block without calling tasklist
+    fs.writeFileSync(lockfilePath, '');
+    const lockBlock = evalGuard();
+    assert.equal(lockBlock.running, true);
+    assert.equal(lockBlock.blockers[0].imageName, 'lockfile');
+    assert.equal(lsExecCount, 1);
+    fs.unlinkSync(lockfilePath);
+
+    // Modify conversation_summaries.db-wal at 30ms -> immediate 0-throttle storage-baseline-drift block
+    const walPath = path.join(baseDir, 'conversation_summaries.db-wal');
+    fs.writeFileSync(walPath, 'external-wal-append');
+    const walBlock = evalGuard();
+    assert.equal(walBlock.running, true);
+    assert.equal(walBlock.blockers[0].imageName, 'storage');
+    assert.equal(walBlock.blockers[0].reason, 'storage-baseline-drift');
+    assert.equal(lsExecCount, 1);
+
+    // Restore clean baseline and advance to >= 500ms -> tasklist re-runs and detects language_server.exe
+    const baseline2 = sampleStorageSettleSnapshot(convDir);
+    fakeNow += 500;
+    lsFound = true;
+    const lsBlock = evaluateWindowsFastLoopGuardSync({
+      convDir,
+      lockfilePath,
+      settleBaseline: baseline2,
+      lsCheckState: lsState,
+      lsCheckIntervalMs: 500,
+      nowFn: () => fakeNow,
+      exec: () => {
+        lsExecCount += 1;
+        return Buffer.from('"language_server.exe","7788","Console","1","120,000 K"\r\n', 'utf8');
+      },
+    });
+    assert.equal(lsBlock.running, true);
+    assert.equal(lsBlock.blockers[0].imageName, 'language_server.exe');
+    assert.equal(lsExecCount, 2);
+
+    // b-2) Three independent executeArchiveTaskSequence scenarios after 1st bundle moved:
+    // (1) lockfile recreated at 30ms
+    const { subIds: lockSubs } = seedFreshExitFixture(3);
+    const resLock30 = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: () => noLsCsv,
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const ok = realCheck();
+              sleepMs(30);
+              return ok;
+            }
+            if (calls === 3) fs.writeFileSync(lockfilePath, '');
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resLock30.ok, false);
+    assert.equal(resLock30.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resLock30.movedCount, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${lockSubs[1]}.db`)), true);
+
+    // (2) conversation_summaries.db-wal rewritten at 30ms
+    const { subIds: walSubs } = seedFreshExitFixture(3);
+    const resWal30 = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: () => noLsCsv,
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const ok = realCheck();
+              sleepMs(30);
+              return ok;
+            }
+            if (calls === 3) fs.writeFileSync(path.join(baseDir, 'conversation_summaries.db-wal'), 'wal-drift-30ms');
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resWal30.ok, false);
+    assert.equal(resWal30.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resWal30.movedCount, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${walSubs[1]}.db`)), true);
+
+    // (3) language_server.exe spawned on next >=500ms tasklist probe
+    const { subIds: lsSubs } = seedFreshExitFixture(3);
+    let spawnLsNext = false;
+    const resLs500 = await arch.executeArchiveTaskSequence(
+      {
+        action: 'archive-and-restart',
+        convDir,
+        archiveDir,
+        brainDir,
+        hostPid: 999999,
+        cdpPort: 59999,
+        gracefulQuit: false,
+        relaunch: false,
+        settleMs: 10,
+        recheckGapMs: 5,
+      },
+      {
+        platform: 'win32',
+        lockfilePath,
+        killFn: () => { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; },
+        probeCdpPortFn: async () => ({ status: 'refused' }),
+        execAsync: async () => cleanVerboseCsv,
+        execSync: () => (spawnLsNext
+          ? Buffer.from('"language_server.exe","8812","Console","1","120,000 K"\r\n', 'utf8')
+          : noLsCsv),
+        archiveFn: (opts) => {
+          let calls = 0;
+          const realCheck = opts.checkRunning;
+          const wrapped = () => {
+            calls += 1;
+            if (calls === 2) {
+              const ok = realCheck();
+              sleepMs(520);
+              return ok;
+            }
+            if (calls === 3) spawnLsNext = true;
+            return realCheck();
+          };
+          wrapped.__allowLoopThrottle = realCheck.__allowLoopThrottle;
+          return arch.archiveConversations({ ...opts, checkRunning: wrapped });
+        },
+      }
+    );
+    assert.equal(resLs500.ok, false);
+    assert.equal(resLs500.code, 'LANGUAGE_SERVER_RUNNING');
+    assert.equal(resLs500.movedCount, 1);
+    assert.equal(fs.existsSync(path.join(convDir, `${lsSubs[1]}.db`)), true);
   } finally {
     clearVerifiedRefusedHubCache();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { BackgroundStatistics } from './background-statistics.mjs';
 import { dirname, join } from 'node:path';
 import { collectionFailure } from './collection-state.mjs';
 import { createHash } from 'node:crypto';
-import { quotaAccountHash, quotaContextKey } from '../../../../src/daemon/quota-guard.mjs';
+import { quotaAccountHash, quotaContextKey, runWithQuotaAccountContext } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
@@ -182,10 +182,17 @@ export class MetricsStore {
   storageScope(identity = this.identity) { return identity || LOCAL_SCOPE; }
   quota = null;
   quotaAt = 0;
+  quotaDegraded = false;
+  quotaDegradedCount = 0;
+  quotaDegradedRetryAfter = 0;
+  quotaStaleReason = null;
   lastResetRefreshAttemptAt = 0;
   quotaFailureCount = 0;
   quotaRetryAfter = 0;
   quotaLastError = null;
+  quotaPrimaryFailureCount = 0;
+  quotaPrimaryRetryAfter = 0;
+  quotaPrimaryLastError = null;
   quotaPending = null;
   identity = null;
   serverPid = null;
@@ -279,7 +286,18 @@ export class MetricsStore {
       });
       return changed ? next : groups;
     };
-    if (!force && !resetDue && this.quota && now - this.quotaAt < 60000) {
+    if (!force && this.quotaDegraded && now < this.quotaDegradedRetryAfter) {
+      if (this.quota) this.quota = applyLiveExpiry(this.quota);
+      return;
+    }
+    if (!force && now < this.quotaPrimaryRetryAfter) {
+      if (this.quota) {
+        this.quota = applyLiveExpiry(this.quota);
+        return;
+      }
+      if (this.quotaPrimaryLastError) throw this.quotaPrimaryLastError;
+    }
+    if (!force && !resetDue && !this.quotaDegraded && this.quota && now - this.quotaAt < 60000) {
       this.quota = applyLiveExpiry(this.quota);
       return;
     }
@@ -289,7 +307,7 @@ export class MetricsStore {
     }
     if (this.quotaPending) return this.quotaPending;
     if (resetDue) this.lastResetRefreshAttemptAt = now;
-    const forceUpstreamQuota = Boolean(force || resetDue || !this.quotaAt || (now - this.quotaAt >= 60000));
+    const forceUpstreamQuota = Boolean(force || resetDue || this.quotaDegraded || !this.quotaAt || (now - this.quotaAt >= 60000));
     let epoch = this.epoch;
     this.quotaPending = (async () => {
       let user;
@@ -317,10 +335,17 @@ export class MetricsStore {
         this.client.resetTrajectories?.();
         this.quota = null;
         this.quotaAt = 0;
+        this.quotaDegraded = false;
+        this.quotaDegradedCount = 0;
+        this.quotaDegradedRetryAfter = 0;
+        this.quotaStaleReason = null;
         this.lastResetRefreshAttemptAt = 0;
         this.quotaFailureCount = 0;
         this.quotaRetryAfter = 0;
         this.quotaLastError = null;
+        this.quotaPrimaryFailureCount = 0;
+        this.quotaPrimaryRetryAfter = 0;
+        this.quotaPrimaryLastError = null;
         this.sessions.clear();
         this.summaries = [];
         this.summariesAt = 0;
@@ -332,7 +357,11 @@ export class MetricsStore {
       let primaryQuota = null;
       let quotaErr = null;
       try {
-        const response = await this.client.call('RetrieveUserQuotaSummary', forceUpstreamQuota ? { forceRefresh: true } : {});
+        const scopeKey = this.quotaScopeKey || this.client?.server?.scopeKey || 'local';
+        const response = await runWithQuotaAccountContext(
+          { accountHash: identity || null, scopeKey },
+          () => this.client.call('RetrieveUserQuotaSummary', forceUpstreamQuota ? { forceRefresh: true } : {})
+        );
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
         fetchedAt = response?.fetchedAt ?? Date.now();
         primaryQuota = quotaMetrics(response);
@@ -346,13 +375,43 @@ export class MetricsStore {
       if (!hasUsablePool(primaryQuota)) {
         const fallbackQuota = fallbackQuotaFromUserStatus(user);
         if (hasUsablePool(fallbackQuota)) {
+          const ts = Date.now();
           this.quota = fallbackQuota;
-          this.quotaAt = Date.now();
+          this.quotaAt = ts;
+          this.quotaDegraded = true;
+          this.quotaDegradedCount = Math.min((this.quotaDegradedCount || 0) + 1, 5);
+          this.quotaDegradedRetryAfter = ts + Math.min(60000, 5000 * (2 ** (this.quotaDegradedCount - 1)));
+          this.quotaStaleReason = quotaErr ? String(quotaErr.message || quotaErr) : 'quota_fallback';
           return;
         }
-        if (quotaErr) throw quotaErr;
+        const primaryBackoffs = [5000, 15000, 30000, 60000];
+        this.quotaPrimaryFailureCount = Math.min((this.quotaPrimaryFailureCount || 0) + 1, 4);
+        const backoffMs = primaryBackoffs[this.quotaPrimaryFailureCount - 1] ?? 60000;
+        this.quotaPrimaryRetryAfter = Date.now() + backoffMs;
+        this.quotaPrimaryLastError = quotaErr || new Error('empty_quota_groups');
+        if (quotaErr) {
+          if (this.quota) {
+            this.quotaDegraded = true;
+            this.quotaStaleReason = String(quotaErr.message || quotaErr);
+          }
+          throw quotaErr;
+        }
+        if (!hasUsablePool(this.quota)) {
+          this.quota = Array.isArray(primaryQuota) ? primaryQuota : [];
+          this.quotaAt = 0;
+        }
+        this.quotaDegraded = true;
+        this.quotaStaleReason = 'empty_quota_groups';
+        return;
       }
-      this.quota = Array.isArray(primaryQuota) ? primaryQuota : [];
+      this.quotaDegraded = false;
+      this.quotaDegradedCount = 0;
+      this.quotaDegradedRetryAfter = 0;
+      this.quotaStaleReason = null;
+      this.quotaPrimaryFailureCount = 0;
+      this.quotaPrimaryRetryAfter = 0;
+      this.quotaPrimaryLastError = null;
+      this.quota = primaryQuota;
       this.quotaAt = fetchedAt ?? Date.now();
     })().finally(() => { this.quotaPending = null; });
     return this.quotaPending;
@@ -610,9 +669,16 @@ export class MetricsStore {
         this.transcripts?.reset();
         this.quota = null;
         this.quotaAt = 0;
+        this.quotaDegraded = false;
+        this.quotaDegradedCount = 0;
+        this.quotaDegradedRetryAfter = 0;
+        this.quotaStaleReason = null;
         this.quotaFailureCount = 0;
         this.quotaRetryAfter = 0;
         this.quotaLastError = null;
+        this.quotaPrimaryFailureCount = 0;
+        this.quotaPrimaryRetryAfter = 0;
+        this.quotaPrimaryLastError = null;
         this.sessions.clear();
         this.identity = null;
         this.summaries = [];
@@ -659,9 +725,15 @@ export class MetricsStore {
         collection = { ...entry?.collection, ...this.background?.state(conversationId.toLowerCase()), freshness: usableMetrics(speed) ? 'saved' : 'unavailable', lastSuccessAt: entry.lastSuccessAt || null };
       }
     }
+    if (this.quotaDegraded && connection === 'live') {
+      connection = 'degraded';
+    }
+    const stale = Boolean(this.quotaDegraded || connection !== 'live');
     return {
       connection,
       error,
+      stale,
+      ...(this.quotaStaleReason && error == null ? { quotaError: this.quotaStaleReason } : {}),
       sessionError,
       collection,
       serverTime: new Date().toISOString(),
@@ -677,9 +749,16 @@ export class MetricsStore {
 
   dispose() {
     this.disposed = true;
+    this.quotaDegraded = false;
+    this.quotaDegradedCount = 0;
+    this.quotaDegradedRetryAfter = 0;
+    this.quotaStaleReason = null;
     this.quotaFailureCount = 0;
     this.quotaRetryAfter = 0;
     this.quotaLastError = null;
+    this.quotaPrimaryFailureCount = 0;
+    this.quotaPrimaryRetryAfter = 0;
+    this.quotaPrimaryLastError = null;
     this.background?.dispose();
     this.delegated.dispose();
     this.transcripts?.reset();

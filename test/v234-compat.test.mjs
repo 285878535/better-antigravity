@@ -2123,6 +2123,7 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
         const { doc, home, storage } = makeQuotaDom();
         let bridgeCalls = 0;
         let pendingResolve = null;
+        let mockBridgeSnap = { connection: 'offline', groups: [] };
         globalThis.document = doc;
         globalThis.localStorage = storage;
         globalThis.window = {
@@ -2132,7 +2133,7 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
               if (pendingResolve === 'HOLD') {
                 return new Promise((resolve) => { pendingResolve = resolve; });
               }
-              return Promise.resolve({ connection: 'offline', groups: [] });
+              return Promise.resolve(mockBridgeSnap);
             },
           },
         };
@@ -2164,7 +2165,8 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
         await new Promise((r) => origSetTimeout(r, 15));
         assert.equal(bridgeCalls, 4, 'Quotas tab switch after 20s cooldown may retry');
 
-        // 5c) Refresh button manual cooldown (5s)
+        // 5c) Refresh button manual cooldown (5s) after successful live refresh
+        mockBridgeSnap = { connection: 'live', groups: liveGroups };
         const getRefreshBtn = () => home.querySelector('.ag-cs-quota-refresh');
         getRefreshBtn().click();
         await new Promise((r) => origSetTimeout(r, 15));
@@ -2172,11 +2174,14 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
         fakeNow += 4999;
         getRefreshBtn().click();
         await new Promise((r) => origSetTimeout(r, 15));
-        assert.equal(bridgeCalls, 5, 'Rapid manual refresh button clicks within 5s must be throttled');
+        assert.equal(bridgeCalls, 5, 'Rapid manual refresh button clicks within 5s after success must be throttled');
         fakeNow += 1;
         getRefreshBtn().click();
         await new Promise((r) => origSetTimeout(r, 15));
         assert.equal(bridgeCalls, 6, 'Manual refresh button after 5s cooldown proceeds');
+
+        mockBridgeSnap = { connection: 'offline', groups: [] };
+        ctl.clearQuota();
 
         // 5d) Direct programmatic refreshLiveTelemetrySnapshot(true) is NOT blocked by 5s UI button cooldown
         await ctl.refreshLiveTelemetrySnapshot(true);
@@ -2317,6 +2322,104 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
         daemon._lazyStore.dispose();
       } finally {
         fs.rmSync(tmpDataDir, { recursive: true, force: true });
+      }
+    }
+
+    // 7) Issue #335: Quotas refresh button penetrates 45s live cache, degraded snaps, and failed manual click locks
+    {
+      let fakeNow = 500_000;
+      Date.now = () => fakeNow;
+      try {
+        const { doc, home, storage } = makeQuotaDom();
+        const reqs = [];
+        const makeGroupSnap = (rem, extra = {}) => ({
+          connection: 'live',
+          ...extra,
+          groups: [{
+            id: 'gemini',
+            name: 'Gemini',
+            windows: { '5h': { available: true, remaining: rem, resetAt: future5h } },
+          }],
+        });
+        let nextSnap = makeGroupSnap(0.8);
+        globalThis.document = doc;
+        globalThis.localStorage = storage;
+        globalThis.window = {
+          __agPrismMetricsBridge: {
+            getMetrics: async (req) => {
+              reqs.push(req);
+              if (nextSnap instanceof Error) throw nextSnap;
+              return nextSnap;
+            },
+          },
+        };
+        const ctl = makeCtl();
+        ctl.renderHomePanel(true);
+
+        // 7a) Switch to Quotas tab (80%), then inside 45s cooldown click Refresh -> penetrates 45s and renders 42%
+        home.querySelector('[data-tab="quotas"]').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('80%'), true);
+        fakeNow += 5_500;
+        nextSnap = makeGroupSnap(0.42);
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(reqs.at(-1)?.force, true);
+        assert.equal(reqs.at(-1)?.quotaRefresh, true);
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('42%'), true);
+
+        // 7b) Degraded snapshot sets data-quota-stale="1", clears 45s/5s locks, and allows immediate refresh + tab re-warm
+        fakeNow += 6_000;
+        nextSnap = makeGroupSnap(0.61, { connection: 'degraded', stale: true });
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(home.querySelector('.ag-cs-quota-wrap')?.getAttribute('data-quota-stale'), '1');
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('61%'), true);
+
+        fakeNow += 100;
+        nextSnap = makeGroupSnap(0.77, { connection: 'live', stale: false });
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(home.querySelector('.ag-cs-quota-wrap')?.getAttribute('data-quota-stale'), null);
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('77%'), true);
+
+        // 7c) Degraded snapshot also allows non-force refresh & tab re-warm without 45s short-circuit
+        fakeNow += 6_000;
+        nextSnap = makeGroupSnap(0.55, { connection: 'degraded', stale: true });
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        const beforeWarmCalls = reqs.length;
+        fakeNow += 20_500;
+        nextSnap = makeGroupSnap(0.93, { connection: 'live', stale: false });
+        home.querySelector('[data-tab="overview"]').click();
+        home.querySelector('[data-tab="quotas"]').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(reqs.length, beforeWarmCalls + 1);
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('93%'), true);
+
+        // 7d) Failed manual click immediately unlocks 5s manual cooldown + penetrates 15s fail cooldown on immediate retry
+        fakeNow += 6_000;
+        nextSnap = { connection: 'offline', groups: [] };
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        const failCount = reqs.length;
+        fakeNow += 100;
+        nextSnap = makeGroupSnap(0.88, { connection: 'live', stale: false });
+        home.querySelector('.ag-cs-quota-refresh').click();
+        await new Promise((r) => origSetTimeout(r, 15));
+        assert.equal(reqs.length, failCount + 1, 'Failed manual refresh must not lock 5s retry');
+        assert.equal(reqs.at(-1)?.force, true);
+        assert.equal(reqs.at(-1)?.quotaRefresh, true);
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('88%'), true);
+
+        // 7e) Programmatic { forceRefresh: true } penetrates 45s live cache even when force=false
+        fakeNow += 1_000;
+        nextSnap = makeGroupSnap(0.67, { connection: 'live', stale: false });
+        await ctl.refreshLiveTelemetrySnapshot(false, { forceRefresh: true });
+        assert.equal(reqs.at(-1)?.force, true);
+        assert.equal(home.querySelector('.ag-cs-quota-win-val')?.textContent?.startsWith('67%'), true);
+      } finally {
+        Date.now = origDateNow;
       }
     }
   } finally {

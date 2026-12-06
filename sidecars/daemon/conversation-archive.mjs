@@ -39,6 +39,7 @@ import {
   createLoopRunningChecker,
   evaluateWindowsHostExitGateSync,
   evaluateWindowsHostExitGateAsync,
+  evaluateWindowsFastLoopGuardSync,
   probeWindowsLockfileReleasedSync,
   resolveWindowsAntigravityLockfilePath,
   parseWindowsTasklistMemoryCsv,
@@ -69,6 +70,7 @@ export {
   createLoopRunningChecker,
   evaluateWindowsHostExitGateSync,
   evaluateWindowsHostExitGateAsync,
+  evaluateWindowsFastLoopGuardSync,
   parseWindowsTasklistMemoryCsv,
   parseWindowsAgyFamilyMemoryCsv,
   parsePosixPsRss,
@@ -1052,11 +1054,8 @@ export function archiveConversations({
       return m;
     };
 
-    // Verify both parent directories once up front so per-file moves avoid O(depth) redundant parent lstat walks
     assertPathChainNoSymlinks(scan.convDir, 'conversations directory');
     assertPathChainNoSymlinks(batchDir, 'batch directory');
-
-    // Write pre-move journal manifest BEFORE moving any file so crashes are always discoverable
     persistManifest('in-progress');
 
     const isRunningInLoop = createLoopRunningChecker(isRunning, checkRunning);
@@ -1222,7 +1221,6 @@ export function listArchiveBatches(archiveDir = getDefaultArchiveDir()) {
         rollbackFailed: Boolean(parsed.rollbackFailed),
       });
     } else {
-      // Crash-recovery discovery: surface batches containing orphaned DB files even if manifest is absent/corrupt
       try {
         const fb = scanBatchDirForFallbackItems(batchDir);
         if (fb.items.length > 0) {
@@ -2407,10 +2405,21 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     };
     return lastInspect.running;
   };
+  const buildWinGateBase = (gateOpts = {}) => ({
+    hostPid,
+    ownDaemonPid,
+    convDir,
+    ...(gateOpts?.ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
+    ...(gateOpts?.ignoreFileNames ? { ignoreFileNames: gateOpts.ignoreFileNames } : {}),
+    ...(gateOpts?.verifiedIsolatedAgyPids != null ? { verifiedIsolatedAgyPids: gateOpts.verifiedIsolatedAgyPids } : {}),
+    ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
+    ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
+    ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
+    ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
+    ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
+    ...(typeof hooks.probeStorageBusyFn === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusyFn } : {}),
+  });
   const safeIsRunningAsync = async (gateOpts = {}) => {
-    const ignoreConvDirSelfMtime = Boolean(gateOpts?.ignoreConvDirSelfMtime);
-    const ignoreFileNames = gateOpts?.ignoreFileNames ?? null;
-    const verifiedIsolatedAgyPids = gateOpts?.verifiedIsolatedAgyPids ?? null;
     try {
       if (hasCustomGate) return recordInspect(await hooks.evaluateExitGate());
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
@@ -2419,25 +2428,12 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
         return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
       }
       if (targetPlatform === 'win32') {
-        return recordInspect(
-          await evaluateWindowsHostExitGateAsync({
-            hostPid,
-            ownDaemonPid,
-            cdpPort,
-            convDir,
-            ...(ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
-            ...(ignoreFileNames ? { ignoreFileNames } : {}),
-            ...(verifiedIsolatedAgyPids !== null && verifiedIsolatedAgyPids !== undefined ? { verifiedIsolatedAgyPids } : {}),
-            ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
-            ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
-            ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
-            ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
-            ...(typeof hooks.probeCdpPortFn === 'function' ? { probeCdpPortFn: hooks.probeCdpPortFn } : {}),
-            ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
-            ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
-            ...(typeof hooks.probeStorageBusyFn === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusyFn } : {}),
-          })
-        );
+        return recordInspect(await evaluateWindowsHostExitGateAsync({
+          ...buildWinGateBase(gateOpts),
+          cdpPort,
+          ...(typeof hooks.execAsync === 'function' ? { execAsync: hooks.execAsync } : {}),
+          ...(typeof hooks.probeCdpPortFn === 'function' ? { probeCdpPortFn: hooks.probeCdpPortFn } : {}),
+        }));
       }
       return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
     } catch {
@@ -2445,9 +2441,6 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     }
   };
   const safeIsRunningSync = (gateOpts = {}) => {
-    const ignoreConvDirSelfMtime = Boolean(gateOpts?.ignoreConvDirSelfMtime);
-    const ignoreFileNames = gateOpts?.ignoreFileNames ?? null;
-    const verifiedIsolatedAgyPids = gateOpts?.verifiedIsolatedAgyPids ?? null;
     try {
       if (hasCustomInspect) return recordInspect(hooks.inspectProcesses());
       if (hasCustomCheck) {
@@ -2455,23 +2448,7 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
         return recordInspect({ running: r, blockers: r ? [{ imageName: 'custom-hook', pid: 0 }] : [] });
       }
       if (targetPlatform === 'win32') {
-        return recordInspect(
-          evaluateWindowsHostExitGateSync({
-            hostPid,
-            ownDaemonPid,
-            cdpAlreadyRefused: true,
-            convDir,
-            ...(ignoreConvDirSelfMtime ? { ignoreConvDirSelfMtime: true } : {}),
-            ...(ignoreFileNames ? { ignoreFileNames } : {}),
-            ...(verifiedIsolatedAgyPids !== null && verifiedIsolatedAgyPids !== undefined ? { verifiedIsolatedAgyPids } : {}),
-            ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
-            ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
-            ...(typeof hooks.tasklistCsv === 'string' || Buffer.isBuffer(hooks.tasklistCsv) ? { tasklistCsv: hooks.tasklistCsv } : {}),
-            ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
-            ...(typeof hooks.queryCommandLines === 'function' ? { queryCommandLines: hooks.queryCommandLines } : {}),
-            ...(typeof hooks.probeStorageBusyFn === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusyFn } : {}),
-          })
-        );
+        return recordInspect(evaluateWindowsHostExitGateSync({ ...buildWinGateBase(gateOpts), cdpAlreadyRefused: true }));
       }
       return recordInspect(inspectLanguageServerProcesses({ platform: targetPlatform }));
     } catch {
@@ -2729,38 +2706,36 @@ export async function executeArchiveTaskSequence(task = {}, hooks = {}) {
     }
 
     trace('SETTLE_PASSED', { settleMs, recheckGapMs, ignoredSidecars: lastInspect.ignoredSidecars });
+    const loopSettleBaseline = sampleStorageSettleSnapshot(convDir, hooks.fsImpl);
 
-    const shouldEnforceVerifiedAgyPids =
-      targetPlatform === 'win32' &&
-      !hasCustomGate &&
-      !hasCustomInspect &&
-      !hasCustomCheck &&
-      typeof hooks.queryCommandLines !== 'function';
+    const shouldEnforceVerifiedAgyPids = targetPlatform === 'win32' && !hasCustomGate && !hasCustomInspect && !hasCustomCheck && typeof hooks.queryCommandLines !== 'function';
     const verifiedIsolatedAgyPids = shouldEnforceVerifiedAgyPids
-      ? new Set(
-          (lastInspect.ignoredAcp || [])
-            .filter(
-              (x) =>
-                x &&
-                (x.isolatedNoStorageLock || x.isolatedAcp) &&
-                Number.isInteger(Number(x.pid)) &&
-                Number(x.pid) > 0
-            )
-            .map((x) => Number(x.pid))
-        )
+      ? new Set((lastInspect.ignoredAcp || []).filter((x) => x && (x.isolatedNoStorageLock || x.isolatedAcp) && Number.isInteger(Number(x.pid)) && Number(x.pid) > 0).map((x) => Number(x.pid)))
       : null;
 
     let opRes;
     const restoredFileNames = new Set();
+    const useWinFastLoop = shouldEnforceVerifiedAgyPids && !Object.prototype.hasOwnProperty.call(hooks, 'tasklistCsv');
+    const fastLoopLsState = { lastCheckedAt: 0 };
     const syncOpCheck = hasCustomGate
       ? () => false
-      : () =>
-          safeIsRunningSync({
+      : useWinFastLoop
+        ? () => recordInspect(evaluateWindowsFastLoopGuardSync({
+            convDir,
+            ...(gateLockfilePath !== undefined ? { lockfilePath: gateLockfilePath } : {}),
             ignoreConvDirSelfMtime: true,
             ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}),
-            verifiedIsolatedAgyPids,
-          });
-    syncOpCheck.__allowLoopThrottle = safeIsRunningSync.__allowLoopThrottle;
+            skipHubScan: false,
+            settleBaseline: loopSettleBaseline,
+            lsCheckState: fastLoopLsState,
+            lsCheckIntervalMs: 500,
+            ...(typeof hooks.execSync === 'function' ? { exec: hooks.execSync } : {}),
+            ...(typeof hooks.probeLockfileFn === 'function' ? { probeLockfileFn: hooks.probeLockfileFn } : {}),
+            ...(typeof hooks.probeStorageBusySync === 'function' ? { probeStorageBusyFn: hooks.probeStorageBusySync } : {}),
+            ...(typeof hooks.killFn === 'function' ? { killFn: hooks.killFn } : {}),
+          }))
+        : () => safeIsRunningSync({ ignoreConvDirSelfMtime: true, ...(restoredFileNames.size > 0 ? { ignoreFileNames: restoredFileNames } : {}), verifiedIsolatedAgyPids });
+    syncOpCheck.__allowLoopThrottle = useWinFastLoop ? false : safeIsRunningSync.__allowLoopThrottle;
     if (action === 'restore-and-restart' || action === 'restore') {
       opRes = runRestore({
         convDir,
