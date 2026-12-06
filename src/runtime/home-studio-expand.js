@@ -71,7 +71,9 @@
     '.ag-cs-hs-sync:hover:not(:disabled){color:var(--foreground);border-color:var(--ag-cs-border-2);background:var(--ag-cs-hover-wash)}' +
     '.ag-cs-hs-sync:disabled{opacity:.55;cursor:default}' +
     '.ag-cs-hs-pools{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;justify-content:flex-start;min-width:0}' +
-    '.ag-cs-hs-pool{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--ag-cs-r-md);border:1px solid var(--_kb);background:var(--_tb);box-shadow:var(--_sp);min-width:0}' +
+    '.ag-cs-hs-pool{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--ag-cs-r-md);border:1px solid var(--_kb);background:var(--_tb);box-shadow:var(--_sp);min-width:0;transition:var(--_t3),box-shadow .14s ease}' +
+    '.ag-cs-hs-pool:hover{border-color:var(--ag-cs-border-2);background:color-mix(in srgb,var(--foreground) 4.8%,var(--card));box-shadow:var(--_sp),0 2px 8px -4px #0000003D}' +
+    ':where(html[data-ag-cs-theme="light"],html>body:is(.theme-light,.light-theme,.light)) .ag-cs-hs-pool:hover{box-shadow:inset 0 1px 0 #FFFFFFF5,0 2px 6px -2px #0F172A14}' +
     '.ag-cs-hs-pool-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}' +
     '.ag-cs-hs-pool-name{font-size:12px;font-weight:600;line-height:16px;letter-spacing:-.01em;color:var(--foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
     '.ag-cs-hs-pace{flex:none;padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:600;line-height:14px;border:1px solid var(--_kb);color:var(--muted-foreground);background:color-mix(in srgb,currentColor 7%,#0000)}' +
@@ -200,6 +202,13 @@
     return state.seq;
   };
 
+  const syncPrismRim = (win) => {
+    const syncFn = win?.__agPrismRimSync || G.__agPrismRimSync;
+    if (isFn(syncFn)) {
+      try { syncFn(); } catch {}
+    }
+  };
+
   const animatePanelToggle = (panelEl, nextExpanded, commitDomFn, doc, win) => {
     const host = win || G;
     const seq = cancelPanelAnim(panelEl, host);
@@ -212,11 +221,13 @@
 
     if (!panelEl || !hasGeometry || !raf || isMotionDisabled(doc, host)) {
       commitDomFn();
+      syncPrismRim(host);
       return { animated: false, durationMs: 0, seq };
     }
 
     if (nextExpanded) {
       commitDomFn();
+      syncPrismRim(host);
       const lastRect = panelEl.getBoundingClientRect();
       const dx = Math.round(firstRect.left - lastRect.left);
       const dy = Math.round(firstRect.top - lastRect.top);
@@ -244,6 +255,7 @@
         state.cleanTimerId = 0;
         if (state.seq !== seq) return;
         cancelPanelAnim(panelEl, host);
+        syncPrismRim(host);
       }, EXPAND_DURATION_MS + 145);
       return { animated: true, durationMs: EXPAND_DURATION_MS, seq };
     }
@@ -259,6 +271,7 @@
       }
       resetPanelInlineAnim(panelEl);
       commitDomFn();
+      syncPrismRim(host);
       panelEl.setAttribute('data-ag-hs-anim', 'collapse-in');
       const st = panelEl.style;
       st.willChange = 'transform';
@@ -276,6 +289,7 @@
         state.cleanTimerId = 0;
         if (state.seq !== seq) return;
         cancelPanelAnim(panelEl, host);
+        syncPrismRim(host);
       }, COLLAPSE_SETTLE_MS + 35);
     };
 
@@ -384,7 +398,9 @@
       if (node) mainCol.appendChild(node);
     }
 
-    const sideCol = makeEl(doc, 'aside', 'ag-cs-hs-side', null, { 'data-ag-hs-quotas': '1' });
+    // Use <div role="region"> instead of <aside> so prism-rim-canvas SB_SEL ('aside,...')
+    // never misclassifies the right Live Quotas pane as the app sidebar and cuts off the rim.
+    const sideCol = makeEl(doc, 'div', 'ag-cs-hs-side', null, { 'data-ag-hs-quotas': '1', role: 'region', 'aria-label': strings.pools });
     const sideHead = makeEl(doc, 'div', 'ag-cs-hs-side-head');
     const sideTitle = makeEl(doc, 'span', 'ag-cs-hs-side-title');
     sideTitle.appendChild(makeEl(doc, 'i', 'ag-cs-hs-dot', null, { 'aria-hidden': 'true' }));

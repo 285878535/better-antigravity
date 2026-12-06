@@ -14,6 +14,7 @@ const ROOT = path.resolve(__dirname, '..');
 const usageCore = require(path.join(ROOT, 'usage-core.js'));
 const homeExpand = require(path.join(ROOT, 'src', 'runtime', 'home-studio-expand.js'));
 const homeStudio = require(path.join(ROOT, 'home-studio-panel.js'));
+const prismRimMod = require(path.join(ROOT, 'prism-rim-canvas.js'));
 const cdp = require(path.join(ROOT, 'cdp.js'));
 
 function makeNode(tag, attrs = {}) {
@@ -122,19 +123,32 @@ function makeNode(tag, attrs = {}) {
       for (const fn of listeners.get('click') || []) fn({ target: this, currentTarget: this });
     },
     matches(sel) {
-      const s = String(sel || '').trim();
-      if (!s) return false;
-      if (s.startsWith('#')) return this.id === s.slice(1);
-      if (s.startsWith('.')) {
-        const cls = this.className.split(/\s+/).filter(Boolean);
-        return cls.includes(s.slice(1));
-      }
-      const attrMatch = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
-      if (attrMatch) {
-        const [, k, val] = attrMatch;
-        return val === undefined ? this.hasAttribute(k) : this.getAttribute(k) === val;
+      for (const part of String(sel || '').split(',')) {
+        const s = part.trim();
+        if (!s) continue;
+        if (s.startsWith('#')) { if (this.id === s.slice(1)) return true; }
+        else if (s.startsWith('.')) {
+          const cls = this.className.split(/\s+/).filter(Boolean);
+          if (cls.includes(s.slice(1))) return true;
+        } else {
+          const attrMatch = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+          if (attrMatch) {
+            const [, k, val] = attrMatch;
+            if (val === undefined ? this.hasAttribute(k) : this.getAttribute(k) === val) return true;
+          } else if (/^[a-z][a-z0-9-]*$/i.test(s) && this.tagName === s.toUpperCase()) {
+            return true;
+          }
+        }
       }
       return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches?.(sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
     },
     querySelectorAll(sel) {
       const out = [];
@@ -435,7 +449,7 @@ test('animatePanelToggle obeys 0ms reduced-motion/performance/battery-saving gua
       panel.replaceChildren();
       if (next) {
         panel.setAttribute('data-expanded', '1');
-        panel.appendChild(makeNode('aside', { class: 'ag-cs-hs-side' }));
+        panel.appendChild(makeNode('div', { class: 'ag-cs-hs-side', role: 'region' }));
       } else {
         panel.removeAttribute('data-expanded');
         panel.appendChild(makeNode('div', { class: 'ag-cs-home-stats' }));
@@ -552,4 +566,113 @@ test('CSS hygiene, narrow-viewport stacking, light theme rules, and Ch12 bundle 
   const teardown = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs')).HOME_STUDIO_REMOVE_EXPRESSION;
   vm.runInNewContext(teardown, ctx);
   assert.equal(ctx.__agPrismHomeExpand, undefined, 'HOME_STUDIO_REMOVE_EXPRESSION must clean __agPrismHomeExpand');
+});
+
+test('Expanded right pane avoids <aside> SB_SEL prism cutoff, matches card hover sheen, and resyncs prism rim on 520<->768px toggle', async () => {
+  const h = createHarness({ initialStorage: { [homeExpand.EXPAND_STORAGE_KEY]: '1' } });
+  try {
+    await h.ctl.refreshUsageRollup(true);
+    await h.ctl.refreshLiveTelemetrySnapshot(true);
+    h.ctl.renderHomePanel(true);
+
+    const panel = h.home.querySelector('.ag-cs-home-panel');
+    const sidePane = h.home.querySelector('.ag-cs-hs-side');
+    const poolCard = h.home.querySelector('.ag-cs-hs-pool');
+    assert.ok(panel && sidePane && poolCard);
+    assert.equal(sidePane.tagName, 'DIV', 'right Live Quotas pane must use <div>, never <aside> (which triggers SB_SEL prism cutoff)');
+    assert.equal(sidePane.getAttribute('role'), 'region');
+    assert.equal(poolCard.closest('aside'), null, 'pool card must never sit inside an <aside> ancestor');
+    assert.ok(homeExpand.EXPAND_CSS.includes('.ag-cs-hs-pool:hover{'), 'pool cards must share dark hover sheen with KPI cards');
+    assert.ok(homeExpand.EXPAND_CSS.includes('.ag-cs-hs-pool:hover{box-shadow:inset 0 1px 0 #FFFFFFF5'), 'pool cards must share light hover elevation');
+
+    // Cross-module integration with real prism-rim-canvas.js
+    panel.setAttribute('data-ag-cs-prism-box', '1');
+    panel.setAttribute('data-ag-cs-prism-mirror', '1');
+    panel.classList = { contains: (c) => panel.className.split(/\s+/).includes(c) };
+    let expandedWidth = 768;
+    panel.getBoundingClientRect = () => ({ left: 100, top: 80, right: 100 + expandedWidth, bottom: 546, width: expandedWidth, height: 466 });
+
+    const origCreateEl = h.doc.createElement;
+    h.doc.createElement = (tag) => {
+      const n = origCreateEl(tag);
+      n.classList = { contains: (c) => n.className.split(/\s+/).includes(c) };
+      if (tag === 'canvas') {
+        n.width = 0;
+        n.height = 0;
+        const grad = { addColorStop() {} };
+        n.getContext = () => ({
+          clearRect() {},
+          beginPath() {},
+          roundRect() {},
+          stroke() {},
+          fillRect() {},
+          fill() {},
+          save() {},
+          restore() {},
+          clip() {},
+          translate() {},
+          createRadialGradient: () => grad,
+          createLinearGradient: () => grad,
+        });
+      }
+      return n;
+    };
+    Object.defineProperty(panel, 'firstElementChild', { get: () => panel.children[0] || null, configurable: true });
+    for (const c of panel.children) {
+      Object.defineProperty(c, 'nextElementSibling', { get: () => c.nextSibling, configurable: true });
+    }
+
+    const rafs = [];
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = (fn) => { rafs.push(fn); return rafs.length; };
+    globalThis.cancelAnimationFrame = () => {};
+    h.fakeWin.devicePixelRatio = 1;
+    h.fakeWin.requestAnimationFrame = globalThis.requestAnimationFrame;
+    h.fakeWin.cancelAnimationFrame = globalThis.cancelAnimationFrame;
+
+    const rimCtl = prismRimMod.createPrismRimCanvasController({
+      isDestroyed: () => false,
+      isDarkTheme: () => true,
+      motionReduced: () => false,
+      getMinFrameGapMs: () => 0,
+      getAmbientIntensity: () => 1,
+      getAccentTone: () => 'default',
+      canMountRealCanvas: () => true,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    try {
+      // Hovering inside the right-column quota pool card must KEEP pointer active & paint full 768px rim canvas!
+      rimCtl.onPointerMove({ clientX: 720, clientY: 260, target: poolCard });
+      assert.deepEqual(rimCtl.getLastPointerPos(), { x: 720, y: 260 }, 'pointer over right Live Quotas card must NOT snap to -9999');
+      while (rafs.length) rafs.shift()(performance.now());
+      const rimCv = panel.querySelector('.ag-cs-prism-rim-cv');
+      assert.ok(rimCv, 'outer Home Studio panel must mount .ag-cs-prism-rim-cv');
+      assert.equal(rimCv.width, 768, 'rim canvas must span full 768px expanded width without 520px truncation');
+      assert.equal(rimCv.height, 466, 'rim canvas must span full 466px panel height');
+
+      // Verify animatePanelToggle invokes __agPrismRimSync on expand/collapse
+      let syncCalls = 0;
+      const prevSync = h.fakeWin.__agPrismRimSync;
+      h.fakeWin.__agPrismRimSync = () => {
+        syncCalls += 1;
+        prevSync?.();
+      };
+      expandedWidth = 520;
+      homeExpand.animatePanelToggle(panel, false, () => panel.removeAttribute('data-expanded'), h.doc, {
+        ...h.fakeWin,
+        matchMedia: () => ({ matches: true }),
+      });
+      assert.ok(syncCalls >= 1, 'animatePanelToggle must invoke __agPrismRimSync to update rim geometry immediately');
+      while (rafs.length) rafs.shift()(performance.now());
+      assert.equal(rimCv.width, 520, 'rim canvas must cleanly resize back to 520px after collapse');
+    } finally {
+      rimCtl.teardown();
+      if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+      if (prevCaf === undefined) delete globalThis.cancelAnimationFrame; else globalThis.cancelAnimationFrame = prevCaf;
+    }
+  } finally {
+    h.restore();
+  }
 });
