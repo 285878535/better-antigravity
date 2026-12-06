@@ -1525,27 +1525,11 @@ var _curEffMap = () => (rememberEffort ? _effMap : null);
 var _recEff = (m, b, e) => { if (!rememberEffort || !b || !e || !_EFF_V[e] || m.get(b) === e) return; m.set(b, e); _saveEffMem(win, _effMap, _orchEffMap); };
 var lk = null, qM = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
 var activeMount = null, activePanel = null, activeShell = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _ovrTrig = null, _mntTrig = null, _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
-function findPanelShell(panel) {
-if (!panel) return null;
-var parent = panel.parentElement || panel.parentNode;
-if (parent && parent !== doc && parent !== doc.body && parent !== doc.documentElement) {
-var isOverlay = Boolean(parent.classList && parent.classList.contains && parent.classList.contains("agy-overlay"));
-var role = parent.getAttribute ? parent.getAttribute("role") : "";
-var modelOverlay = parent.getAttribute ? parent.getAttribute("data-ag-cs-model-overlay") : "";
-if (isOverlay || role === "menu" || modelOverlay === "1") return parent;
-}
-var closest = typeof panel.closest === "function" ? panel.closest('.agy-overlay, [role="menu"]') : null;
-return closest && closest !== panel && closest !== doc.body && closest !== doc.documentElement ? closest : null;
-}
 function syncPanelShell(panel) {
-var nextShell = findPanelShell(panel);
-if (activeShell && activeShell !== nextShell) {
-try { activeShell.removeAttribute(PANEL_SHELL_ATTR); } catch (e) {}
-}
+var nextShell = _MS?.findPanelShell ? _MS.findPanelShell(doc, panel) : null;
+if (activeShell && activeShell !== nextShell) { try { activeShell.removeAttribute(PANEL_SHELL_ATTR); } catch (e) {} }
 activeShell = nextShell;
-if (activeShell && activeShell.setAttribute && activeShell.getAttribute(PANEL_SHELL_ATTR) !== "1") {
-activeShell.setAttribute(PANEL_SHELL_ATTR, "1");
-}
+if (activeShell && activeShell.setAttribute && activeShell.getAttribute(PANEL_SHELL_ATTR) !== "1") activeShell.setAttribute(PANEL_SHELL_ATTR, "1");
 }
 function _trackTarget(ev) {
 try {
@@ -1865,19 +1849,27 @@ delete m.__cesSubUb; delete m.__cesSubBd;
 };
 _boundSubs.add(m);
 }
+function _relInert(targetPanel) {
+_MS?.releasePanelInertLock?.(doc, targetPanel, activeShell, activeSection, { attrHp: _A_HP, attrL3: _A_L3, isVis: _isTrigVisible });
+}
 function _syHide(p) {
-var nh = new Set(), ga = (e, k) => e?.getAttribute?.(k), hp = (e) => !!(e && (e === p || e.contains?.(p) || e.querySelector?.(_S_MP))), l2 = (e) => { if (!e) return false; if (ga(e, _A_L2) === "1" || e.querySelector?.("[" + _A_L2 + '="1"],' + _S_OR)) return true; for (var b of _boundSubs) if (b && (b === e || e.contains?.(b))) return true; return false; }, isPr = (e) => e && /^div$/i.test(e.tagName) && ga(e, "role") === "presentation", m, q, oe, c, isO;
+var nh = new Set(), dismissMenus = [], ga = (e, k) => e?.getAttribute?.(k), hp = (e) => !!(e && (e === p || e.contains?.(p) || e.querySelector?.(_S_MP))), l2 = (e) => { if (!e) return false; if (ga(e, _A_L2) === "1" || e.querySelector?.("[" + _A_L2 + '="1"],' + _S_OR)) return true; for (var b of _boundSubs) if (b && (b === e || e.contains?.(b))) return true; return false; }, isPr = (e) => e && /^div$/i.test(e.tagName) && ga(e, "role") === "presentation", m, q, oe, c, isO;
 if (p) {
 if (activeSection?.hasAttribute?.("data-base-ui-inert")) activeSection.removeAttribute("data-base-ui-inert");
 for (oe of doc?.querySelectorAll?.(_S_EOPT + "," + _S_OE + "," + _S_EH) || []) {
 isO = ga(oe, "data-testid") === _OP_E;
 if (isO && !hp(oe) && ga(oe, _A_L2) !== "1") nh.add(oe);
-if ((m = oe.closest?.('[role="menu"]')) && !hp(m) && (!isO || !l2(m))) { nh.add(m); if (!isO && isPr(q = m.parentElement) && !hp(q)) nh.add(q); }
+if ((m = oe.closest?.('[role="menu"]')) && !hp(m) && (!isO || !l2(m))) { nh.add(m); dismissMenus.push(m); if (!isO && isPr(q = m.parentElement) && !hp(q)) nh.add(q); }
 if (isO) for (c = oe.parentElement; c && c !== doc.body; c = c.parentElement) if (isPr(c) && !hp(c) && !l2(c)) nh.add(c);
 }
 }
 for (c of _hiddenEffSubs) if (!c || c.isConnected === false || !nh.has(c)) { try { c?.removeAttribute(_A_HP); } catch {} _hiddenEffSubs.delete(c); }
 for (c of nh) { try { if (ga(c, _A_HP) !== "1") c.setAttribute(_A_HP, "1"); } catch {} _hiddenEffSubs.add(c); }
+if (p && (dismissMenus.length > 0 || _hiddenL3.size > 0)) {
+_relInert(p);
+for (var dm of dismissMenus) { ((targetMenu) => { qM(() => { _MS?.dismissNestedSubmenu?.(win, targetMenu, activePanel, activeShell); if (activePanel === p) _relInert(p); }); })(dm); }
+for (var l3Menu of _hiddenL3.keys()) { if (l3Menu?.getAttribute?.("role") === "menu") ((targetMenu) => { qM(() => { _MS?.dismissNestedSubmenu?.(win, targetMenu, activePanel, activeShell); }); })(l3Menu); }
+} else if (p) { _relInert(p); }
 }
 function _sySubs(panel, c, p) {
 _boundSubs.forEach((m) => { if (!m || m.isConnected === false || !panel || !_isSub(m, c)) _ubSub(m); });
@@ -2031,6 +2023,7 @@ function _closeUsg(trigger,ev,relTarget){
 var tr=trigger||uOpenEl||uEl;rstUsg();
 var pop=tr?_findUsgPop(tr):null;
 if(!tr||!_usgPopOpen(tr,pop))return;
+if(pop&&pop.getAttribute?.("role")==="menu"&&_MS?.dismissNestedSubmenu?.(win,pop,activePanel,activeShell)){qM(()=>{if(activePanel===panel)_relInert(panel);});return;}
 var opts={pointerId:ev?.pointerId||1,pointerType:ev?.pointerType||"mouse",clientX:Number.isFinite(ev?.clientX)?ev.clientX:-9999,clientY:Number.isFinite(ev?.clientY)?ev.clientY:-9999,relatedTarget:relTarget||ev?.target||doc?.body||null};
 uSyn=true;
 try{
@@ -2053,9 +2046,10 @@ function _dismissUsgIfOutside(ev, rel) {
 clrUsgTm();
 if (uOpenEl && !_isInsideUsg(ev, uOpenEl, _findUsgPop(uOpenEl), rel)) _closeUsg(uOpenEl, ev, rel);
 }
+function _dismissUsgMenu(prevTrig){_MS?.dismissOpenUsageMenu?.(panel,doc,win,prevTrig,activePanel,activeShell,fUsg,()=>{if(activePanel===panel)_relInert(panel);},qM,(flag)=>{uSyn=flag;});}
 function onPeC(ev) {
 if (uSyn) return;
-if (fEg(ev.target)) { _dismissUsgIfOutside(ev); _stp(ev); return; }
+if (fEg(ev.target)) { var prevU = uOk ? uEl : null; _dismissUsgIfOutside(ev); _dismissUsgMenu(prevU); _stp(ev); return; }
 var trigger = fUsg(ev.target);
 if (!trigger) { _dismissUsgIfOutside(ev); return; }
 if ((uOk || uTm) && (uEl === trigger || uOpenEl === trigger)) { uCx = ev.clientX; uCy = ev.clientY; if (!uOk) _stp(ev); return; }
@@ -2065,7 +2059,7 @@ uTm = setTimeout(() => { uTm = null; _emitUsg(trigger, uCx, uCy, uPid, uPt); }, 
 }
 function onPoC(ev) {
 if (uSyn) return;
-if (fEg(ev.target)) { _dismissUsgIfOutside(ev); _stp(ev); return; }
+if (fEg(ev.target)) { var prevU = uOk ? uEl : null; _dismissUsgIfOutside(ev); _dismissUsgMenu(prevU); _stp(ev); return; }
 var trigger = fUsg(ev.target);
 if (!trigger) { _dismissUsgIfOutside(ev); return; }
 if (!uOk) { if (!uTm || uEl !== trigger) onPeC(ev); else { uCx = ev.clientX; uCy = ev.clientY; _stp(ev); } }

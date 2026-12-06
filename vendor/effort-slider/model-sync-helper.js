@@ -247,6 +247,93 @@
     }
   }
 
+  var _dismissedSubStamp = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function getAttrVal(el, key) { return el && typeof el.getAttribute === 'function' ? el.getAttribute(key) : null; }
+  function clearInertNode(node) { if (node && typeof node.removeAttribute === 'function' && (!node.hasAttribute || node.hasAttribute('data-base-ui-inert'))) try { node.removeAttribute('data-base-ui-inert'); } catch (e) {} }
+
+  function findPanelShell(doc, panel) {
+    if (!panel) return null;
+    var parent = panel.parentElement || panel.parentNode;
+    if (parent && parent !== doc && parent !== doc.body && parent !== doc.documentElement) {
+      if ((parent.classList && parent.classList.contains && parent.classList.contains('agy-overlay')) || getAttrVal(parent, 'role') === 'menu' || getAttrVal(parent, 'data-ag-cs-model-overlay') === '1') return parent;
+    }
+    var closest = typeof panel.closest === 'function' ? panel.closest('.agy-overlay, [role="menu"]') : null;
+    return closest && closest !== panel && closest !== doc.body && closest !== doc.documentElement ? closest : null;
+  }
+
+  function hasVisibleNestedSubmenu(doc, panel, activeShell, opts) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return false;
+    var hp = (opts && opts.attrHp) || 'data-ces-hide-panel', l3 = (opts && opts.attrL3) || 'data-ag-cs-orch-l3';
+    var isVis = opts && typeof opts.isVis === 'function' ? opts.isVis : isPanelOpenCandidate;
+    var menus = doc.querySelectorAll('[role="menu"]');
+    for (var i = 0; i < menus.length; i += 1) {
+      var menu = menus[i];
+      if (!menu || menu === panel || menu === activeShell || menu.contains?.(panel)) continue;
+      if (getAttrVal(menu, hp) === '1' || getAttrVal(menu, l3) === '1' || menu.closest?.('[' + hp + '="1"],[' + l3 + '="1"]')) continue;
+      if (isVis(menu)) return true;
+    }
+    return false;
+  }
+
+  function releasePanelInertLock(doc, panel, activeShell, activeSection, opts) {
+    if (!panel) return;
+    if (hasVisibleNestedSubmenu(doc, panel, activeShell, opts)) { clearInertNode(activeSection); return; }
+    var shell = activeShell || findPanelShell(doc, panel);
+    if (shell && shell.style && shell.style.pointerEvents === 'none') try { shell.style.pointerEvents = ''; } catch (e) {}
+    if (panel.style && panel.style.pointerEvents === 'none') try { panel.style.pointerEvents = ''; } catch (e) {}
+    clearInertNode(shell);
+    clearInertNode(panel);
+    for (var node of (panel.querySelectorAll ? panel.querySelectorAll('[data-base-ui-inert]') : [])) clearInertNode(node);
+  }
+
+  function dismissNestedSubmenu(win, subMenuEl, activePanel, activeShell) {
+    if (!subMenuEl || subMenuEl.isConnected === false || subMenuEl === activePanel || subMenuEl === activeShell || subMenuEl.contains?.(activePanel) || getAttrVal(subMenuEl, 'role') !== 'menu') return false;
+    if (_dismissedSubStamp) {
+      var nowAt = Date.now();
+      if (nowAt - (_dismissedSubStamp.get(subMenuEl) || 0) < 80) return false;
+      _dismissedSubStamp.set(subMenuEl, nowAt);
+    }
+    var fiberKey = Object.keys(subMenuEl).find(function (k) { return k.indexOf('__reactFiber$') === 0 || k.indexOf('__reactInternalInstance$') === 0; });
+    for (var fiber = fiberKey ? subMenuEl[fiberKey] : null, depth = 0; fiber && depth < 18; depth += 1, fiber = fiber.return) {
+      var props = fiber.memoizedProps;
+      if (props && (props.modelOptions || typeof props.setIsOpen === 'function')) break;
+      var store = props && ((props.value && props.value.store) || props.store);
+      if (store && typeof store.setOpen === 'function') {
+        try {
+          var Ev = (win && win.Event) || (typeof Event === 'function' ? Event : null);
+          store.setOpen(false, { reason: 'none', event: Ev ? new Ev('none') : {}, cancel: function () {}, allowPropagation: function () {}, isCanceled: false, isPropagationAllowed: false });
+          return true;
+        } catch (e) {}
+        break;
+      }
+    }
+    return false;
+  }
+
+  function dismissOpenUsageMenu(panel, doc, win, usageTriggerEl, activePanel, activeShell, findUsgFn, onRelease, queueMicroFn, setSyntheticFn) {
+    if (!panel) return;
+    var trig = getAttrVal(usageTriggerEl, 'aria-expanded') === 'true' ? usageTriggerEl : null;
+    if (!trig && panel.querySelectorAll && typeof findUsgFn === 'function') {
+      for (var cand of panel.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]')) {
+        if (findUsgFn(cand)) { trig = cand; break; }
+      }
+    }
+    if (!trig) return;
+    var ctrlId = getAttrVal(trig, 'aria-controls') || getAttrVal(trig.querySelector?.('[aria-controls]'), 'aria-controls');
+    var subMenu = ctrlId && doc && doc.getElementById ? doc.getElementById(ctrlId) : null;
+    if (subMenu && dismissNestedSubmenu(win, subMenu, activePanel, activeShell)) {
+      if (typeof queueMicroFn === 'function' && typeof onRelease === 'function') queueMicroFn(onRelease);
+      return;
+    }
+    try {
+      var PE = (win && win.PointerEvent) || (typeof PointerEvent !== 'undefined' ? PointerEvent : null);
+      var ME = (win && win.MouseEvent) || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
+      if (typeof setSyntheticFn === 'function') setSyntheticFn(true);
+      if (typeof PE === 'function') trig.dispatchEvent(new PE('pointerleave', { bubbles: false, cancelable: true }));
+      if (typeof ME === 'function') trig.dispatchEvent(new ME('mouseleave', { bubbles: false, cancelable: true }));
+    } catch (e) {} finally { if (typeof setSyntheticFn === 'function') setSyntheticFn(false); }
+  }
+
   return {
     isPanelOpenCandidate: isPanelOpenCandidate,
     findOpenPanel: findOpenPanel,
@@ -256,5 +343,10 @@
     syncTriggerBtnVisual: syncTriggerBtnVisual,
     syncAllVisibleTriggers: syncAllVisibleTriggers,
     observeMultiSeats: observeMultiSeats,
+    findPanelShell: findPanelShell,
+    hasVisibleNestedSubmenu: hasVisibleNestedSubmenu,
+    releasePanelInertLock: releasePanelInertLock,
+    dismissNestedSubmenu: dismissNestedSubmenu,
+    dismissOpenUsageMenu: dismissOpenUsageMenu,
   };
 });
