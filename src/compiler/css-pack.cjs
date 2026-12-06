@@ -129,7 +129,7 @@ function minifyCss(css) {
 }
 
 function serializeJsValue(val) {
-  return JSON.stringify(val).replace(/[<>/\u2028\u2029]/g, (ch) =>
+  return JSON.stringify(val).replace(/[<>\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
 }

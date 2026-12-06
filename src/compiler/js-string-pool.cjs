@@ -9,7 +9,6 @@ const {
   tokenizeJs,
   createShortNameGen,
 } = require('./js-tokenizer.cjs');
-const { serializeJsonForEval } = require('../utils/fs-safe.cjs');
 const { mangleSafeLocals } = require('./js-mangler.cjs');
 const {
   serializeTokens,
@@ -474,7 +473,7 @@ function internAndPackModuleStrings(tokens, opts = null) {
     const varNames = activeItems.map((x) => x.varName);
     const joined = activeItems.map((x) => x.strVal).join(SEP);
     const packedExpr = packTextJsExpr(joined, 760);
-    return `{const[${varNames.join(',')}]=${packedExpr}.split(${serializeJsonForEval(SEP)});${bodyCode}}`;
+    return `{const[${varNames.join(',')}]=${packedExpr}.split("\\x7f");${bodyCode}}`;
   });
 }
 
