@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -997,4 +998,658 @@ test('14. Issue #260 (3) & Codex P2-8: verify landed paste text, blur body-origi
     ['insertLineBreak', ''],
     ['insertText', 'line 3'],
   ], 'Lexical fallback must emit line-by-line insertText + insertLineBreak preserving blank lines');
+});
+
+test('15. P0 anti-resurrection (1): zero-debounce empty delete, zero-width stripping, and post-load echo suppression', async () => {
+  assert.equal(client.isEmptyText(''), true);
+  assert.equal(client.isEmptyText('  \u200B\u200C\u200D\u2060\uFEFF \n '), true);
+  assert.equal(client.isEmptyText('\u200Ba\uFEFF'), false);
+
+  let now = 1000;
+  const env = createFakeEnv({ pathname: '/c/zero-debounce' });
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, now: () => now, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('c:zero-debounce')?.resolve({ ok: true, text: 'loaded draft', found: true });
+  await flushMicrotasks();
+  assert.equal(env.editor.value, 'loaded draft');
+
+  // Echo input within 40ms with identical text must NOT send upsert
+  now += 15;
+  env.editor.dispatchEvent(fakeEvent('input', { target: env.editor }));
+  await wait(270);
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-upsert').length, 0, 'post-load echo within 40ms must be suppressed');
+
+  // Clearing to zero-width-only text emits drafts-delete synchronously (0ms, no 250ms wait)
+  env.typeInto('\u200B\u200C\u200D\u2060\uFEFF  ');
+  const deletes = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:zero-debounce');
+  assert.equal(deletes.length, 1, 'clearing editor to empty/zero-width must emit drafts-delete immediately at 0ms');
+  await flushMicrotasks();
+
+  // Real edit within 40ms after a subsequent load is NOT suppressed
+  env.win.location.pathname = '/c/real-edit';
+  rt.refreshTarget();
+  await flushMicrotasks();
+  env.takeLoad('c:real-edit')?.resolve({ ok: true, text: 'seed', found: true });
+  await flushMicrotasks();
+  now += 10;
+  env.typeInto('');
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:real-edit').length, 1);
+  rt.destroy();
+});
+
+test('16. P0 anti-resurrection (2): Ctrl/Cmd+Z and beforeinput historyUndo/historyRedo/insertReplacementText delete probes', async () => {
+  const env = createFakeEnv({ pathname: '/c/undo-del' });
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('c:undo-del')?.resolve({ ok: true, text: 'undo me', found: true });
+  await flushMicrotasks();
+
+  // Ctrl+Z -> empty triggers immediate delete
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'z', ctrlKey: true, target: env.editor }));
+  env.editor.value = '';
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 1, 'Ctrl+Z to empty must delete draft');
+
+  // Re-populate and test Cmd+Z (metaKey)
+  env.typeInto('cmd undo');
+  await wait(280);
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'Z', metaKey: true, target: env.editor }));
+  env.editor.value = '';
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 2, 'Cmd+Z to empty must delete draft');
+
+  // beforeinput historyUndo, historyRedo, insertReplacementText (empty/null data)
+  for (const [idx, evInit] of [
+    [3, { inputType: 'historyUndo' }],
+    [4, { inputType: 'historyRedo' }],
+    [5, { inputType: 'insertReplacementText', data: '' }],
+    [6, { inputType: 'insertReplacementText', data: null }],
+  ]) {
+    env.typeInto(`draft-${idx}`);
+    await wait(280);
+    env.editor.dispatchEvent(fakeEvent('beforeinput', { ...evInit, target: env.editor }));
+    env.editor.value = '';
+    await flushMicrotasks();
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, idx, `beforeinput ${evInit.inputType} must delete draft`);
+  }
+
+  // Non-empty insertReplacementText must NOT trigger delete probe
+  env.typeInto('keep me');
+  await wait(280);
+  env.editor.dispatchEvent(fakeEvent('beforeinput', { inputType: 'insertReplacementText', data: 'abc', target: env.editor }));
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 6);
+  rt.destroy();
+});
+
+test('17. P0 anti-resurrection (3): editor MutationObserver (childList/subtree only) and keyup emptying detection', async () => {
+  const env = createFakeEnv({ pathname: '/c/mo-keyup' });
+  const observed = [];
+  let disconnected = 0;
+  env.win.MutationObserver = class FakeMO {
+    constructor(cb) { this.cb = cb; }
+    observe(target, options) { observed.push({ target, options, inst: this }); }
+    disconnect() { disconnected += 1; }
+  };
+
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('c:mo-keyup')?.resolve({ ok: true, text: 'from lexical', found: true });
+  await flushMicrotasks();
+
+  const edObs = observed.find((o) => o.target === env.editor);
+  assert.ok(edObs, 'mountInstance must attach a MutationObserver on the editor node');
+  assert.deepEqual(edObs.options, { childList: true, subtree: true }, 'editor MO must NOT use characterData: true');
+
+  // After a non-deletion user edit keydown, clearing editor without firing input -> editor MO detects empty and commits delete
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'a', target: env.editor }));
+  env.editor.value = '';
+  edObs.inst.cb([]);
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 1, 'editor MO emptying after user edit must emit drafts-delete');
+
+  // Re-save draft, clear without input/keydown -> keyup on non-ed target ignored, keyup on ed triggers delete
+  env.typeInto('before keyup');
+  await wait(280);
+  env.editor.value = '';
+  env.editor.dispatchEvent(fakeEvent('keyup', { target: { other: true } }));
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 1, 'keyup from non-editor target must be ignored');
+  env.editor.dispatchEvent(fakeEvent('keyup', { target: env.editor }));
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 2, 'keyup on emptied editor must emit drafts-delete');
+
+  rt.destroy();
+  assert.ok(disconnected >= 2, 'destroy must disconnect all MutationObservers');
+});
+
+test('18. P0 anti-resurrection (4): blur & onRouteChange handoff protection + session A->B->A slow delete ordering', async () => {
+  // 1) blur on emptied editor after recent user edit in same scope/epoch flushes delete
+  {
+    const env = createFakeEnv({ pathname: '/c/blur-del' });
+    const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+    await flushMicrotasks();
+    env.takeLoad('c:blur-del')?.resolve({ ok: true, text: 'blur delete me', found: true });
+    await flushMicrotasks();
+
+    env.editor.dispatchEvent(fakeEvent('keydown', { key: 'a', target: env.editor }));
+    env.editor.value = '';
+    env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:blur-del').length, 1);
+    rt.destroy();
+  }
+
+  // 2) onRouteChange flushes pendingDeleteProbe when editor is already empty in same scope before bumping epoch
+  {
+    const env = createFakeEnv({ pathname: '/c/route-del' });
+    env.root.setAttribute = () => {};
+    let curCid = 'route-del';
+    env.root.getAttribute = (k) => (k === 'data-cascade-id' ? curCid : null);
+    const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+    await flushMicrotasks();
+    env.takeLoad('c:route-del')?.resolve({ ok: true, text: 'pending route del', found: true });
+    await flushMicrotasks();
+
+    env.editor.dispatchEvent(fakeEvent('keydown', { key: 'Backspace', target: env.editor }));
+    env.editor.value = '';
+    env.win.location.hash = '#switching';
+    env.win.dispatchEvent('hashchange');
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:route-del').length, 1, 'onRouteChange must flush pending delete before bumping epoch');
+    rt.destroy();
+  }
+
+  // 3) Session A delete in-flight -> switch B -> switch back to A: A load waits for A delete so draft never resurrects
+  {
+    const env = createFakeEnv({ pathname: '/c/sess-a' });
+    const disk = new Map([['c:sess-a', 'ghost draft']]);
+    const deferredDeletes = [];
+    const rt = client.createRuntime({
+      window: env.win,
+      document: env.doc,
+      call: (action, payload) => {
+        env.actions.push({ action, payload });
+        if (action === 'drafts-load') {
+          return Promise.resolve({ ok: true, text: disk.get(payload.scopeKey) || '', found: disk.has(payload.scopeKey) });
+        }
+        if (action === 'drafts-delete') {
+          return new Promise((resolve) => {
+            deferredDeletes.push(() => {
+              disk.delete(payload.scopeKey);
+              resolve({ ok: true, deleted: true });
+            });
+          });
+        }
+        if (action === 'drafts-upsert') {
+          disk.set(payload.scopeKey, payload.text);
+        }
+        return Promise.resolve({ ok: true });
+      },
+      config: { composerDrafts: 'on' },
+    });
+    await flushMicrotasks();
+    assert.equal(env.editor.value, 'ghost draft');
+
+    env.typeInto('');
+    assert.equal(deferredDeletes.length, 1);
+
+    env.win.location.pathname = '/c/sess-b';
+    rt.refreshTarget();
+    await flushMicrotasks();
+    env.win.location.pathname = '/c/sess-a';
+    rt.refreshTarget();
+    await flushMicrotasks();
+
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-load' && a.payload.scopeKey === 'c:sess-a').length, 1, 'second load for A must wait on in-flight delete');
+    deferredDeletes[0]();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-load' && a.payload.scopeKey === 'c:sess-a').length, 2, 'second load for A runs after delete completes');
+    assert.equal(env.editor.value, '', 'deleted draft must NEVER resurrect on quick switch back to A');
+    rt.destroy();
+  }
+});
+
+test('19. P0 anti-resurrection (5): serial scopeQueues, stale write skipping, and store/RPC monotonic rev guard', async (t) => {
+  // 1) Client serial queue & stale intermediate upsert skip
+  const env = createFakeEnv({ pathname: '/c/rev-queue' });
+  const inFlightWrites = [];
+  const rt = client.createRuntime({
+    window: env.win,
+    document: env.doc,
+    call: (action, payload) => {
+      env.actions.push({ action, payload });
+      if (action === 'drafts-load') return Promise.resolve({ ok: true, text: '', found: false });
+      return new Promise((resolve) => { inFlightWrites.push({ action, payload, resolve }); });
+    },
+    config: { composerDrafts: 'on' },
+  });
+  await flushMicrotasks();
+
+  env.typeInto('v1');
+  env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+  assert.equal(inFlightWrites.length, 1);
+  assert.equal(inFlightWrites[0].action, 'drafts-upsert');
+  assert.equal(inFlightWrites[0].payload.rev, 1);
+
+  env.typeInto('v2');
+  env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+  env.typeInto('');
+  assert.equal(inFlightWrites.length, 1, 'queued writes must wait for in-flight rev 1');
+
+  inFlightWrites[0].resolve({ ok: true });
+  await flushMicrotasks();
+  assert.equal(inFlightWrites.length, 2, 'stale intermediate rev 2 must be skipped without RPC');
+  assert.equal(inFlightWrites[1].action, 'drafts-delete');
+  assert.equal(inFlightWrites[1].payload.rev, 3);
+  inFlightWrites[1].resolve({ ok: true, deleted: true });
+  await flushMicrotasks();
+  rt.destroy();
+
+  // 2) Store & RPC monotonic rev protection + clear/purge reset
+  const dir = makeTmpDir('prism-drafts-rev-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ComposerDraftsStore({ filePath: path.join(dir, DRAFTS_STORE_FILENAME) });
+
+  assert.equal(store.upsert('c:r', 'rev-2', 200, 2).ok, true);
+  assert.deepEqual(store.upsert('c:r', 'stale-rev-1', 100, 1), { ok: true, stale: true, scopeKey: 'c:r' });
+  assert.equal(store.load('c:r').text, 'rev-2', 'stale lower-rev upsert must not overwrite newer draft');
+
+  assert.deepEqual(store.delete('c:r', 1), { ok: true, stale: true, scopeKey: 'c:r', deleted: false });
+  assert.equal(store.load('c:r').text, 'rev-2', 'stale lower-rev delete must not delete newer draft');
+
+  assert.equal(store.delete('c:r', 3).deleted, true);
+  assert.deepEqual(store.upsert('c:r', 'zombie-rev-2', 250, 2), { ok: true, stale: true, scopeKey: 'c:r' });
+  assert.equal(store.load('c:r').found, false, 'stale upsert after higher-rev delete must not resurrect draft');
+
+  assert.equal(store.upsert('c:r', 'no-rev', 300).ok, true);
+  assert.equal(store.load('c:r').text, 'no-rev');
+
+  store.clear();
+  assert.equal(store.upsert('c:r', 'fresh-rev-1', 400, 1).stale, undefined);
+  assert.equal(store.load('c:r').text, 'fresh-rev-1');
+  store.purgeDraftsSync();
+  assert.equal(store.upsert('c:r', 'after-purge-rev-1', 500, 1).stale, undefined);
+
+  const evals = [];
+  const rpc = {
+    getCdp: () => ({ readConfig: () => ({ composerDrafts: 'on' }), shouldEnableComposerDrafts: () => true }),
+    channelOrchestrator: { ensureComposerDraftsStore: () => store },
+  };
+  const helpers = {
+    isTrustedHostContext: () => true,
+    sendFireAndForgetEval: async (_s, expr) => { evals.push(expr); },
+  };
+  const entry = { session: {}, contextFrames: new Map(), sidebarDocument: 1 };
+  await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 90, action: 'drafts-upsert', payload: { scopeKey: 'c:rpc', text: 'v5', rev: 5 } }), undefined, helpers);
+  const staleRpc = await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 91, action: 'drafts-delete', payload: { scopeKey: 'c:rpc', rev: 4 } }), undefined, helpers);
+  assert.deepEqual(staleRpc, { ok: true, stale: true, scopeKey: 'c:rpc', deleted: false });
+  assert.equal(store.load('c:rpc').text, 'v5');
+  const delRpc = await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 92, action: 'drafts-delete', payload: { scopeKey: 'c:rpc', rev: 6 } }), undefined, helpers);
+  assert.deepEqual(delRpc, { ok: true, scopeKey: 'c:rpc', deleted: true });
+});
+
+test('20. P0-1 regression: per-(scopeKey, clientId) rev isolation, 8-client FIFO eviction, stale:true guard & reload roundtrip', async (t) => {
+  const dir = makeTmpDir('prism-drafts-clientid-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new ComposerDraftsStore({ filePath: path.join(dir, DRAFTS_STORE_FILENAME) });
+
+  // 1) Old clientId reaches rev 10 -> new/refreshed clientId starting at rev 1 MUST NOT be rejected
+  assert.equal(store.upsert('c:cross', 'from-win-a', 1000, 10, 'win_a').ok, true);
+  assert.deepEqual(store.upsert('c:cross', 'stale-win-a', 900, 5, 'win_a'), { ok: true, stale: true, scopeKey: 'c:cross' });
+  assert.deepEqual(store.delete('c:cross', 5, 'win_a'), { ok: true, stale: true, scopeKey: 'c:cross', deleted: false });
+
+  const winBUp = store.upsert('c:cross', 'from-win-b-rev1', 1100, 1, 'win_b');
+  assert.equal(winBUp.ok, true);
+  assert.equal(winBUp.stale, undefined, 'fresh clientId rev=1 must NOT be blocked by another clientId rev=10');
+  assert.equal(store.load('c:cross').text, 'from-win-b-rev1');
+
+  const winBDel = store.delete('c:cross', 2, 'win_b');
+  assert.deepEqual(winBDel, { ok: true, scopeKey: 'c:cross', deleted: true });
+  assert.equal(store.load('c:cross').found, false);
+
+  // 2) Max 8 clientIds per scopeKey with FIFO eviction
+  for (let i = 1; i <= 9; i++) {
+    const r = store.upsert('c:fifo', `v-${i}`, 2000 + i, 10, `c_${i}`);
+    assert.equal(r.ok, true);
+    assert.equal(r.stale, undefined);
+  }
+  assert.deepEqual(store.upsert('c:fifo', 'stale-c2', 2010, 5, 'c_2'), { ok: true, stale: true, scopeKey: 'c:fifo' });
+  const c1Reborn = store.upsert('c:fifo', 'reborn-c1', 2011, 1, 'c_1');
+  assert.equal(c1Reborn.stale, undefined, 'oldest clientId c_1 must be FIFO-evicted beyond 8 entries');
+  assert.equal(store.load('c:fifo').text, 'reborn-c1');
+
+  // 3) RPC validates clientId regex and forwards valid clientId + rev
+  const evals = [];
+  const rpc = {
+    getCdp: () => ({ readConfig: () => ({ composerDrafts: 'on' }), shouldEnableComposerDrafts: () => true }),
+    channelOrchestrator: { ensureComposerDraftsStore: () => store },
+  };
+  const helpers = {
+    isTrustedHostContext: () => true,
+    sendFireAndForgetEval: async (_s, expr) => { evals.push(expr); },
+  };
+  const entry = { session: {}, contextFrames: new Map(), sidebarDocument: 1 };
+  await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 201, action: 'drafts-upsert', payload: { scopeKey: 'c:rpc-cid', text: 'cid-a', rev: 10, clientId: 'cid_A-1' } }), undefined, helpers);
+  const cidBRes = await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 202, action: 'drafts-upsert', payload: { scopeKey: 'c:rpc-cid', text: 'cid-b', rev: 1, clientId: 'cid_B-2' } }), undefined, helpers);
+  assert.equal(cidBRes.stale, undefined);
+  assert.equal(store.load('c:rpc-cid').text, 'cid-b');
+  // Invalid clientId falls back to __default__ cleanly without throwing
+  await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 203, action: 'drafts-upsert', payload: { scopeKey: 'c:rpc-cid', text: 'bad-cid', rev: 4, clientId: 'invalid space!' } }), undefined, helpers);
+  const badCidStale = await handleComposerDraftsBinding(rpc, entry, JSON.stringify({ id: 204, action: 'drafts-upsert', payload: { scopeKey: 'c:rpc-cid', text: 'bad-cid-old', rev: 2, clientId: 'invalid space!' } }), undefined, helpers);
+  assert.equal(badCidStale.stale, true);
+
+  // 4) Client sends clientId + rev, refuses to mark stale:true as confirmed, and survives refresh against real store
+  {
+    const env1 = createFakeEnv({ pathname: '/c/reload-roundtrip' });
+    const bridgeCall = (action, payload) => {
+      env1.actions.push({ action, payload });
+      return handleComposerDraftsBinding(
+        rpc, entry, JSON.stringify({ id: env1.actions.length, action, payload }), undefined, helpers
+      );
+    };
+    const rt1 = client.createRuntime({ window: env1.win, document: env1.doc, call: bridgeCall, config: { composerDrafts: 'on' } });
+    await flushMicrotasks();
+    assert.match(rt1.getDebugState().clientId, /^[A-Za-z0-9_-]{1,64}$/);
+    for (let i = 1; i <= 4; i++) {
+      env1.typeInto(`draft-${i}`);
+      env1.editor.dispatchEvent(fakeEvent('blur', { target: env1.editor }));
+      await flushMicrotasks();
+    }
+    const lastUp1 = env1.actions.filter((a) => a.action === 'drafts-upsert').pop();
+    assert.equal(lastUp1.payload.clientId, rt1.getDebugState().clientId);
+    assert.equal(lastUp1.payload.rev, 4);
+    rt1.destroy();
+
+    const env2 = createFakeEnv({ pathname: '/c/reload-roundtrip' });
+    const bridgeCall2 = (action, payload) => {
+      env2.actions.push({ action, payload });
+      return handleComposerDraftsBinding(
+        rpc, entry, JSON.stringify({ id: 100 + env2.actions.length, action, payload }), undefined, helpers
+      );
+    };
+    const rt2 = client.createRuntime({ window: env2.win, document: env2.doc, call: bridgeCall2, config: { composerDrafts: 'on' } });
+    await flushMicrotasks();
+    assert.equal(env2.editor.value, 'draft-4');
+    assert.notEqual(rt2.getDebugState().clientId, rt1.getDebugState().clientId);
+    env2.typeInto('');
+    await flushMicrotasks();
+    const delAfterReload = env2.actions.find((a) => a.action === 'drafts-delete');
+    assert.equal(delAfterReload.payload.rev, 1);
+    assert.equal(store.load('c:reload-roundtrip').found, false, 'fresh clientId rev=1 delete after reload must delete draft');
+    rt2.destroy();
+  }
+
+  // 5) If server responds stale:true, client MUST NOT clear dirty or falsely mark confirmed
+  {
+    const env = createFakeEnv({ pathname: '/c/stale-guard' });
+    let returnStale = true;
+    const rt = client.createRuntime({
+      window: env.win,
+      document: env.doc,
+      call: (action, payload) => {
+        env.actions.push({ action, payload });
+        if (action === 'drafts-load') return Promise.resolve({ ok: true, text: '', found: false });
+        return Promise.resolve(returnStale ? { ok: true, stale: true, scopeKey: payload.scopeKey } : { ok: true, scopeKey: payload.scopeKey });
+      },
+      config: { composerDrafts: 'on' },
+    });
+    await flushMicrotasks();
+    env.typeInto('must stay dirty');
+    env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+    await flushMicrotasks();
+    returnStale = false;
+    // Because stale:true did not clear dirty or set lastConfirmedText, switching away flushes or saving again works cleanly
+    env.typeInto('');
+    await flushMicrotasks();
+    const delCalls = env.actions.filter((a) => a.action === 'drafts-delete');
+    assert.equal(delCalls.length, 1, 'stale upsert response must not prevent subsequent delete/confirm');
+    rt.destroy();
+  }
+});
+
+test('21. P0-2 regression: sidebar switch DOM clear without user edit intent must NEVER delete draft', async () => {
+  let now = 5000;
+  const env = createFakeEnv({ pathname: '/c/switch-a' });
+  const observed = [];
+  env.win.MutationObserver = class FakeMO {
+    constructor(cb) { this.cb = cb; }
+    observe(target, options) { observed.push({ target, options, inst: this }); }
+    disconnect() {}
+  };
+  const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, now: () => now, config: { composerDrafts: 'on' } });
+  await flushMicrotasks();
+  env.takeLoad('c:switch-a')?.resolve({ ok: true, text: 'precious draft A', found: true });
+  await flushMicrotasks();
+  assert.equal(env.editor.value, 'precious draft A');
+
+  // Navigation / modifier / non-edit shortcuts must NOT grant user edit intent
+  for (const evInit of [
+    { key: 'Tab' },
+    { key: 'Escape' },
+    { key: 'ArrowLeft' },
+    { key: 'F5' },
+    { key: 'Shift' },
+    { key: 'Control' },
+    { key: 'Meta' },
+    { key: 'Alt' },
+    { key: 'a', ctrlKey: true },
+    { key: 'c', ctrlKey: true },
+    { key: 'k', metaKey: true },
+  ]) {
+    env.editor.dispatchEvent(fakeEvent('keydown', { ...evInit, target: env.editor }));
+  }
+
+  // Host framework clears editor DOM BEFORE updating URL when user clicks sidebar conversation B
+  const edObs = observed.find((o) => o.target === env.editor);
+  assert.ok(edObs);
+  env.editor.value = '';
+  edObs.inst.cb([]);
+  env.editor.dispatchEvent(fakeEvent('keyup', { key: 'Escape', target: env.editor }));
+  env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+  env.win.location.pathname = '/c/switch-b';
+  rt.refreshTarget();
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:switch-a').length, 0, 'framework DOM clear on sidebar switch must NEVER emit drafts-delete');
+
+  // Expired user edit intent (> 1500ms ago) also must NOT allow passive edMo/blur clear to delete
+  env.takeLoad('c:switch-b')?.resolve({ ok: true, text: 'draft B', found: true });
+  await flushMicrotasks();
+  const edObsB = observed.filter((o) => o.target === env.editor).pop();
+  assert.ok(edObsB);
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'a', target: env.editor }));
+  now += 1600;
+  env.editor.value = '';
+  edObsB.inst.cb([]);
+  env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:switch-b').length, 0, 'expired >1500ms edit intent must NOT trigger passive delete');
+
+  // Fresh user edit within <=1500ms DOES allow edMo emptying delete
+  env.editor.dispatchEvent(fakeEvent('keydown', { key: 'x', ctrlKey: true, target: env.editor }));
+  env.editor.value = '';
+  edObsB.inst.cb([]);
+  await flushMicrotasks();
+  assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:switch-b').length, 1);
+  rt.destroy();
+});
+
+test('22. P1-1 regression: onRouteChange URL-first delete flush & scopeQueues-level 150ms delete retry across dispose', async () => {
+  // Part A: pushState changes URL while editor was already emptied after Backspace
+  {
+    const env = createFakeEnv({ pathname: '/c/url-first-old' });
+    const rt = client.createRuntime({ window: env.win, document: env.doc, call: env.call, config: { composerDrafts: 'on' } });
+    await flushMicrotasks();
+    env.takeLoad('c:url-first-old')?.resolve({ ok: true, text: 'to delete before url switch', found: true });
+    await flushMicrotasks();
+
+    env.editor.dispatchEvent(fakeEvent('keydown', { key: 'Backspace', target: env.editor }));
+    env.editor.value = '';
+    env.win.location.pathname = '/c/url-first-new';
+    env.win.history.pushState({}, '', '/c/url-first-new');
+    await flushMicrotasks();
+
+    const delsOld = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:url-first-old');
+    const delsNew = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:url-first-new');
+    assert.equal(delsOld.length, 1, 'onRouteChange must flush delete for boundScopeKey even when URL already switched');
+    assert.equal(delsNew.length, 0);
+    rt.destroy();
+  }
+
+  // Part B: failed drafts-delete retries once after 150ms even when failure occurs AFTER inst is disposed
+  {
+    const env = createFakeEnv({ pathname: '/c/retry-del-1' });
+    let rejectFirstDelete = null;
+    let firstDelete = true;
+    const rt = client.createRuntime({
+      window: env.win,
+      document: env.doc,
+      call: (action, payload) => {
+        env.actions.push({ action, payload });
+        if (action === 'drafts-load') return Promise.resolve({ ok: true, text: 'delete me', found: true });
+        if (action === 'drafts-delete' && firstDelete) {
+          firstDelete = false;
+          return new Promise((_res, rej) => { rejectFirstDelete = rej; });
+        }
+        return Promise.resolve({ ok: true, deleted: true });
+      },
+      config: { composerDrafts: 'on' },
+    });
+    await flushMicrotasks();
+    env.typeInto('');
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:retry-del-1').length, 1);
+
+    // Dispose old inst via route switch BEFORE the in-flight drafts-delete rejects
+    env.win.location.pathname = '/c/retry-del-2';
+    rt.refreshTarget();
+    rejectFirstDelete(new Error('transient_delete_error'));
+    await flushMicrotasks();
+    await wait(190);
+    const dels = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:retry-del-1');
+    assert.equal(dels.length, 2, 'scopeQueues-level 150ms delete retry must fire even after inst is disposed');
+    assert.equal(dels[1].payload.rev, dels[0].payload.rev);
+    assert.equal(dels[1].payload.clientId, dels[0].payload.clientId);
+    rt.destroy();
+  }
+
+  // Part C: retry happens at most once, is suppressed if newer rev arrives, and is cancelled on destroy()
+  {
+    const env = createFakeEnv({ pathname: '/c/retry-cap' });
+    const rt = client.createRuntime({
+      window: env.win,
+      document: env.doc,
+      call: (action, payload) => {
+        env.actions.push({ action, payload });
+        if (action === 'drafts-load') return Promise.resolve({ ok: true, text: 'seed', found: true });
+        if (action === 'drafts-delete') return Promise.resolve({ ok: false, error: 'still_failing' });
+        return Promise.resolve({ ok: true });
+      },
+      config: { composerDrafts: 'on' },
+    });
+    await flushMicrotasks();
+    env.typeInto('');
+    await wait(360);
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete').length, 2, 'delete retry must run at most once');
+
+    // Newer write rev cancels old retry
+    env.win.location.pathname = '/c/retry-superseded';
+    rt.refreshTarget();
+    await flushMicrotasks();
+    env.typeInto('');
+    await flushMicrotasks();
+    env.typeInto('reborn newer rev');
+    env.editor.dispatchEvent(fakeEvent('blur', { target: env.editor }));
+    await wait(190);
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:retry-superseded').length, 1, 'newer rev write must cancel stale 150ms delete retry');
+
+    // destroy() cancels pending retry timer cleanly
+    env.win.location.pathname = '/c/retry-destroy';
+    rt.refreshTarget();
+    await flushMicrotasks();
+    env.typeInto('');
+    await flushMicrotasks();
+    const countBeforeDestroy = env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:retry-destroy').length;
+    assert.equal(countBeforeDestroy, 1);
+    rt.destroy();
+    await wait(190);
+    assert.equal(env.actions.filter((a) => a.action === 'drafts-delete' && a.payload.scopeKey === 'c:retry-destroy').length, 1, 'destroy must clear pending retryTimers');
+  }
+});
+
+test('23. P1-2 regression: composer-drafts-dom.js split, file caps, Ch25 dual-file VM injection & full global teardown', () => {
+  const domPath = path.join(ROOT, 'vendor', 'composer-drafts', 'composer-drafts-dom.js');
+  const clientPath = path.join(ROOT, 'vendor', 'composer-drafts', 'composer-drafts-client.js');
+  const domMod = require(domPath);
+
+  for (const fnName of [
+    'readEditorPlainText', 'writeEditorPlainText', 'stripForSave', 'isEmptyText',
+    'sanitizeScopeId', 'safeLocation', 'resolveDraftScopeKey', 'findComposers', 'findComposer', 'isVisible',
+  ]) {
+    assert.equal(typeof domMod[fnName], 'function', `composer-drafts-dom.js must export ${fnName}`);
+  }
+  for (const fnName of [
+    'createRuntime', 'resolveDraftScopeKey', 'readEditorPlainText', 'writeEditorPlainText',
+    'findComposer', 'findComposers', 'isEmptyText', 'sanitizeScopeId',
+  ]) {
+    assert.equal(typeof client[fnName], 'function', `composer-drafts-client.js must export ${fnName}`);
+  }
+
+  for (const filePath of [domPath, clientPath]) {
+    const raw = fs.readFileSync(filePath);
+    const text = raw.toString('utf8');
+    const lines = text.split('\n').length;
+    assert.ok(lines <= 650, `${path.basename(filePath)} must stay <= 650 lines (got ${lines})`);
+    assert.ok(raw.length <= 32768, `${path.basename(filePath)} must stay <= 32768 B (got ${raw.length})`);
+    assert.equal(raw.includes(0x0d), false, `${path.basename(filePath)} must use LF only`);
+    assert.equal(raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf, false, `${path.basename(filePath)} must have no BOM`);
+    assert.equal(text.includes('characterData'), false, `${path.basename(filePath)} must not reference characterData`);
+    assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(text), false);
+    assert.equal(text.includes(':has('), false);
+  }
+
+  const expr = cdp.buildComposerDraftsChannel({ ...cdp.DEFAULT_CONFIG, composerDrafts: 'on' }, { noDiskCache: true });
+  assert.ok(Buffer.byteLength(expr, 'utf8') < 32768, 'Ch25 compiled expression must stay < 32768 B');
+  assert.ok(expr.includes('__agPrismComposerDraftsDom'));
+
+  const env = createFakeEnv({ pathname: '/c/vm-check' });
+  env.doc.documentElement = {
+    isConnected: true,
+    hasAttribute: (k) => k === 'data-ag-prism-host',
+    getAttribute: () => '1',
+  };
+  env.win.document = env.doc;
+  env.win.globalThis = env.win;
+  env.win.window = env.win;
+  env.win.Promise = Promise;
+  env.win.Map = Map;
+  env.win.Set = Set;
+  env.win.WeakSet = WeakSet;
+  env.win.URLSearchParams = URLSearchParams;
+  env.win.setTimeout = setTimeout;
+  env.win.clearTimeout = clearTimeout;
+  env.win.Object = Object;
+  env.win.String = String;
+  env.win.Number = Number;
+  env.win.Boolean = Boolean;
+  env.win.Array = Array;
+  env.win.Date = Date;
+  env.win.Math = Math;
+  env.win.JSON = JSON;
+  env.win.__agPrism = { getState: () => ({ cfg: { composerDrafts: 'on' } }) };
+
+  const ctx = vm.createContext(env.win);
+  const mountRes = vm.runInContext(expr, ctx);
+  assert.equal(mountRes.ok, true, 'Ch25 compiled bundle must mount cleanly in VM');
+  assert.equal(typeof ctx.__agPrismComposerDraftsDom?.resolveDraftScopeKey, 'function');
+  assert.equal(typeof ctx.__agPrismComposerDrafts?.getDebugState, 'function');
+
+  const removeRes = vm.runInContext(cdp.COMPOSER_DRAFTS_REMOVE_EXPRESSION, ctx);
+  assert.equal(removeRes.ok, true);
+  for (const key of [
+    '__agPrismComposerDrafts',
+    '__agPrismComposerDraftsFactory',
+    '__agPrismComposerDraftsDom',
+    '__agPrismComposerDraftsBridge',
+    '__agPrismComposerDraftsResolve',
+    '__agPrismComposerDraftsPending',
+  ]) {
+    assert.equal(ctx[key], undefined, `teardown must delete global ${key}`);
+  }
 });

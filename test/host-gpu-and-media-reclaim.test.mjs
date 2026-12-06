@@ -274,7 +274,7 @@ test('B6-H1: holiday-snow-enhancer forwards first getContext opts without eager 
   assert.equal(html.getAttribute('data-ag-host-perf'), null);
 });
 
-test('B6-H2: host-media-reclaim stops load decode loop, protects React src swap, skips srcset/picture, locks layout until load/400ms, and scopes IO root', () => {
+test('B6-H2: host-media-reclaim is non-destructive (never replaces src or locks styles), skips GIF/stickers/srcset/picture, and restores decoding on destroy/off', () => {
   const mediaPath = path.join(ROOT, 'src', 'runtime', 'host-media-reclaim.js');
   const mediaSrc = fs.readFileSync(mediaPath, 'utf8');
   assert.equal(mediaSrc.charCodeAt(0) === 0xfeff, false);
@@ -290,7 +290,7 @@ test('B6-H2: host-media-reclaim stops load decode loop, protects React src swap,
   assert.ok(Buffer.byteLength(onExpr, 'utf8') <= 32768);
   assert.doesNotThrow(() => new vm.Script(onExpr));
 
-  const { doc, html, body, makeEl, MockIO, observerRecords } = createMockHostEnv();
+  const { doc, html, body, makeEl, MockIO } = createMockHostEnv();
   const convView = makeEl('div');
   convView.setAttribute('data-testid', 'conversation-view');
   const viewport = makeEl('div');
@@ -301,14 +301,50 @@ test('B6-H2: host-media-reclaim stops load decode loop, protects React src swap,
   const gifOrigSrc = 'data:image/gif;base64,R0lGODlhAgACAPAAAP///wAAACH5BAAAAAAALAAAAAACAAIAAAIChFEAOw==';
   gifImg.setAttribute('src', gifOrigSrc);
   gifImg.naturalWidth = 512; gifImg.naturalHeight = 512;
-  gifImg.clientWidth = 512; gifImg.clientHeight = 512;
-  gifImg.style.setProperty('min-height', '12px', 'important');
+
+  const gifUrlImg = makeEl('img');
+  const gifUrlSrc = 'https://example.com/anim.gif?size=lg';
+  gifUrlImg.setAttribute('src', gifUrlSrc);
+  gifUrlImg.naturalWidth = 800; gifUrlImg.naturalHeight = 800;
+
+  const stickerClassImg = makeEl('img');
+  stickerClassImg.setAttribute('src', `data:image/png;base64,${'S'.repeat(120500)}`);
+  stickerClassImg.setAttribute('class', 'agy-ema-sticker');
+  stickerClassImg.naturalWidth = 800; stickerClassImg.naturalHeight = 800;
+
+  const stickerRenderedImg = makeEl('img');
+  stickerRenderedImg.setAttribute('src', 'https://example.com/sticker1.png');
+  stickerRenderedImg.setAttribute('data-agy-ema-rendered', '1');
+  stickerRenderedImg.naturalWidth = 800; stickerRenderedImg.naturalHeight = 800;
+
+  const stickerFileImg = makeEl('img');
+  stickerFileImg.setAttribute('src', 'https://example.com/sticker2.png');
+  stickerFileImg.setAttribute('data-agy-ema-file', 'wave.webp');
+  stickerFileImg.naturalWidth = 800; stickerFileImg.naturalHeight = 800;
+
+  const stickerAltImg = makeEl('img');
+  stickerAltImg.setAttribute('src', 'https://example.com/sticker3.png');
+  stickerAltImg.setAttribute('alt', '  EMA:wave ');
+  stickerAltImg.naturalWidth = 800; stickerAltImg.naturalHeight = 800;
 
   const bigShot = makeEl('img');
   const bigOrigSrc = `data:image/png;base64,${'A'.repeat(120500)}`;
   bigShot.setAttribute('src', bigOrigSrc);
+  bigShot.setAttribute(mediaReclaim.ATTR_OFFLOADED, '1');
   bigShot.naturalWidth = 800; bigShot.naturalHeight = 600;
-  bigShot.clientWidth = 400; bigShot.clientHeight = 300;
+  bigShot.style.setProperty('min-height', '12px', 'important');
+
+  const syncShot = makeEl('img');
+  syncShot.setAttribute('src', 'https://example.com/static-large.png');
+  syncShot.setAttribute('decoding', 'sync');
+  syncShot.decoding = 'sync';
+  syncShot.naturalWidth = 1000; syncShot.naturalHeight = 500;
+
+  const preAsyncShot = makeEl('img');
+  preAsyncShot.setAttribute('src', 'https://example.com/already-async.png');
+  preAsyncShot.setAttribute('decoding', 'async');
+  preAsyncShot.decoding = 'async';
+  preAsyncShot.naturalWidth = 1000; preAsyncShot.naturalHeight = 500;
 
   const srcsetImg = makeEl('img');
   srcsetImg.setAttribute('src', 'https://example.com/big.jpg');
@@ -321,20 +357,15 @@ test('B6-H2: host-media-reclaim stops load decode loop, protects React src swap,
   picImg.naturalWidth = 800; picImg.naturalHeight = 600;
   picEl.appendChild(picImg);
 
-  viewport.appendChild(gifImg);
-  viewport.appendChild(bigShot);
-  viewport.appendChild(srcsetImg);
-  viewport.appendChild(picEl);
+  for (const el of [gifImg, gifUrlImg, stickerClassImg, stickerRenderedImg, stickerFileImg, stickerAltImg, bigShot, syncShot, preAsyncShot, srcsetImg, picEl]) {
+    viewport.appendChild(el);
+  }
   body.appendChild(convView);
 
   let busHandler = null;
-  const timers = new Map();
-  let tSeq = 1;
   const win = {
     document: doc,
     IntersectionObserver: MockIO,
-    setTimeout: (fn, ms) => { const id = tSeq++; timers.set(id, { fn, ms }); return id; },
-    clearTimeout: (id) => timers.delete(id),
     __agPrismDomBus: { subscribe(_id, cb) { busHandler = cb; return () => { busHandler = null; }; } },
   };
 
@@ -342,35 +373,56 @@ test('B6-H2: host-media-reclaim stops load decode loop, protects React src swap,
   assert.equal(html.getAttribute('data-ag-host-perf'), '1');
 
   const mediaCtl = mediaReclaim.mountHostMediaReclaim({ doc, root: win, config: cdp.DEFAULT_CONFIG });
-  assert.equal(observerRecords.ioOpts.root, viewport, 'IO must scope root to actual conversation scroll viewport');
-  assert.equal(observerRecords.ioOpts.rootMargin, '400px 0px');
-  assert.equal(mediaCtl.getStatus().observedCount, 2, 'Responsive srcset and <picture> images must be excluded');
+  assert.equal(mediaReclaim.isTargetMediaImg(gifImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(gifUrlImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(stickerClassImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(stickerRenderedImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(stickerFileImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(stickerAltImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(srcsetImg), false);
+  assert.equal(mediaReclaim.isTargetMediaImg(picImg), false);
 
-  // Offload gifImg & simulate placeholder 1x1 load event -> MUST NOT self-trigger re-track/re-decode!
-  mediaCtl._onIntersect([{ target: gifImg, isIntersecting: false }, { target: bigShot, isIntersecting: false }]);
-  assert.equal(gifImg.getAttribute('src'), mediaReclaim.TRANSPARENT_1PX_GIF);
-  assert.equal(gifImg.getAttribute(mediaReclaim.ATTR_OFFLOADED), '1');
-  gifImg.naturalWidth = 1; gifImg.naturalHeight = 1;
-  doc.dispatch('load', { target: gifImg });
-  assert.equal(gifImg.getAttribute('src'), mediaReclaim.TRANSPARENT_1PX_GIF);
-  assert.equal(mediaCtl.getStatus().observedCount, 2, '1x1 placeholder load event must be ignored (0 self-decode loop)');
+  const st = mediaCtl.getStatus();
+  assert.equal(st.observedCount, 3, 'Only static large non-sticker non-responsive images are observed');
+  assert.equal(st.reclaimedCount, 0, 'Non-destructive guardian must never reclaim src');
+  assert.equal(st.hintedCount, 2, 'Already-async image must not be counted as newly hinted');
 
-  // Restore gifImg -> keeps minWidth/minHeight locked while restoring, unlocks on original load & preserves prior min-height !important!
-  mediaCtl._onIntersect([{ target: gifImg, isIntersecting: true }]);
+  // Legacy attribute cleared, src & style untouched, decoding='async' applied
+  assert.equal(bigShot.getAttribute(mediaReclaim.ATTR_OFFLOADED), null, 'scanNow must clear legacy offload attr');
+  assert.equal(bigShot.getAttribute('src'), bigOrigSrc);
+  assert.equal(bigShot.style.getPropertyValue('min-height'), '12px');
+  assert.equal(bigShot.style.getPropertyPriority('min-height'), 'important');
+  assert.equal(bigShot.style.minWidth, '');
+  assert.equal(bigShot.style.aspectRatio, '');
+  assert.equal(bigShot.style.backgroundColor, '');
+  assert.equal(bigShot.decoding, 'async');
+  assert.equal(bigShot.getAttribute('decoding'), 'async');
+  assert.equal(syncShot.decoding, 'async');
+  assert.equal(syncShot.getAttribute('decoding'), 'async');
   assert.equal(gifImg.getAttribute('src'), gifOrigSrc);
-  assert.equal(gifImg.style.minHeight, '512px', 'Lock height must remain active until original image finishes decoding');
-  gifImg.naturalWidth = 512; gifImg.naturalHeight = 512;
-  doc.dispatch('load', { target: gifImg });
-  assert.equal(gifImg.style.getPropertyValue('min-height'), '12px', 'Must restore prior inline style value after load');
-  assert.equal(gifImg.style.getPropertyPriority('min-height'), 'important', 'Must restore prior inline style priority');
-  assert.equal(timers.size, 0, '400ms fallback timer must clear once load event unlocks layout');
+  assert.equal(gifImg.getAttribute('decoding'), null);
 
-  // React src swap while bigShot is offloaded -> old origSrc must NEVER overwrite new React src!
-  const newReactSrc = `data:image/png;base64,${'B'.repeat(120500)}`;
-  bigShot.setAttribute('src', newReactSrc);
-  busHandler([{ type: 'attributes', target: bigShot, attributeName: 'src' }]);
-  assert.equal(bigShot.getAttribute('src'), newReactSrc, 'Old origSrc must never clobber new React image src');
+  // Offscreen / hidden never touches src or sets offloaded attribute
+  doc.hidden = true;
+  mediaCtl._onIntersect([{ target: gifImg, isIntersecting: false }, { target: bigShot, isIntersecting: false }]);
+  assert.equal(gifImg.getAttribute('src'), gifOrigSrc);
+  assert.equal(bigShot.getAttribute('src'), bigOrigSrc);
   assert.equal(bigShot.getAttribute(mediaReclaim.ATTR_OFFLOADED), null);
+
+  // If image turns into a sticker dynamically, decoding hint is restored immediately
+  syncShot.setAttribute('data-agy-ema-rendered', '1');
+  busHandler([{ type: 'attributes', target: syncShot, attributeName: 'data-agy-ema-rendered' }]);
+  assert.equal(syncShot.getAttribute('decoding'), 'sync');
+  assert.equal(syncShot.decoding, 'sync');
+  assert.equal(mediaCtl.getStatus().hintedCount, 1);
+
+  // Turning hostPerf off restores original decoding state cleanly
+  mediaCtl.sync({ ...cdp.DEFAULT_CONFIG, hostPerf: 'off' });
+  assert.equal(bigShot.getAttribute('decoding'), null);
+  assert.equal(bigShot.decoding, undefined);
+  assert.equal(preAsyncShot.getAttribute('decoding'), 'async', 'Pre-existing decoding=async must remain intact');
+  assert.equal(mediaCtl.getStatus().status, 'destroyed');
+  assert.equal(mediaCtl.getStatus().hintedCount, 0);
 
   mediaCtl.destroy();
   perfCtl.destroy();
@@ -382,10 +434,15 @@ test('Ch26 compiled mount mounts both hostPerf + hostMediaReclaim and HOST_PERF_
   const convView = makeEl('div');
   convView.setAttribute('data-testid', 'conversation-view');
   const gifImg = makeEl('img');
-  const orig = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7x';
-  gifImg.setAttribute('src', orig);
+  const origGif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7x';
+  gifImg.setAttribute('src', origGif);
   gifImg.naturalWidth = 256; gifImg.naturalHeight = 256;
+  const staticBig = makeEl('img');
+  const origStatic = 'https://example.com/large-static.png';
+  staticBig.setAttribute('src', origStatic);
+  staticBig.naturalWidth = 800; staticBig.naturalHeight = 600;
   convView.appendChild(gifImg);
+  convView.appendChild(staticBig);
   body.appendChild(convView);
 
   const ctxObj = {
@@ -400,15 +457,24 @@ test('Ch26 compiled mount mounts both hostPerf + hostMediaReclaim and HOST_PERF_
   assert.equal(res.ok, true);
   assert.equal(html.getAttribute('data-ag-host-perf'), '1');
   assert.ok(ctxObj.__agPrismHostPerf && ctxObj.__agPrismHostMediaReclaim);
+  assert.equal(gifImg.getAttribute('src'), origGif);
+  assert.equal(gifImg.getAttribute('decoding'), null);
+  assert.equal(staticBig.getAttribute('decoding'), 'async');
+  assert.equal(staticBig.getAttribute('data-ag-hp-media-offloaded'), null);
 
   doc.hidden = true;
   doc.dispatch('visibilitychange');
-  assert.equal(gifImg.getAttribute('data-ag-hp-media-offloaded'), '1');
+  assert.equal(gifImg.getAttribute('src'), origGif);
+  assert.equal(gifImg.getAttribute('data-ag-hp-media-offloaded'), null);
+  assert.equal(staticBig.getAttribute('src'), origStatic);
+  assert.equal(staticBig.getAttribute('data-ag-hp-media-offloaded'), null);
 
   const rem = vm.runInContext(cdp.HOST_PERF_REMOVE_EXPRESSION, ctx);
   assert.equal(rem.ok, true);
   assert.equal(html.getAttribute('data-ag-host-perf'), null);
-  assert.equal(gifImg.getAttribute('src'), orig);
+  assert.equal(gifImg.getAttribute('src'), origGif);
+  assert.equal(staticBig.getAttribute('src'), origStatic);
+  assert.equal(staticBig.getAttribute('decoding'), null);
   assert.equal(gifImg.getAttribute('data-ag-hp-media-offloaded'), null);
   assert.equal(ctxObj.__agPrismHostMediaReclaim, undefined);
 });

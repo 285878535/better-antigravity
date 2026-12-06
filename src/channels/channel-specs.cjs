@@ -504,7 +504,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'composerDrafts', channelNumber: 25, order: 250, tier: 'addon', topLevelPack: true,
     label: 'Composer Draft Persistence', configKeys: ['composerDrafts', 'language'],
-    files: ['vendor/composer-drafts/composer-drafts-client.js'],
+    files: ['vendor/composer-drafts/composer-drafts-dom.js', 'vendor/composer-drafts/composer-drafts-client.js'],
     mountGlobal: '__agPrismComposerDrafts', bindingConst: 'COMPOSER_DRAFTS_BINDING',
     respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 32768,
     probeLines: stdProbe('hasComposerDrafts', 'composerDraftsCodeHash', '__agPrismComposerDrafts', "!$g.getDebugState?.()?.destroyed && $g.getStatus?.()?.status !== 'destroyed'"),

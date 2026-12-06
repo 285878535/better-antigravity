@@ -8,6 +8,7 @@ import { formatJsonArgForEval, serializeJsonForEval } from './fs-atomic.mjs';
 import { normalizeScopeKey } from './composer-drafts-store.mjs';
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export async function handleComposerDraftsBinding(
   rpc,
@@ -76,6 +77,11 @@ export async function handleComposerDraftsBinding(
   }
 
   const actionPayload = isPlainObject(parsed.payload) ? parsed.payload : {};
+  const rev = Number.isSafeInteger(actionPayload.rev) && actionPayload.rev > 0 ? actionPayload.rev : undefined;
+  const clientId =
+    typeof actionPayload.clientId === 'string' && CLIENT_ID_RE.test(actionPayload.clientId)
+      ? actionPayload.clientId
+      : undefined;
 
   let result;
   try {
@@ -92,10 +98,12 @@ export async function handleComposerDraftsBinding(
       result = store.upsert(
         actionPayload.scopeKey,
         actionPayload.text,
-        Number.isFinite(actionPayload.updatedAt) ? Number(actionPayload.updatedAt) : undefined
+        Number.isFinite(actionPayload.updatedAt) ? Number(actionPayload.updatedAt) : undefined,
+        rev,
+        clientId
       );
     } else if (action === 'drafts-delete') {
-      result = store.delete(actionPayload.scopeKey);
+      result = store.delete(actionPayload.scopeKey, rev, clientId);
     } else {
       result = store.clear();
     }

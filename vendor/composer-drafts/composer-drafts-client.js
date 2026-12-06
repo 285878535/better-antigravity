@@ -1,330 +1,43 @@
 // Obsidian Prism -- Ch25 Composer Draft Persistence Client
-// 纯文本草稿跨重启保存：多框隔离、冻结快照防串台、取消发送保护、多行保留与零焦点劫持、失败重试与零泄漏销毁。
+// 纯文本草稿跨重启保存：clientId+rev 隔离、用户编辑意图门禁、URL 先变补删与队列级补偿重试
 (function (root) {
   'use strict';
   var G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
+  var dom = (typeof window !== 'undefined' && window && window.__agPrismComposerDraftsDom) ||
+    G.__agPrismComposerDraftsDom ||
+    (typeof require === 'function' ? require('./composer-drafts-dom.js') : null);
+  if (!dom) return;
+
+  var readEditorPlainText = dom.readEditorPlainText, writeEditorPlainText = dom.writeEditorPlainText;
+  var stripForSave = dom.stripForSave, isEmptyText = dom.isEmptyText;
+  var resolveDraftScopeKey = dom.resolveDraftScopeKey, findComposers = dom.findComposers;
 
   var BINDING_NAME = '__agPrismComposerDraftsRpc';
-  var RPC_TIMEOUT_MS = 6000;
-  var DEBOUNCE_MS = 250;
-  var MAX_CLIENT_TEXT = 32768;
-  var SCOPE_RE = /^[A-Za-z0-9._:@+%\/-]{1,256}$/;
-  var ZERO = '\u200B';
-
+  var RPC_TIMEOUT_MS = 6000, DEBOUNCE_MS = 250, DELETE_RETRY_MS = 150, USER_INTENT_WINDOW_MS = 1500;
+  var CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  var HISTORY_METHODS = ['pushState', 'replaceState'];
   // @host-compat composerEditor
-  var ROOT_SEL = '[id="antigravity.agentSidePanelInputBox"],[data-testid="agent-input-box"]';
-  var ED_SEL = '[data-lexical-editor="true"],[contenteditable="true"],textarea';
-  var PANE_SEL = '[data-testid="conversation-view"],.conversation-view,.agy-conversation,[data-testid="chat-panel"],[data-tiling-pane]';
-  var EXCL_SEL = '[data-side-panel-focus-scope="true"],[data-testid="side-question-panel"],[data-testid="subagent-tab-conversation"],[role="dialog"],[aria-modal="true"],[data-testid="ag-prism-dock-host"],[data-ag-owned="1"]';
   var SEND_SEL = '[data-testid="input-send-button"],[data-testid="send-button"],button[aria-label*="Send" i],button[type="submit"]';
-  var CASCADE_SEL = '[data-cascade-id]';
-  var PROJECT_ATTRS = ['data-project-id', 'data-workspace-id'];
-  var BLOCK_TAGS = { P: 1, DIV: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1 };
 
-  var isFn = function (v) { return typeof v === 'function'; };
-  var isStr = function (v) { return typeof v === 'string'; };
+  var isFn = function (val) { return typeof val === 'function'; };
+  var isStr = function (val) { return typeof val === 'string'; };
   var T = function (fn, ms) { try { return typeof setTimeout === 'function' ? setTimeout(fn, ms) : 0; } catch { return 0; } };
   var CT = function (id) { try { if (id) clearTimeout(id); } catch {} };
-  var isExcluded = function (el) { return Boolean(el && el.closest && el.closest(EXCL_SEL)); };
-  var ga = function (el, k) { return String((el && el.getAttribute && el.getAttribute(k)) || '').trim(); };
+  var noop = function () {};
 
-  function isVisible(el) {
-    if (!el || el.hidden === true || el.isConnected === false) return false;
-    var st = el.style;
-    if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
-    return !el.closest || !el.closest('[hidden],.hidden');
-  }
-
-  function extractBlockPlainText(rootNode) {
-    var out = '';
-    var walk = function (node) {
-      if (!node) return;
-      if (node.nodeType === 3) {
-        out += String(node.textContent || node.nodeValue || '');
-        return;
-      }
-      var tag = String(node.tagName || '').toUpperCase();
-      if (tag === 'BR') {
-        out += '\n';
-        return;
-      }
-      var kids = node.childNodes;
-      if (!kids || !kids.length) return;
-      for (var i = 0; i < kids.length; i++) {
-        var child = kids[i];
-        var cTag = String((child && child.tagName) || '').toUpperCase();
-        var isBlk = Boolean(child && child.nodeType !== 3 && BLOCK_TAGS[cTag]);
-        if (isBlk && out.length > 0 && out.charAt(out.length - 1) !== '\n') out += '\n';
-        walk(child);
-        if (isBlk && i + 1 < kids.length && out.charAt(out.length - 1) !== '\n') out += '\n';
-      }
-    };
-    walk(rootNode);
-    return out;
-  }
-
-  function readEditorPlainText(ed) {
-    if (!ed) return '';
-    if (isStr(ed.value)) return ed.value.replace(/\r\n?/g, '\n');
-    if (isStr(ed.innerText)) return ed.innerText.replace(/\r\n?/g, '\n');
-    if (isStr(ed.__lexicalTextContent)) return ed.__lexicalTextContent.replace(/\r\n?/g, '\n');
-    if (ed.childNodes && ed.childNodes.length) {
-      var walked = extractBlockPlainText(ed);
-      if (walked || ed.childNodes.length > 0) return walked.replace(/\r\n?/g, '\n');
-    }
-    return String(ed.textContent || '').replace(/\r\n?/g, '\n');
-  }
-
-  function stripForSave(text) {
-    var s = String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
-    if (s.length > MAX_CLIENT_TEXT) s = s.slice(0, MAX_CLIENT_TEXT);
-    return s;
-  }
-
-  function isEmptyText(text) {
-    return String(text || '').split(ZERO).join('').trim() === '';
-  }
-
-  function sanitizeScopeId(raw) {
-    var s = String(raw == null ? '' : raw).trim();
-    if (!s || s.length > 256 || /[\u0000\r\n]/.test(s) || !SCOPE_RE.test(s)) return '';
-    return s;
-  }
-
-  function safeLocation(win, doc) {
-    var loc = (win && win.location) || (doc && doc.location) || null;
-    if (!loc) return null;
-    return { pathname: String(loc.pathname || ''), hash: String(loc.hash || ''), search: String(loc.search || '') };
-  }
-
-  function parseQuery(raw) {
-    try {
-      var s = String(raw || '');
-      if (!s) return null;
-      if (s.charAt(0) === '#') s = s.slice(1);
-      var idx = s.indexOf('?');
-      if (idx >= 0) s = s.slice(idx + 1);
-      if (!s) return null;
-      return typeof URLSearchParams === 'function' ? new URLSearchParams(s) : null;
-    } catch { return null; }
-  }
-
-  function pickLocalAttr(el, rootEl, attr) {
-    var v = ga(el, attr) || ga(el && el.closest && el.closest('[' + attr + ']'), attr) ||
-      ga(rootEl, attr) || ga(rootEl && rootEl.closest && rootEl.closest('[' + attr + ']'), attr);
-    if (v) return v;
-    var pane = (el && el.closest && el.closest(PANE_SEL)) || (rootEl && rootEl.closest && rootEl.closest(PANE_SEL)) || null;
-    if (!pane || isExcluded(pane)) return '';
-    var pv = ga(pane, attr);
-    if (pv) return pv;
-    if (isFn(pane.querySelectorAll)) {
-      var list = pane.querySelectorAll('[' + attr + ']');
-      var uniq = '';
-      for (var i = 0; i < list.length; i++) {
-        if (isExcluded(list[i])) continue;
-        var cur = ga(list[i], attr);
-        if (!cur) continue;
-        if (!uniq) uniq = cur;
-        else if (uniq !== cur) return '';
-      }
-      return uniq;
-    }
-    return '';
-  }
-
-  function resolveDraftScopeKey(doc, win, rootEl, edEl, totalCount) {
-    var count = typeof totalCount === 'number' ? totalCount : 1;
-    var localCascade = pickLocalAttr(edEl, rootEl, 'data-cascade-id');
-    if (localCascade) {
-      var cidLocal = sanitizeScopeId(localCascade);
-      if (cidLocal) return 'c:' + cidLocal;
-    }
-    for (var pIdx = 0; pIdx < PROJECT_ATTRS.length; pIdx++) {
-      var localProj = pickLocalAttr(edEl, rootEl, PROJECT_ATTRS[pIdx]);
-      if (localProj) {
-        var pidLocal = sanitizeScopeId(localProj);
-        if (pidLocal) return 'home:' + pidLocal;
-      }
-    }
-    if (count !== 1) return '';
-
-    var loc = safeLocation(win, doc);
-    if (loc) {
-      var m = /\/c\/([a-zA-Z0-9_-]+)/.exec(loc.pathname + loc.hash);
-      if (m) {
-        var cidUrl = sanitizeScopeId(m[1]);
-        if (cidUrl) return 'c:' + cidUrl;
-      }
-    }
-    if (doc && isFn(doc.querySelectorAll)) {
-      var allCids = doc.querySelectorAll(CASCADE_SEL);
-      var docCid = '';
-      for (var i = 0; i < allCids.length; i++) {
-        if (isExcluded(allCids[i])) continue;
-        var val = ga(allCids[i], 'data-cascade-id');
-        if (!val) continue;
-        if (!docCid) docCid = val;
-        else if (docCid !== val) { docCid = ''; break; }
-      }
-      if (docCid) {
-        var cidDoc = sanitizeScopeId(docCid);
-        if (cidDoc) return 'c:' + cidDoc;
-      }
-    }
-    var project = '';
-    if (loc) {
-      for (var qi = 0; qi < 2; qi++) {
-        var q = parseQuery(qi === 0 ? loc.search : loc.hash);
-        if (q) {
-          project = q.get('project') || q.get('workspace') || q.get('folder') || '';
-          if (project) break;
-        }
-      }
-    }
-    if (!project && doc && isFn(doc.querySelector)) {
-      for (var j = 0; j < PROJECT_ATTRS.length; j++) {
-        var host = doc.querySelector('[' + PROJECT_ATTRS[j] + ']');
-        if (host && !isExcluded(host)) {
-          project = ga(host, PROJECT_ATTRS[j]);
-          if (project) break;
-        }
-      }
-    }
-    if (project) {
-      var pid = sanitizeScopeId(project);
-      if (pid) return 'home:' + pid;
-    }
-    return '';
-  }
-
-  function findComposers(doc) {
-    var out = [], seen = new Set();
-    if (!doc || !isFn(doc.querySelectorAll)) return out;
-    var roots = doc.querySelectorAll(ROOT_SEL);
-    for (var i = 0; i < roots.length; i++) {
-      var rootEl = roots[i];
-      if (!rootEl || isExcluded(rootEl)) continue;
-      var eds = rootEl.querySelectorAll(ED_SEL);
-      for (var k = 0; k < eds.length; k++) {
-        var ed = eds[k];
-        if (ed && !seen.has(ed) && !isExcluded(ed) && (isVisible(ed) || ed === doc.activeElement)) {
-          seen.add(ed);
-          out.push({ rootEl: rootEl, editor: ed });
-        }
-      }
-    }
-    return out;
-  }
-
-  function findComposer(doc) {
-    var list = findComposers(doc);
-    return list.length ? list[0] : null;
-  }
-
-  function writeMultilineDom(doc, ed, text) {
-    while (ed.firstChild) ed.removeChild(ed.firstChild);
-    var lines = text.split('\n');
-    for (var i = 0; i < lines.length; i++) {
-      var p = doc.createElement('p');
-      if (lines[i] === '') p.appendChild(doc.createElement('br'));
-      else p.appendChild(doc.createTextNode(lines[i]));
-      ed.appendChild(p);
-    }
-  }
-
-  function writeEditorPlainText(win, doc, ed, text) {
-    if (!ed || !isStr(text)) return false;
-    try {
-      if (isStr(ed.value)) {
-        ed.value = text;
-        try { ed.selectionStart = ed.selectionEnd = text.length; } catch {}
-        var Ev = (win && win.Event) || (typeof Event !== 'undefined' ? Event : null);
-        if (isFn(Ev) && isFn(ed.dispatchEvent)) ed.dispatchEvent(new Ev('input', { bubbles: true }));
-        return true;
-      }
-      var prevActive = doc.activeElement || null;
-      var otherFocused = Boolean(prevActive && prevActive !== ed && prevActive !== doc.body && prevActive !== doc.documentElement);
-      var isLexical = Boolean((ed.getAttribute && ed.getAttribute('data-lexical-editor') === 'true') || (ed.dataset && ed.dataset.lexicalEditor === 'true') || ('__lexicalTextContent' in ed));
-      var ok = false;
-      if (!otherFocused) {
-        var didFocusEd = false;
-        var setFocusSel = function () {
-          if (prevActive !== ed && isFn(ed.focus)) {
-            didFocusEd = true;
-            try { ed.focus({ preventScroll: true }); } catch { try { ed.focus(); } catch {} }
-          }
-          if (isFn(doc.createRange) && isFn(doc.getSelection)) {
-            var sel = doc.getSelection(), r = sel && isFn(sel.removeAllRanges) && isFn(sel.addRange) ? doc.createRange() : null;
-            if (r) { r.selectNodeContents(ed); sel.removeAllRanges(); sel.addRange(r); }
-          }
-        };
-        var restoreFocus = function () {
-          if (prevActive && prevActive !== ed && prevActive !== doc.body && prevActive !== doc.documentElement && isFn(prevActive.focus)) {
-            if (doc.activeElement === ed) { try { prevActive.focus({ preventScroll: true }); } catch { try { prevActive.focus(); } catch {} } }
-          } else if ((didFocusEd || (prevActive !== ed && doc.activeElement === ed)) && isFn(ed.blur)) {
-            try { ed.blur(); } catch {}
-          }
-        };
-        if (isLexical) {
-          try {
-            var DT = (win && win.DataTransfer) || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
-            var CEv = (win && win.ClipboardEvent) || (typeof ClipboardEvent !== 'undefined' ? ClipboardEvent : null);
-            if (DT && CEv && isFn(ed.dispatchEvent)) {
-              var dt = new DT();
-              if (isFn(dt.setData)) dt.setData('text/plain', text);
-              var pasteEv = new CEv('paste', { bubbles: true, cancelable: true, clipboardData: dt });
-              if (pasteEv.clipboardData !== dt) { try { Object.defineProperty(pasteEv, 'clipboardData', { value: dt, configurable: true }); } catch {} }
-              setFocusSel();
-              ed.dispatchEvent(pasteEv);
-              var norm = text.replace(/\r\n?/g, '\n'), afterPaste = readEditorPlainText(ed);
-              if (isEmptyText(norm) ? isEmptyText(afterPaste) : (afterPaste === norm || afterPaste.indexOf(norm) >= 0)) ok = true;
-            }
-          } catch {}
-          if (!ok && isFn(doc.execCommand)) {
-            try {
-              setFocusSel();
-              var lines = text.replace(/\r\n?/g, '\n').split('\n'), stepOk = true;
-              for (var li = 0; li < lines.length; li++) {
-                if (li > 0 && !doc.execCommand('insertLineBreak', false, '')) { stepOk = false; break; }
-                if (lines[li] !== '' && !doc.execCommand('insertText', false, lines[li])) { stepOk = false; break; }
-              }
-              if (stepOk) ok = true;
-            } catch {}
-          }
-          restoreFocus();
-        } else {
-          try {
-            if (isFn(doc.execCommand) && isFn(doc.createRange) && isFn(doc.getSelection)) {
-              setFocusSel();
-              if (doc.execCommand('insertText', false, text)) ok = true;
-              restoreFocus();
-            }
-          } catch {}
-        }
-      }
-      if (!ok) {
-        if (text.indexOf('\n') >= 0 && isFn(doc.createElement) && isFn(doc.createTextNode) && isFn(ed.appendChild) && isFn(ed.removeChild)) {
-          writeMultilineDom(doc, ed, text);
-        } else {
-          ed.textContent = text;
-        }
-        if ('__lexicalTextContent' in ed) { try { ed.__lexicalTextContent = text; } catch {} }
-        var IEv = (win && win.InputEvent) || (win && win.Event) || (typeof InputEvent !== 'undefined' ? InputEvent : typeof Event !== 'undefined' ? Event : null);
-        if (isFn(IEv) && isFn(ed.dispatchEvent)) ed.dispatchEvent(new IEv('input', { bubbles: true, data: text, inputType: 'insertReplacementText' }));
-      }
-      return true;
-    } catch { return false; }
+  function buildClientId(nowMs, customId) {
+    if (isStr(customId) && CLIENT_ID_RE.test(customId)) return customId;
+    var stamp = Math.abs(Math.floor(Number(nowMs()) || 0)).toString(36);
+    return (stamp + '_' + (Math.random().toString(36).slice(2, 8) || '0')).slice(0, 64);
   }
 
   function createBridge(win) {
     var seq = 0, disposed = false, pending = new Map();
     var resolve = function (id, res) {
-      var e = pending.get(Number(id));
-      if (!e) return false;
-      pending.delete(Number(id));
-      CT(e.timer);
-      e.resolve(res);
+      var entry = pending.get(Number(id));
+      if (!entry) return false;
+      pending.delete(Number(id)); CT(entry.timer); entry.resolve(res);
       return true;
     };
     var call = function (action, payload, timeoutMs) {
@@ -333,18 +46,38 @@
       if (!isFn(fn)) return Promise.resolve({ ok: false, error: 'bridge_offline' });
       var id = ++seq, ms = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : RPC_TIMEOUT_MS;
       return new Promise(function (resFn) {
-        var timer = T(function () { pending.delete(id); resFn({ ok: false, error: 'rpc_timeout' }); }, ms);
+        var timer = T(function () { resolve(id, { ok: false, error: 'rpc_timeout' }); }, ms);
         if (timer && timer.unref) timer.unref();
         pending.set(id, { resolve: resFn, timer: timer });
         try { fn(JSON.stringify({ id: id, action: action, payload: payload || {} })); }
-        catch (err) { CT(timer); pending.delete(id); resFn({ ok: false, error: 'rpc_throw', message: String((err && err.message) || err) }); }
+        catch (err) { resolve(id, { ok: false, error: 'rpc_throw', message: String((err && err.message) || err) }); }
       });
     };
     var clearPending = function (reason) {
-      pending.forEach(function (e) { CT(e.timer); try { e.resolve({ ok: false, error: reason || 'cancelled' }); } catch {} });
+      pending.forEach(function (entry) { CT(entry.timer); try { entry.resolve({ ok: false, error: reason || 'cancelled' }); } catch {} });
       pending.clear();
     };
     return { call: call, resolve: resolve, clearPending: clearPending, dispose: function () { disposed = true; clearPending('bridge_disposed'); }, isDisposed: function () { return disposed; } };
+  }
+
+  function classifyKeyDown(ev) {
+    if (!ev || ev.isComposing || ev.keyCode === 229 || !isStr(ev.key) || !ev.key) return 0;
+    var rawKey = ev.key, lower = rawKey.toLowerCase();
+    if (lower === 'backspace' || lower === 'delete') return 2;
+    if (ev.ctrlKey || ev.metaKey) {
+      if (ev.altKey) return 0;
+      if (lower === 'x' || lower === 'z') return 2;
+      return (lower === 'v' || lower === 'y') ? 1 : 0;
+    }
+    if (ev.altKey) return 0;
+    return (lower === 'enter' || rawKey.length === 1) ? 1 : 0;
+  }
+
+  function isDeletionBeforeInput(ev) {
+    var inputType = String((ev && ev.inputType) || '');
+    if (/^delete/i.test(inputType) || inputType === 'insertFromCut' || inputType === 'historyUndo' || inputType === 'historyRedo') return true;
+    if (inputType === 'insertReplacementText') return !ev || ev.data === '' || ev.data == null;
+    return Boolean(ev && 'data' in ev && ev.data === '' && (!inputType || /^insert/i.test(inputType)));
   }
 
   function createRuntime(env) {
@@ -354,12 +87,13 @@
     if (!doc) return null;
 
     var nowMs = isFn(opts.now) ? opts.now : function () { return Date.now(); };
+    var clientId = buildClientId(nowMs, opts.clientId);
     var ownedBridge = (!opts.bridge && !isFn(opts.call)) ? createBridge(win) : null;
     if (ownedBridge) {
-      [win, G].forEach(function (tg) {
-        if (!tg) return;
-        try { tg.__agPrismComposerDraftsBridge = ownedBridge; } catch {}
-        try { tg.__agPrismComposerDraftsResolve = ownedBridge.resolve; } catch {}
+      [win, G].forEach(function (target) {
+        if (!target) return;
+        try { target.__agPrismComposerDraftsBridge = ownedBridge; } catch {}
+        try { target.__agPrismComposerDraftsResolve = ownedBridge.resolve; } catch {}
       });
     }
     var callBridge = function (action, payload, ms) {
@@ -369,44 +103,129 @@
     };
 
     var destroyed = false, active = false;
-    var instances = new Map();
-    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null, nextBindGen = 1, routeEpoch = 0, lastRouteUrl = '';
-    function readRouteUrl() {
-      var loc = safeLocation(win, doc);
-      return loc ? (loc.pathname + loc.search + loc.hash) : '';
+    var instances = new Map(), scopeQueues = new Map(), retryTimers = new Set();
+    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, patchedHistory = null;
+    var nextBindGen = 1, routeEpoch = 0, lastRouteUrl = '';
+
+    function getScopeQueue(scopeKey) {
+      var queue = scopeQueues.get(scopeKey);
+      if (!queue) { queue = { rev: 0, latestWriteRev: 0, inFlight: 0, tail: Promise.resolve() }; scopeQueues.set(scopeKey, queue); }
+      return queue;
     }
+
+    function enqueueScopeOp(scopeKey, isWrite, snapRef, runFn) {
+      var queue = getScopeQueue(scopeKey);
+      var settle = function () { queue.inFlight = Math.max(0, queue.inFlight - 1); };
+      var exec = function () {
+        if (destroyed) return Promise.resolve({ ok: false, error: 'destroyed' });
+        if (isWrite && snapRef && snapRef.rev < queue.latestWriteRev) return Promise.resolve({ ok: true, skippedStale: true });
+        queue.inFlight += 1;
+        var raw;
+        try { raw = Promise.resolve(runFn()); } catch (err) { raw = Promise.reject(err); }
+        return raw.then(function (res) { settle(); return res; }, function (err) { settle(); throw err; });
+      };
+      var chained = queue.inFlight === 0 ? exec() : queue.tail.catch(noop).then(exec);
+      queue.tail = chained.catch(noop);
+      return chained;
+    }
+
+    function clearRetryTimers() { retryTimers.forEach(CT); retryTimers.clear(); }
+    function readRouteUrl() { var loc = dom.safeLocation(win, doc); return loc ? (loc.pathname + loc.search + loc.hash) : ''; }
     function syncUrlEpoch() {
       var curUrl = readRouteUrl();
       if (curUrl === lastRouteUrl) return false;
       lastRouteUrl = curUrl; routeEpoch += 1; return true;
     }
-    var cfgOn = function (c) { return Boolean(c && (c.composerDrafts === 'on' || c.composerDrafts === true)); };
+    var cfgOn = function (cfg) { return Boolean(cfg && (cfg.composerDrafts === 'on' || cfg.composerDrafts === true)); };
     function track(bucket, el, type, handler, capture) {
       if (!el || !isFn(el.addEventListener)) return;
       el.addEventListener(type, handler, Boolean(capture));
       bucket.push(function () { try { el.removeEventListener(type, handler, Boolean(capture)); } catch {} });
     }
     function flushCleanups(bucket) { while (bucket.length) { try { bucket.pop()(); } catch {} } }
+    function clearDeleteProbe(inst) { CT(inst.deleteTimer); inst.deleteTimer = 0; inst.pendingDeleteProbe = null; }
+    function clearDebounce(inst) { CT(inst.debounceTimer); inst.debounceTimer = 0; }
+    function hasUserDeleteIntent(inst) {
+      return Boolean(inst && (inst.pendingDeleteProbe || (inst.lastUserEditAt > 0 && (nowMs() - inst.lastUserEditAt) <= USER_INTENT_WINDOW_MS)));
+    }
+    function makeSnap(scopeKey, text, empty) {
+      return { scopeKey: scopeKey, text: text, empty: empty, updatedAt: nowMs(), consumed: false };
+    }
+    function scheduleMicroAndTimer(inst, timerKey, delayMs, fn) {
+      CT(inst[timerKey]);
+      Promise.resolve().then(fn);
+      inst[timerKey] = T(function () { inst[timerKey] = 0; fn(); }, delayMs);
+    }
+
+    function applyConfirmedWrite(inst, snap) {
+      if (!inst || inst.disposed) return;
+      inst.lastConfirmedText = snap.empty ? '' : snap.text;
+      inst.knownHasDraft = !snap.empty;
+      if (inst.dirtySnapshot === snap) inst.dirty = false;
+    }
+    function markSnapDirty(inst, snap, queue, targetRev) {
+      if (targetRev !== queue.latestWriteRev || !inst || inst.disposed) return;
+      snap.consumed = false;
+      if (!inst.dirtySnapshot || inst.dirtySnapshot === snap) { inst.dirty = true; inst.dirtySnapshot = snap; }
+    }
+
+    function scheduleDeleteRetry(inst, snap, queue, payload, targetRev) {
+      if (snap.retried || destroyed || queue.latestWriteRev !== targetRev) return;
+      snap.retried = true;
+      var timerId = 0;
+      timerId = T(function () {
+        if (timerId) retryTimers.delete(timerId);
+        if (destroyed || queue.latestWriteRev !== targetRev) return;
+        runWriteRpc(inst, snap, queue, 'drafts-delete', payload, targetRev);
+      }, DELETE_RETRY_MS);
+      if (timerId) { if (timerId.unref) timerId.unref(); retryTimers.add(timerId); }
+    }
+
+    function runWriteRpc(inst, snap, queue, action, payload, targetRev) {
+      snap.consumed = true;
+      var onFail = function () {
+        if (targetRev !== queue.latestWriteRev) return;
+        if (snap.empty && !snap.retried && !destroyed) scheduleDeleteRetry(inst, snap, queue, payload, targetRev);
+        else markSnapDirty(inst, snap, queue, targetRev);
+      };
+      return enqueueScopeOp(snap.scopeKey, true, { rev: targetRev }, function () {
+        return callBridge(action, payload);
+      }).then(function (res) {
+        if (targetRev !== queue.latestWriteRev) return;
+        if (res && res.ok !== false && res.stale !== true) { applyConfirmedWrite(inst, snap); return; }
+        if (res && res.stale === true) return;
+        onFail();
+      }).catch(onFail);
+    }
+
     function commitSnapshot(inst, snap) {
       if (!snap || !snap.scopeKey || snap.consumed || destroyed) return;
-      if ((!snap.empty && snap.text === inst.lastConfirmedText && !inst.dirty) || (snap.empty && inst.lastConfirmedText === '' && !inst.dirty)) return;
-      snap.consumed = true;
+      if ((!snap.empty && snap.text === inst.lastConfirmedText && !inst.dirty) || (snap.empty && inst.lastConfirmedText === '' && !inst.dirty && !inst.knownHasDraft)) return;
+      var queue = getScopeQueue(snap.scopeKey), targetRev = ++queue.rev;
+      snap.rev = targetRev; queue.latestWriteRev = targetRev;
       var action = snap.empty ? 'drafts-delete' : 'drafts-upsert';
-      var payload = snap.empty ? { scopeKey: snap.scopeKey } : { scopeKey: snap.scopeKey, text: snap.text, updatedAt: snap.updatedAt || nowMs() };
-      var markRetry = function () {
-        snap.consumed = false;
-        if (!inst.dirtySnapshot || inst.dirtySnapshot === snap) { inst.dirty = true; inst.dirtySnapshot = snap; }
-      };
-      Promise.resolve(callBridge(action, payload)).then(function (res) {
-        if (res && res.ok !== false) { inst.lastConfirmedText = snap.empty ? '' : snap.text; if (inst.dirtySnapshot === snap) inst.dirty = false; }
-        else markRetry();
-      }).catch(markRetry);
+      var payload = snap.empty
+        ? { scopeKey: snap.scopeKey, clientId: clientId, rev: targetRev }
+        : { scopeKey: snap.scopeKey, text: snap.text, updatedAt: snap.updatedAt || nowMs(), clientId: clientId, rev: targetRev };
+      runWriteRpc(inst, snap, queue, action, payload, targetRev);
     }
+
+    function canCommitEmptyDelete(inst) {
+      if (destroyed || !active || !inst || inst.disposed || inst.isApplying) return false;
+      if (inst.dirtySnapshot && inst.dirtySnapshot.empty && inst.dirtySnapshot.consumed) return false;
+      if (!inst.boundScopeKey || !inst.editor || inst.editor.isConnected === false) return false;
+      if (routeEpoch !== inst.boundEpoch || getLiveScope(inst) !== inst.boundScopeKey) return false;
+      if (!hasUserDeleteIntent(inst) || !isEmptyText(readEditorPlainText(inst.editor))) return false;
+      return Boolean(inst.pendingDeleteProbe || inst.lastConfirmedText !== '' || inst.dirty || inst.knownHasDraft);
+    }
+
     function flushInstance(inst) {
       if (!inst) return;
-      CT(inst.debounceTimer); inst.debounceTimer = 0;
+      clearDebounce(inst);
+      if (canCommitEmptyDelete(inst)) { clearDeleteProbe(inst); commitDeleteScope(inst, inst.boundScopeKey); return; }
       if (inst.dirty && inst.dirtySnapshot && inst.dirtySnapshot.scopeKey === inst.boundScopeKey) commitSnapshot(inst, inst.dirtySnapshot);
     }
+
     function getLiveScope(inst) { return inst && inst.editor ? resolveDraftScopeKey(doc, win, inst.rootEl, inst.editor, instances.size || 1) : null; }
     function ensureFreshBinding(inst) {
       if (!inst || destroyed || !active) return null;
@@ -419,48 +238,52 @@
       inst = ensureFreshBinding(inst);
       if (destroyed || !active || !inst || inst.disposed || inst.isApplying) return;
       var text = stripForSave(readEditorPlainText(inst.editor));
-      if (!isEmptyText(text)) { CT(inst.deleteTimer); inst.deleteTimer = 0; inst.pendingDeleteProbe = null; }
+      if (nowMs() < inst.suppressEchoUntil && text === inst.lastConfirmedText) return;
+      inst.suppressEchoUntil = 0; inst.lastUserEditAt = nowMs();
+      var empty = isEmptyText(text);
+      if (!empty) clearDeleteProbe(inst);
       if (inst.submitIntent && inst.submitIntent.ed === inst.editor && inst.submitIntent.scopeKey === inst.boundScopeKey && inst.submitIntent.gen === inst.bindGen) {
-        if (isEmptyText(text)) inst.submitIntent.clearedToEmpty = true;
+        if (empty) inst.submitIntent.clearedToEmpty = true;
         else if ((nowMs() - inst.submitIntent.at) > 50) inst.submitIntent = null;
       }
-      var snap = { scopeKey: inst.boundScopeKey, text: text, empty: isEmptyText(text), updatedAt: nowMs(), consumed: false };
-      inst.dirty = true; inst.dirtySnapshot = snap;
-      CT(inst.debounceTimer);
+      var snap = makeSnap(inst.boundScopeKey, text, empty);
+      inst.dirty = true; inst.dirtySnapshot = snap; clearDebounce(inst);
+      if (empty) { clearDeleteProbe(inst); commitSnapshot(inst, snap); return; }
       inst.debounceTimer = T(function () { inst.debounceTimer = 0; commitSnapshot(inst, snap); }, DEBOUNCE_MS);
     }
 
     function commitDeleteScope(inst, scopeKey) {
-      CT(inst.debounceTimer); inst.debounceTimer = 0;
-      var snap = { scopeKey: scopeKey, text: '', empty: true, updatedAt: nowMs(), consumed: false };
+      clearDebounce(inst);
+      var snap = makeSnap(scopeKey, '', true);
       inst.dirty = true; inst.dirtySnapshot = snap;
       commitSnapshot(inst, snap);
     }
+
     function deleteScopeImmediately(inst, scopeKey) {
       if (!inst || !scopeKey || destroyed || inst.submitDeletedScope === scopeKey) return;
-      inst.submitDeletedScope = scopeKey;
-      commitDeleteScope(inst, scopeKey);
+      inst.submitDeletedScope = scopeKey; commitDeleteScope(inst, scopeKey);
     }
+
     function verifyEmptyAfterDelete(inst, probe) {
       if (!probe || !probe.hadNonEmptyText || destroyed || !active || !inst || inst.disposed || inst.isApplying) return;
       if (inst.pendingDeleteProbe !== probe || inst.editor !== probe.ed || inst.editor.isConnected === false) return;
       if (inst.bindGen !== probe.gen || inst.boundScopeKey !== probe.scope || routeEpoch !== probe.epoch) return;
       if (getLiveScope(inst) !== probe.scope) return;
-      if (!isEmptyText(readEditorPlainText(inst.editor)) || (inst.lastConfirmedText === '' && !inst.dirty)) return;
-      inst.pendingDeleteProbe = null;
-      commitDeleteScope(inst, probe.scope);
+      if (!isEmptyText(readEditorPlainText(inst.editor)) || (inst.lastConfirmedText === '' && !inst.dirty && !inst.knownHasDraft)) return;
+      inst.pendingDeleteProbe = null; commitDeleteScope(inst, probe.scope);
     }
+
     function scheduleDeleteProbe(inst) {
       if (destroyed || !active || !inst || inst.disposed || inst.isApplying) return;
       if (isEmptyText(readEditorPlainText(inst.editor))) return;
       var expectedScope = getLiveScope(inst) || inst.boundScopeKey, expectedGen = inst.bindGen, expectedEpoch = routeEpoch;
       if (!expectedScope || expectedScope !== inst.boundScopeKey) return;
+      clearDebounce(inst);
       var probe = { ed: inst.editor, scope: expectedScope, gen: expectedGen, epoch: expectedEpoch, hadNonEmptyText: true };
       inst.pendingDeleteProbe = probe;
-      CT(inst.deleteTimer);
-      Promise.resolve().then(function () { verifyEmptyAfterDelete(inst, probe); });
-      inst.deleteTimer = T(function () { inst.deleteTimer = 0; verifyEmptyAfterDelete(inst, probe); }, 25);
+      scheduleMicroAndTimer(inst, 'deleteTimer', 25, function () { verifyEmptyAfterDelete(inst, probe); });
     }
+
     function isConfirmedHomeRedirect(inst, expectedScope, nextScope, edCleared) {
       var si = inst && inst.submitIntent;
       return Boolean(
@@ -469,6 +292,7 @@
         si.hadNonEmptyText === true && (edCleared || si.clearedToEmpty) && (nowMs() - si.at) <= 1200
       );
     }
+
     function verifySubmitCleared(inst, expectedScope, expectedGen) {
       if (destroyed || !active || !inst || inst.disposed) return;
       if (inst.boundScopeKey !== expectedScope || (expectedGen && inst.bindGen !== expectedGen)) return;
@@ -479,11 +303,11 @@
       var curLive = getLiveScope(inst);
       if (curLive && curLive !== expectedScope) {
         if (isConfirmedHomeRedirect(inst, expectedScope, curLive, edEmpty)) deleteScopeImmediately(inst, expectedScope);
-        refreshTargets();
-        return;
+        refreshTargets(); return;
       }
       if (edEmpty) deleteScopeImmediately(inst, expectedScope);
     }
+
     var seenSubmitEvents = typeof WeakSet === 'function' ? new WeakSet() : null;
     function onSubmitIntent(inst, ev) {
       if (!ev || !inst || inst.disposed || (seenSubmitEvents && seenSubmitEvents.has(ev))) return;
@@ -498,22 +322,23 @@
       var hadNonEmpty = !isEmptyText(stripForSave(readEditorPlainText(inst.editor)));
       inst.submitIntent = hadNonEmpty ? { ed: inst.editor, scopeKey: expectedScope, gen: expectedGen, hadNonEmptyText: true, clearedToEmpty: false, at: nowMs() } : null;
       inst.submitDeletedScope = '';
-      CT(inst.submitTimer);
-      Promise.resolve().then(function () { verifySubmitCleared(inst, expectedScope, expectedGen); });
-      inst.submitTimer = T(function () { inst.submitTimer = 0; verifySubmitCleared(inst, expectedScope, expectedGen); }, 30);
+      scheduleMicroAndTimer(inst, 'submitTimer', 30, function () { verifySubmitCleared(inst, expectedScope, expectedGen); });
+    }
+
+    function canLoadDraft(inst, includeFailed) {
+      var st = inst && inst.loadState;
+      return Boolean(inst && inst.boundScopeKey && (st === 'idle' || (includeFailed && st === 'failed')) &&
+        !inst.dirty && !inst.isApplying && isEmptyText(readEditorPlainText(inst.editor)));
     }
 
     function loadInstanceDraft(inst) {
-      if (!inst || !inst.boundScopeKey || destroyed || !active || inst.disposed) return;
-      if (inst.loadState === 'loading') return;
+      if (!inst || !inst.boundScopeKey || destroyed || !active || inst.disposed || inst.loadState === 'loading') return;
       var reqScope = inst.boundScopeKey, reqGen = inst.bindGen, reqEpoch = routeEpoch;
       inst.loadState = 'loading';
-      Promise.resolve(callBridge('drafts-load', { scopeKey: reqScope })).then(function (res) {
+      enqueueScopeOp(reqScope, false, null, function () { return callBridge('drafts-load', { scopeKey: reqScope }); }).then(function (res) {
         if (destroyed || !active || inst.disposed || inst.bindGen !== reqGen) return;
         var curLive = getLiveScope(inst);
-        if (routeEpoch !== reqEpoch || (curLive && curLive !== reqScope)) {
-          inst.loadState = 'idle'; refreshTargets(); return;
-        }
+        if (routeEpoch !== reqEpoch || (curLive && curLive !== reqScope)) { inst.loadState = 'idle'; refreshTargets(); return; }
         if (!res || res.ok === false) { inst.loadState = 'failed'; return; }
         var text = isStr(res.text) ? res.text : '';
         if (!text || inst.boundScopeKey !== reqScope || inst.dirty || inst.isApplying || !isEmptyText(readEditorPlainText(inst.editor))) {
@@ -522,11 +347,13 @@
         inst.isApplying = true;
         var wroteOk = false;
         try { wroteOk = Boolean(writeEditorPlainText(win, doc, inst.editor, text)); } catch {} finally { inst.isApplying = false; }
-        if (wroteOk) { inst.lastConfirmedText = text; inst.loadState = 'loaded'; }
-        else { inst.loadState = 'failed'; }
-      }).catch(function () {
-        if (!inst.disposed && inst.bindGen === reqGen) inst.loadState = 'failed';
-      });
+        if (wroteOk) {
+          inst.lastConfirmedText = stripForSave(text);
+          inst.knownHasDraft = true;
+          inst.suppressEchoUntil = nowMs() + 40;
+          inst.loadState = 'loaded';
+        } else { inst.loadState = 'failed'; }
+      }).catch(function () { if (!inst.disposed && inst.bindGen === reqGen) inst.loadState = 'failed'; });
     }
 
     function unbindInstance(inst, flush) {
@@ -538,46 +365,63 @@
       flushCleanups(inst.cleanups);
       instances.delete(inst.editor);
     }
-    function isDeletionKeyEvent(ev) {
-      if (!ev || ev.isComposing || ev.keyCode === 229) return false;
-      return ev.key === 'Backspace' || ev.key === 'Delete' || Boolean((ev.ctrlKey || ev.metaKey) && !ev.altKey && String(ev.key || '').toLowerCase() === 'x');
+
+    function checkEmptiedNow(inst) {
+      if (!canCommitEmptyDelete(inst)) return;
+      clearDeleteProbe(inst);
+      commitDeleteScope(inst, inst.boundScopeKey);
     }
-    function isDeletionBeforeInput(ev) {
-      var it = String((ev && ev.inputType) || '');
-      if (/^delete/i.test(it) || it === 'insertFromCut') return true;
-      return Boolean(ev && 'data' in ev && ev.data === '' && (!it || /^insert/i.test(it)));
-    }
+
     function mountInstance(rootEl, ed, scopeKey) {
       var inst = {
-        rootEl: rootEl, editor: ed, boundScopeKey: scopeKey, bindGen: nextBindGen++,
+        rootEl: rootEl, editor: ed, boundScopeKey: scopeKey, bindGen: nextBindGen++, boundEpoch: routeEpoch,
         loadState: 'idle', dirty: false, dirtySnapshot: null, lastConfirmedText: '',
+        knownHasDraft: false, suppressEchoUntil: 0, lastUserEditAt: 0,
         debounceTimer: 0, submitTimer: 0, deleteTimer: 0, submitIntent: null, submitDeletedScope: '',
         pendingDeleteProbe: null, isApplying: false, disposed: false, cleanups: [],
       };
       var onInput = function () { if (!inst.isApplying) scheduleInstanceSave(inst); };
       var onKeyDown = function (ev) {
         if (!ev || (ev.target && ev.target !== ed && !(ed.contains && ed.contains(ev.target)))) return;
-        if (isDeletionKeyEvent(ev)) scheduleDeleteProbe(inst);
+        var keyKind = classifyKeyDown(ev);
+        if (!inst.isApplying && keyKind > 0) inst.lastUserEditAt = nowMs();
+        if (keyKind === 2) scheduleDeleteProbe(inst);
         onSubmitIntent(inst, ev);
       };
       var onDocSubmit = function (ev) {
-        var t = ev && ev.target;
-        if (!ev || (t && rootEl && t !== rootEl && !(rootEl.contains && rootEl.contains(t)) && !(t.contains && t.contains(ed)))) return;
+        var target = ev && ev.target;
+        if (!ev || (target && rootEl && target !== rootEl && !(rootEl.contains && rootEl.contains(target)) && !(target.contains && target.contains(ed)))) return;
         onSubmitIntent(inst, ev);
       };
-      track(inst.cleanups, ed, 'beforeinput', function (ev) { if (isDeletionBeforeInput(ev)) scheduleDeleteProbe(inst); });
-      track(inst.cleanups, ed, 'input', onInput);
-      track(inst.cleanups, ed, 'compositionend', onInput);
-      track(inst.cleanups, ed, 'paste', onInput);
-      track(inst.cleanups, ed, 'cut', function () { onInput(); scheduleDeleteProbe(inst); });
+      track(inst.cleanups, ed, 'beforeinput', function (ev) {
+        if (inst.isApplying) return;
+        inst.lastUserEditAt = nowMs();
+        if (isDeletionBeforeInput(ev)) scheduleDeleteProbe(inst);
+      });
+      ['input', 'compositionend', 'paste'].forEach(function (evName) { track(inst.cleanups, ed, evName, onInput); });
+      track(inst.cleanups, ed, 'cut', function () {
+        if (inst.isApplying) return;
+        inst.lastUserEditAt = nowMs(); onInput(); scheduleDeleteProbe(inst);
+      });
+      track(inst.cleanups, ed, 'keyup', function (ev) {
+        if (!ev || (ev.target && ev.target !== ed && !(ed.contains && ed.contains(ev.target)))) return;
+        checkEmptiedNow(inst);
+      });
       track(inst.cleanups, ed, 'blur', function () { flushInstance(inst); });
-      track(inst.cleanups, ed, 'keydown', onKeyDown, true);
-      track(inst.cleanups, doc, 'keydown', onKeyDown, true);
+      [ed, doc].forEach(function (target) { track(inst.cleanups, target, 'keydown', onKeyDown, true); });
       track(inst.cleanups, doc, 'submit', onDocSubmit, true);
+      var EdMO = (win && win.MutationObserver) || G.MutationObserver || null;
+      if (isFn(EdMO)) {
+        try {
+          var edMo = new EdMO(function () { checkEmptiedNow(inst); });
+          edMo.observe(ed, { childList: true, subtree: true });
+          inst.cleanups.push(function () { try { edMo.disconnect(); } catch {} });
+        } catch {}
+      }
       if (rootEl) {
         track(inst.cleanups, rootEl, 'click', function (ev) {
-          var t = ev && ev.target;
-          if (t && t.closest && t.closest(SEND_SEL)) onSubmitIntent(inst, ev);
+          var target = ev && ev.target;
+          if (target && target.closest && target.closest(SEND_SEL)) onSubmitIntent(inst, ev);
         }, true);
         track(inst.cleanups, rootEl, 'submit', function (ev) { onSubmitIntent(inst, ev); }, true);
       }
@@ -589,12 +433,11 @@
     function refreshTargets() {
       if (destroyed || !active) return;
       syncUrlEpoch();
-      var pairs = findComposers(doc);
-      var nextMap = new Map(), firstConvScope = '';
-      for (var i = 0; i < pairs.length; i++) {
-        var sk = resolveDraftScopeKey(doc, win, pairs[i].rootEl, pairs[i].editor, pairs.length);
+      var pairs = findComposers(doc), nextMap = new Map(), firstConvScope = '';
+      for (var idx = 0; idx < pairs.length; idx++) {
+        var sk = resolveDraftScopeKey(doc, win, pairs[idx].rootEl, pairs[idx].editor, pairs.length);
         if (sk) {
-          nextMap.set(pairs[i].editor, { rootEl: pairs[i].rootEl, scopeKey: sk });
+          nextMap.set(pairs[idx].editor, { rootEl: pairs[idx].rootEl, scopeKey: sk });
           if (!firstConvScope && sk.indexOf('c:') === 0) firstConvScope = sk;
         }
       }
@@ -603,47 +446,33 @@
         var next = nextMap.get(ed);
         if (!next || next.scopeKey !== inst.boundScopeKey || ed.isConnected === false) {
           if (next && next.scopeKey !== inst.boundScopeKey) scopeChanged = true;
-          var oldScope = inst.boundScopeKey;
-          var targetScope = (next && next.scopeKey) || firstConvScope;
+          var oldScope = inst.boundScopeKey, targetScope = (next && next.scopeKey) || firstConvScope;
           if (isConfirmedHomeRedirect(inst, oldScope, targetScope, isEmptyText(readEditorPlainText(ed)))) {
-            unbindInstance(inst, false);
-            deleteScopeImmediately(inst, oldScope);
-          } else {
-            unbindInstance(inst, true);
-          }
-        } else {
-          inst.rootEl = next.rootEl;
-        }
+            unbindInstance(inst, false); deleteScopeImmediately(inst, oldScope);
+          } else { unbindInstance(inst, true); }
+        } else { inst.rootEl = next.rootEl; }
       });
       if (scopeChanged) routeEpoch += 1;
       nextMap.forEach(function (info, ed) {
         var existing = instances.get(ed);
-        if (!existing) {
-          mountInstance(info.rootEl, ed, info.scopeKey);
-        } else if (existing.boundScopeKey && existing.loadState === 'idle' && !existing.dirty && !existing.isApplying && isEmptyText(readEditorPlainText(ed))) {
-          loadInstanceDraft(existing);
-        }
+        if (!existing) mountInstance(info.rootEl, ed, info.scopeKey);
+        else if (canLoadDraft(existing, false)) loadInstanceDraft(existing);
       });
     }
 
-    function flushAllDirty() {
-      instances.forEach(function (inst) { flushInstance(inst); });
-    }
-
-    function onVisibility() {
-      try { if (doc.visibilityState === 'hidden' || doc.hidden === true) flushAllDirty(); } catch {}
-    }
-
-    function scheduleDomRefresh() {
-      CT(routeTimer);
-      routeTimer = T(function () {
-        routeTimer = 0;
-        if (!destroyed && active) refreshTargets();
-      }, 30);
-    }
+    function flushAllDirty() { instances.forEach(flushInstance); }
+    function onVisibility() { try { if (doc.visibilityState === 'hidden' || doc.hidden === true) flushAllDirty(); } catch {} }
+    function scheduleDomRefresh() { CT(routeTimer); routeTimer = T(function () { routeTimer = 0; if (!destroyed && active) refreshTargets(); }, 30); }
 
     function onRouteChange() {
-      instances.forEach(function (inst) { CT(inst.deleteTimer); inst.deleteTimer = 0; inst.pendingDeleteProbe = null; });
+      instances.forEach(function (inst) {
+        if (inst.pendingDeleteProbe && inst.pendingDeleteProbe.scope === inst.boundScopeKey &&
+            !inst.disposed && !inst.isApplying && inst.editor && inst.editor.isConnected !== false &&
+            isEmptyText(readEditorPlainText(inst.editor))) {
+          commitDeleteScope(inst, inst.boundScopeKey);
+        }
+        clearDeleteProbe(inst);
+      });
       syncUrlEpoch();
       scheduleDomRefresh();
     }
@@ -652,21 +481,17 @@
       if (patchedHistory) return;
       var H = (win && win.history) || null;
       if (!H) return;
-      var orig = { pushState: H.pushState, replaceState: H.replaceState };
-      var wrapped = {};
-      var rec = { history: H, orig: orig, wrapped: wrapped, active: true };
-      ['pushState', 'replaceState'].forEach(function (name) {
+      var orig = {}, wrapped = {}, rec = { history: H, orig: orig, wrapped: wrapped, active: true };
+      HISTORY_METHODS.forEach(function (name) {
         var fn = H[name];
         if (!isFn(fn)) return;
-        var w = function () {
-          var r = fn.apply(H, arguments);
+        orig[name] = fn;
+        var wrappedFn = function () {
+          var ret = fn.apply(H, arguments);
           if (rec.active && !destroyed && active) onRouteChange();
-          return r;
+          return ret;
         };
-        try {
-          H[name] = w;
-          if (H[name] === w) wrapped[name] = w;
-        } catch {}
+        try { H[name] = wrappedFn; if (H[name] === wrappedFn) wrapped[name] = wrappedFn; } catch {}
       });
       patchedHistory = rec;
     }
@@ -676,8 +501,8 @@
         if (patchedHistory && patchedHistory.history) {
           patchedHistory.active = false;
           var H = patchedHistory.history;
-          ['pushState', 'replaceState'].forEach(function (n) {
-            if (patchedHistory.wrapped[n] && H[n] === patchedHistory.wrapped[n]) H[n] = patchedHistory.orig[n];
+          HISTORY_METHODS.forEach(function (name) {
+            if (patchedHistory.wrapped[name] && H[name] === patchedHistory.wrapped[name]) H[name] = patchedHistory.orig[name];
           });
         }
       } catch {}
@@ -689,7 +514,7 @@
       var bus = (win && (win.__agPrismDomBus || win.__agDomBus)) || G.__agPrismDomBus || null;
       if (bus && isFn(bus.subscribe)) {
         try {
-          domBusUnsub = bus.subscribe('composer-drafts-dom', function () { scheduleDomRefresh(); }, {
+          domBusUnsub = bus.subscribe('composer-drafts-dom', scheduleDomRefresh, {
             doc: doc, win: win, priority: 'low', throttleMs: 120, ignoreEditor: true,
             observeOptions: { childList: true, subtree: true },
           });
@@ -699,9 +524,9 @@
       var MO = (win && win.MutationObserver) || G.MutationObserver || null;
       if (!MO) return;
       try {
-        mo = new MO(function () { scheduleDomRefresh(); });
+        mo = new MO(scheduleDomRefresh);
         mo.observe((doc.documentElement || doc.body), { childList: true, subtree: true });
-        domBusUnsub = function () { try { mo && mo.disconnect(); } catch {}; mo = null; };
+        domBusUnsub = function () { try { mo && mo.disconnect(); } catch {} mo = null; };
       } catch { mo = null; }
     }
 
@@ -709,34 +534,25 @@
       if (destroyed || !active) return 0;
       refreshTargets();
       var retried = 0;
-      instances.forEach(function (inst) {
-        if (inst.boundScopeKey && (inst.loadState === 'idle' || inst.loadState === 'failed') && !inst.dirty && isEmptyText(readEditorPlainText(inst.editor))) {
-          retried += 1;
-          loadInstanceDraft(inst);
-        }
-      });
+      instances.forEach(function (inst) { if (canLoadDraft(inst, true)) { retried += 1; loadInstanceDraft(inst); } });
       return retried;
     }
 
     function start() {
-      active = true;
-      lastRouteUrl = readRouteUrl();
-      track(globalCleanups, win, 'pagehide', flushAllDirty);
-      track(globalCleanups, win, 'beforeunload', flushAllDirty);
+      active = true; lastRouteUrl = readRouteUrl();
+      ['pagehide', 'beforeunload'].forEach(function (evName) { track(globalCleanups, win, evName, flushAllDirty); });
       track(globalCleanups, doc, 'visibilitychange', onVisibility);
-      track(globalCleanups, win, 'popstate', onRouteChange);
-      track(globalCleanups, win, 'hashchange', onRouteChange);
+      ['popstate', 'hashchange'].forEach(function (evName) { track(globalCleanups, win, evName, onRouteChange); });
       subscribeDom(); patchHistory(); refreshTargets();
     }
 
     function stop() {
       active = false;
       instances.forEach(function (inst) { unbindInstance(inst, true); });
-      flushCleanups(globalCleanups);
+      clearRetryTimers(); flushCleanups(globalCleanups);
       if (domBusUnsub) { try { domBusUnsub(); } catch {} domBusUnsub = null; }
       if (mo) { try { mo.disconnect(); } catch {} mo = null; }
-      CT(routeTimer); routeTimer = 0;
-      restoreHistory();
+      CT(routeTimer); routeTimer = 0; restoreHistory();
     }
 
     function sync(nextCfg) {
@@ -746,17 +562,19 @@
       if (!active) start(); else retryPendingLoad();
       return getStatus();
     }
+
     function getStatus() { return { status: destroyed ? 'destroyed' : (active ? 'active' : 'idle') }; }
     function getDebugState() {
       var keys = [];
       instances.forEach(function (inst) { keys.push(inst.boundScopeKey); });
-      return { destroyed: destroyed, status: getStatus().status, active: active, scopeKey: keys[0] || '', scopeKeys: keys, hasTarget: instances.size > 0, instanceCount: instances.size };
+      return { destroyed: destroyed, status: getStatus().status, active: active, clientId: clientId, scopeKey: keys[0] || '', scopeKeys: keys, hasTarget: instances.size > 0, instanceCount: instances.size };
     }
     function destroy() {
       if (destroyed) return;
-      stop(); destroyed = true;
+      stop(); destroyed = true; scopeQueues.clear();
       if (ownedBridge) ownedBridge.dispose();
     }
+
     if ((opts.config && cfgOn(opts.config)) || opts.enabled) start();
     return {
       sync: sync, destroy: destroy, retryPendingLoad: retryPendingLoad, getStatus: getStatus, getDebugState: getDebugState,
@@ -772,8 +590,8 @@
     module.exports = {
       createRuntime: createRuntime, resolveDraftScopeKey: resolveDraftScopeKey,
       readEditorPlainText: readEditorPlainText, writeEditorPlainText: writeEditorPlainText,
-      findComposer: findComposer, findComposers: findComposers,
-      isEmptyText: isEmptyText, sanitizeScopeId: sanitizeScopeId,
+      findComposer: dom.findComposer, findComposers: findComposers,
+      isEmptyText: isEmptyText, sanitizeScopeId: dom.sanitizeScopeId,
     };
   }
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);

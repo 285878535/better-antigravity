@@ -21,6 +21,7 @@ const STANDALONE_MEM_CACHE = new Map();
 const MAX_STANDALONE_CACHE_ENTRIES = 32;
 
 const CH25_FILES = Object.freeze([
+  'vendor/composer-drafts/composer-drafts-dom.js',
   'vendor/composer-drafts/composer-drafts-client.js',
 ]);
 
@@ -39,6 +40,7 @@ const COMPOSER_DRAFTS_CLEANUP_SNIPPET = `
       for (const k of [
         '__agPrismComposerDrafts',
         '__agPrismComposerDraftsFactory',
+        '__agPrismComposerDraftsDom',
         '__agPrismComposerDraftsBridge',
         '__agPrismComposerDraftsResolve',
         '__agPrismComposerDraftsPending',

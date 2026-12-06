@@ -19,6 +19,13 @@ export const DRAFTS_FORBIDDEN_KEYS = Object.freeze([
 ]);
 const FORBIDDEN_SET = new Set(DRAFTS_FORBIDDEN_KEYS);
 const SCOPE_RE = /^[A-Za-z0-9._:@+%\/-]{1,256}$/;
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_CLIENT_REVS_PER_SCOPE = 8;
+
+export function normalizeClientId(raw) {
+  if (typeof raw !== 'string') return '';
+  return CLIENT_ID_RE.test(raw) ? raw : '';
+}
 
 export function resolveComposerDraftsStorePath() {
   return path.join(os.homedir(), '.gemini', 'config', DRAFTS_STORE_FILENAME);
@@ -121,6 +128,41 @@ export class ComposerDraftsStore {
       ? path.resolve(custom.trim())
       : resolveComposerDraftsStorePath();
     this.entries = emptyRecord();
+    this._scopeRevs = new Map();
+  }
+
+  _resolveClientRevKey(clientId) {
+    return normalizeClientId(clientId) || '__default__';
+  }
+
+  _isStaleRev(scopeKey, clientId, rev) {
+    if (!(Number.isSafeInteger(rev) && rev > 0)) return false;
+    const clientMap = this._scopeRevs.get(scopeKey);
+    if (!clientMap) return false;
+    const clientKey = this._resolveClientRevKey(clientId);
+    return rev < (clientMap.get(clientKey) || 0);
+  }
+
+  _recordClientRev(scopeKey, clientId, rev) {
+    if (!(Number.isSafeInteger(rev) && rev > 0)) return;
+    let clientMap = this._scopeRevs.get(scopeKey);
+    if (!clientMap) {
+      clientMap = new Map();
+      this._scopeRevs.set(scopeKey, clientMap);
+    }
+    const clientKey = this._resolveClientRevKey(clientId);
+    const prev = clientMap.get(clientKey) || 0;
+    const nextRev = rev > prev ? rev : prev;
+    if (clientMap.has(clientKey)) {
+      clientMap.set(clientKey, nextRev);
+    } else {
+      clientMap.set(clientKey, nextRev);
+      while (clientMap.size > MAX_CLIENT_REVS_PER_SCOPE) {
+        const oldestKey = clientMap.keys().next().value;
+        if (oldestKey === undefined) break;
+        clientMap.delete(oldestKey);
+      }
+    }
   }
 
   _readDisk() {
@@ -193,43 +235,54 @@ export class ComposerDraftsStore {
     return { ok: true, scopeKey: sk, text: hit ? hit.text : '', updatedAt: hit ? hit.updatedAt : 0, found: Boolean(hit) };
   }
 
-  upsert(scopeKey, text, updatedAt) {
+  upsert(scopeKey, text, updatedAt, rev, clientId) {
     const sk = normalizeScopeKey(scopeKey);
     if (!sk) return { ok: false, error: 'invalid_scope_key' };
+    if (this._isStaleRev(sk, clientId, rev)) {
+      return { ok: true, stale: true, scopeKey: sk };
+    }
     const disk = this._readDisk();
     const entries = disk.entries;
     const clean = normalizeDraftText(text);
     if (!clean) {
       if (Object.prototype.hasOwnProperty.call(entries, sk)) delete entries[sk];
       const committed = this._commit(entries, sk);
+      this._recordClientRev(sk, clientId, rev);
       return { ok: true, scopeKey: sk, deleted: true, count: Object.keys(committed.entries).length };
     }
     const ts = Number.isFinite(updatedAt) ? Number(updatedAt) : Date.now();
     entries[sk] = { text: clean, updatedAt: ts };
     const committed = this._commit(entries, sk);
+    this._recordClientRev(sk, clientId, rev);
     return { ok: true, scopeKey: sk, deleted: false, updatedAt: ts, count: Object.keys(committed.entries).length };
   }
 
-  delete(scopeKey) {
+  delete(scopeKey, rev, clientId) {
     const sk = normalizeScopeKey(scopeKey);
     if (!sk) return { ok: false, error: 'invalid_scope_key' };
+    if (this._isStaleRev(sk, clientId, rev)) {
+      return { ok: true, stale: true, scopeKey: sk, deleted: false };
+    }
     const disk = this._readDisk();
     const existed = Object.prototype.hasOwnProperty.call(disk.entries, sk);
     if (existed) delete disk.entries[sk];
     if (existed) this._commit(disk.entries, '');
     else this.entries = disk.entries;
+    this._recordClientRev(sk, clientId, rev);
     return { ok: true, scopeKey: sk, deleted: existed };
   }
 
   clear() {
     this._readDisk();
     const committed = this._commit(emptyRecord(), '');
+    this._scopeRevs.clear();
     return { ok: true, count: Object.keys(committed.entries).length };
   }
 
   purgeDraftsSync() {
     const res = purgeComposerDraftsFileSync({ filePath: this.filePath });
     this.entries = emptyRecord();
+    this._scopeRevs.clear();
     return res;
   }
 
