@@ -118,6 +118,8 @@
     // 绝不因普通文件名 file-worker-ts、agent-runner.js、my-worker.ts 含 worker/agent 就误判为子代理。
     // 刻意不含宽泛的 worker[-_] 前缀：worker-utils.ts / worker-service 类非子代理 ID 绝不能被误杀。
     const SUBAGENT_TAB_ID_RE = /^(?:subagent_convo__|subagent[-_]|swarm[-_])/i;
+    // 普通代码/文档扩展名 SSOT：vtabs-dom-actions.js 与 vtabs-fiber.js 复用同一正则，禁止各自复制
+    const PLAIN_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|css|scss|less|json|md|html?|py|cs|rs|go|java|swift|sh|ya?ml|toml|txt|xml|svg)(?:\b|$)/i;
     const ROLE_DIRECTOR_RE = /director|fe[-_]|design|\bui\b|visual|前端|视觉/i;
     const ROLE_AUDIT_RE = /review|audit|critic|verify|check|审|检|核/i;
     const ROLE_ENG_RE = /\beng\b|eng[-_]|code|dev|fix|build|worker|impl|工程|开发/i;
@@ -593,7 +595,7 @@
       TOP_INSET_CSS_VALUE, TOP_INSET_STACKED_CSS_VALUE, TOP_INSET_STACKED_MIN_PX, TOP_INSET_STACKED_MAX_PX,
       ATTR_ACTION, ATTR_PINNED, ATTR_HOVER_EXPANDED, ATTR_CLOSE_WRAP, ATTR_CLOSE_READY, ATTR_TOP_CLUSTER, ATTR_TOP_CLUSTER_ROW,
       ATTR_ROLE, ATTR_DUP_ORD, ATTR_NATIVE_ICON_HIDDEN, ATTR_RUNNING, ATTR_CTX_OPEN, TONE_SLOTS, BASE_TONE_SLOTS, SEM_ICON_ROLES,
-      SUBAGENT_TAB_ID_RE, ROLE_DIRECTOR_RE, ROLE_AUDIT_RE, ROLE_ENG_RE,
+      SUBAGENT_TAB_ID_RE, PLAIN_FILE_EXT_RE, ROLE_DIRECTOR_RE, ROLE_AUDIT_RE, ROLE_ENG_RE,
       NO_TR_ATTRS, ALL_MARK_ATTRS, VTABS_SWEEP_SEL,
       OWNED_NODE_SEL, OWNED_CLOSEST_SEL, MAIN_MO_ATTRS, ROOT_MO_ATTRS, CLOSE_HINT_RE,
       UNPIN_HINT_RE, PIN_HINT_RE, NON_CLOSE_BTN_RE, CLOSE_GLYPH_RE, ACTION_TID_RE, LABEL_HINT_RE, META_HINT_RE,

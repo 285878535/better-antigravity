@@ -7,7 +7,7 @@
     const {
       HOST_SEL, ATTR_ACTION, ATTR_PINNED, ATTR_CLOSE_WRAP, ATTR_CLOSE_READY, ATTR_TOP_CLUSTER,
       ATTR_ROLE, ATTR_DUP_ORD, ATTR_NATIVE_ICON_HIDDEN, ATTR_RUNNING, TONE_SLOTS, BASE_TONE_SLOTS,
-      SUBAGENT_TAB_ID_RE, ROLE_DIRECTOR_RE, ROLE_AUDIT_RE, ROLE_ENG_RE,
+      SUBAGENT_TAB_ID_RE, PLAIN_FILE_EXT_RE, ROLE_DIRECTOR_RE, ROLE_AUDIT_RE, ROLE_ENG_RE,
       CLOSE_HINT_RE, UNPIN_HINT_RE, PIN_HINT_RE, NON_CLOSE_BTN_RE, CLOSE_GLYPH_RE, LABEL_HINT_RE, META_HINT_RE,
       CAT_BTW_RE, CAT_BTW_ICON_RE, CAT_BROWSER_RE, CAT_BROWSER_ICON_RE, CAT_DIFF_RE,
       CAT_DIFF_ICON_RE, CAT_TERM_RE, CAT_TERM_ICON_RE, CAT_DOC_RE, CAT_DOC_ICON_RE,
@@ -251,6 +251,9 @@
       const combined = `${ga(tab, 'data-testid') || ''} ${ga(tab, 'aria-label') || ''} ${effTabId} ${ga(tab, 'id') || ''} ${visibleText || ''}`.trim();
       const iconHints = collectIconHints(tab, skip);
       if (CAT_BTW_RE.test(combined) || CAT_BTW_ICON_RE.test(iconHints)) return 'btw';
+      // 真实子代理标签（subagent_convo__* / subagent-* / swarm-*）最高优先级锁定 plugin，
+      // 绝不被标题里的 diff/审查/文档/npm 等字样抢占退回宿主双圆图标
+      if (SUBAGENT_TAB_ID_RE.test(effTabId) && !PLAIN_FILE_EXT_RE.test(effTabId)) return 'plugin';
       if (CAT_BROWSER_RE.test(combined) || CAT_BROWSER_ICON_RE.test(iconHints)) return 'browser';
       if (CAT_DIFF_RE.test(combined) || CAT_DIFF_ICON_RE.test(iconHints)) return 'diff';
       if (CAT_TERM_RE.test(combined) || CAT_TERM_ICON_RE.test(iconHints)) return 'term';
@@ -343,17 +346,21 @@
     // 2) ID 未命中子代理前缀时，仅当 cat 为 plugin/other 且标题明确含子代理/Swarm 语义才分派，
     //    绝不因通用 plugin 类别就无条件替换普通扩展/MCP 插件标签的原生图标。
     const SUBAGENT_TITLE_RE = /swarm\s*worker|\bswarm\b|subagent|子代理/i;
-    const PLAIN_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|css|scss|less|json|md|html?|py|cs|rs|go|java|swift|sh|ya?ml|toml|txt|xml|svg)(?:\b|$)/i;
     const REGULAR_CATS = new Set(['doc', 'diff', 'file', 'term', 'browser', 'btw']);
-    function resolveSubagentRole(tab, skip, visibleText, cat, tabId) {
+    // 已确认子代理 ID 时，角色关键词分派前先剔除带扩展名的文件名片段（如 ui-runtime.js），
+    // 避免 \bui\b 之类关键词被文件名误触发
+    const FILE_TOKEN_STRIP_RE = new RegExp(`\\S*${PLAIN_FILE_EXT_RE.source}`, 'gi');
+    function resolveSubagentRole(tab, skip, visibleText, cat, tabId, matchedRedux) {
       const idText = String(tabId || getTabId(tab, skip) || '');
-      const titleText = String(visibleText || '');
-      if (REGULAR_CATS.has(cat)) return '';
-      if (PLAIN_FILE_EXT_RE.test(titleText) || PLAIN_FILE_EXT_RE.test(idText)) return '';
-      const idHit = SUBAGENT_TAB_ID_RE.test(idText);
-      const isSubagent = idHit || ((cat === 'plugin' || cat === 'other') && SUBAGENT_TITLE_RE.test(titleText));
-      if (!isSubagent) return '';
-      const hay = `${titleText} ${idText}`;
+      const fullText = [visibleText, ga(tab, 'title'), ga(tab, 'aria-label'), matchedRedux?.title, matchedRedux?.label].filter(Boolean).join(' ');
+      const idHit = SUBAGENT_TAB_ID_RE.test(idText) && !PLAIN_FILE_EXT_RE.test(idText);
+      if (!idHit) {
+        if (REGULAR_CATS.has(cat)) return '';
+        if (PLAIN_FILE_EXT_RE.test(fullText) || PLAIN_FILE_EXT_RE.test(idText)) return '';
+        if (!((cat === 'plugin' || cat === 'other') && SUBAGENT_TITLE_RE.test(fullText))) return '';
+        return ROLE_DIRECTOR_RE.test(fullText) ? 'director' : ROLE_AUDIT_RE.test(fullText) ? 'audit' : ROLE_ENG_RE.test(fullText) ? 'eng' : 'agent';
+      }
+      const hay = `${fullText.replace(FILE_TOKEN_STRIP_RE, ' ')} ${idText}`;
       return ROLE_DIRECTOR_RE.test(hay) ? 'director' : ROLE_AUDIT_RE.test(hay) ? 'audit' : ROLE_ENG_RE.test(hay) ? 'eng' : 'agent';
     }
 
@@ -458,8 +465,8 @@
       // Pass 1：语义角色图标 + 组内序号 + 色条档位分配（groupKey 唯一标识分组，sem:<role> 或 cat:<cat>）
       for (let i = 0; i < tabInfos.length; i++) {
         const info = tabInfos[i];
-        const { tab, skipNodes, visibleText, cat, stableId } = info;
-        const role = resolveSubagentRole(tab, skipNodes, visibleText, cat, stableId);
+        const { tab, skipNodes, visibleText, cat, stableId, matchedRedux } = info;
+        const role = resolveSubagentRole(tab, skipNodes, visibleText, cat, stableId, matchedRedux);
         const groupKey = role ? `sem:${role}` : `cat:${cat}`;
         info.role = role;
         info.groupKey = groupKey;

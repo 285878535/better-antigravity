@@ -2841,11 +2841,17 @@ test('Ch18 B7-10 P1-3 — Subagent role icons never hijack plain files, worker-*
   assert.equal(role('plugin', 'mcp-extension', 'MCP Extension'), '', 'generic MCP plugin tab must not be a subagent');
   assert.equal(role('plugin', 'plugin-generic', 'Plugin'), '', 'generic Plugin tab must not be a subagent');
   assert.equal(role('other', 'plain-1', 'notes.md'), '', 'plain .md file tab must not be a subagent');
-  assert.equal(role('doc', 'subagent_convo__x', 'Swarm Worker (eng-a)'), '', 'regular cat=doc must always skip semantic icons');
-  assert.equal(role('term', 'subagent_convo__x', 'Swarm Worker (eng-a)'), '', 'regular cat=term must always skip semantic icons');
-  assert.equal(role('browser', 'subagent_convo__x', 'Swarm Worker (eng-a)'), '', 'regular cat=browser must always skip semantic icons');
-  assert.equal(role('btw', 'subagent_convo__x', 'Swarm Worker (eng-a)'), '', 'regular cat=btw must always skip semantic icons');
-  assert.equal(role('file', 'subagent_convo__x', 'Swarm Worker (eng-a)'), '', 'regular cat=file must always skip semantic icons');
+  // B7-15：真实子代理 ID（subagent_convo__* / subagent-* / swarm-*）一律优先分派语义角色，不再被常规类别一票否决
+  assert.equal(role('doc', 'subagent_convo__x', 'Swarm Worker (eng-a)'), 'eng', 'real subagent ID must get a role even when title text looks like doc');
+  assert.equal(role('term', 'subagent_convo__x', 'Swarm Worker (eng-a)'), 'eng', 'real subagent ID must get a role even when title text looks like term');
+  assert.equal(role('browser', 'subagent_convo__x', 'Swarm Worker (eng-a)'), 'eng', 'real subagent ID must get a role even when title text looks like browser');
+  assert.equal(role('btw', 'subagent_convo__x', 'Swarm Worker (eng-a)'), 'eng', 'real subagent ID must get a role even when title text looks like btw');
+  assert.equal(role('file', 'subagent_convo__x', 'Swarm Worker (eng-a)'), 'eng', 'real subagent ID must get a role even when title text looks like file');
+  // 非子代理 ID 的常规类别仍必须 100% 跳过
+  assert.equal(role('doc', 'plain-doc-1', 'notes.md'), '', 'regular cat=doc without subagent ID must still skip');
+  assert.equal(role('term', 'plain-term-1', 'npm run build'), '', 'regular cat=term without subagent ID must still skip');
+  assert.equal(role('diff', 'plain-diff-1', 'diff: ui-runtime.js (+3/-1)'), '', 'regular cat=diff without subagent ID must still skip');
+  assert.equal(role('browser', 'plain-browser-1', 'localhost:3000'), '', 'regular cat=browser without subagent ID must still skip');
   assert.equal(role('plugin', 'subagent_convo__eng-a', 'Swarm Worker (eng-a)'), 'eng', 'real subagent_convo__eng-a must map to eng');
   assert.equal(role('plugin', 'subagent_convo__fe-lead', 'Swarm Worker (fe-lead)'), 'director', 'real subagent_convo__fe-lead must map to director');
   assert.equal(role('other', 'swarm-agent-1', 'Swarm Worker (audit-a)'), 'audit', 'real swarm-agent-1 must map to audit');
@@ -3048,4 +3054,108 @@ test('Ch18 B7-10 P1-5 — Subagent running dot: ID never lights it, data-status/
 
   ctl.destroy();
   assert.equal(env.activeTimers.size, 0);
+});
+
+test('Ch18 B7-15 — Real subagent_convo__ tabs keep semantic role icons despite 审查/文档/npm/.js title words; truncated visibleText falls back to title; plain files untouched', () => {
+  const { ATTR_ROLE, ATTR_NATIVE_ICON_HIDDEN } = vtabsApi;
+  const env = createVtabsTestEnv({ sheetW: 1400, hostW: 560, dockW: 420, lang: 'zh-CN' });
+  const { doc, makeEl } = env;
+  // 真实宿主结构：图标被 <span> 包裹，标题可能被 CSS 截断
+  const mkTab = (id, title, hostTitle = '') => {
+    const tab = makeEl('div', doc);
+    tab.className = 'agy-aux-tab';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('data-tab-id', id);
+    tab.setAttribute('aria-selected', 'false');
+    if (hostTitle) tab.setAttribute('title', hostTitle);
+    const ico = makeEl('span', doc);
+    ico.className = 'ico';
+    const icon = makeEl('svg', doc);
+    ico.appendChild(icon);
+    const span = makeEl('span', doc);
+    span.className = 'tab-title';
+    span.textContent = title;
+    const closeBtn = makeEl('button', doc);
+    closeBtn.setAttribute('aria-label', 'Close tab');
+    closeBtn.textContent = 'x';
+    tab.appendChild(ico);
+    tab.appendChild(span);
+    tab.appendChild(closeBtn);
+    env.tabList.appendChild(tab);
+    return { tab, icon };
+  };
+
+  // ① 标题含 diff/doc/term 正则抢占词的真实子代理标签：必须锁定 plugin 并命中语义角色
+  const auditTab = mkTab('subagent_convo__phase1-reviewer', 'Phase1 独立只读审查官');
+  const docTab = mkTab('subagent_convo__plan-analyst', '规划文档分析 worker');
+  const npmTab = mkTab('subagent_convo__npm-runner', 'npm test 执行器');
+  const fixTab = mkTab('subagent_convo__ui-fix', 'Fix ui-runtime.js');
+  // ② visibleText 被截断，但宿主 title / Redux title 仍含完整角色关键词
+  const truncatedDirector = mkTab('subagent_convo__fe-director', 'Phase1...', '前端视觉导演');
+  const truncatedAudit = mkTab('subagent_convo__red-team', 'Phase2...', '红队审计');
+  // ③ 普通文件 / 插件标签：零误伤
+  const workerUtils = mkTab('worker-utils.ts', 'worker-utils.ts');
+  const swarmBoard = mkTab('swarm-board.tsx', 'swarm-board.tsx');
+  const mcpExt = mkTab('mcp-extension', 'MCP Extension');
+
+  const ctl = vtabsApi.createSidePanelVerticalTabsController({ win: env.win, doc, storage: env.storage, cssText: '/* test */' });
+  ctl.sync({ sidePanelVerticalTabs: 'on' });
+
+  for (const [label, { tab }, role] of [
+    ['Phase1 独立只读审查官', auditTab, 'audit'],
+    ['规划文档分析 worker', docTab, 'eng'],
+    ['npm test 执行器', npmTab, 'agent'],
+    ['Fix ui-runtime.js', fixTab, 'eng'],
+    ['截断 visibleText + title 前端视觉导演', truncatedDirector, 'director'],
+    ['截断 visibleText + title 红队审计', truncatedAudit, 'audit'],
+  ]) {
+    assert.equal(tab.getAttribute('data-ag-vtabs-cat'), 'plugin', `${label} must classify as plugin (never diff/doc/term)`);
+    assert.equal(tab.getAttribute(ATTR_ROLE), role, `${label} must resolve to ${role}`);
+    const sem = tab.querySelector('.ag-cs-vtabs-sem-icon');
+    assert.ok(sem, `${label} must own a semantic icon`);
+    assert.equal(sem.getAttribute(ATTR_ROLE), role, `${label} semantic icon must carry ${role}`);
+    assert.equal(sem.querySelector('svg') !== null, true, `${label} semantic icon must contain an <svg>`);
+  }
+  // 原生双圆 SVG 必须被隐藏（由语义图标接管）
+  for (const { icon } of [auditTab, docTab, npmTab, fixTab, truncatedDirector, truncatedAudit]) {
+    assert.equal(icon.getAttribute(ATTR_NATIVE_ICON_HIDDEN), '1', 'native double-circle SVG must be hidden behind the semantic icon');
+  }
+
+  for (const [label, { tab, icon }] of [
+    ['worker-utils.ts', workerUtils],
+    ['swarm-board.tsx', swarmBoard],
+    ['MCP Extension', mcpExt],
+  ]) {
+    assert.equal(tab.getAttribute(ATTR_ROLE), null, `${label} must NOT receive a semantic role`);
+    assert.equal(tab.querySelector('.ag-cs-vtabs-sem-icon'), null, `${label} must NOT get a semantic icon`);
+    assert.equal(icon.getAttribute(ATTR_NATIVE_ICON_HIDDEN), null, `${label} native SVG must never be hidden`);
+  }
+
+  // 直接单元级：截断 visibleText 时 matchedRedux.title / tab title / aria-label 任一来源都能补全角色关键词
+  const roleNs = {};
+  for (const f of ['vtabs-constants.js', 'vtabs-dom.js', 'vtabs-dom-actions.js', 'vtabs-fiber.js']) {
+    require(path.join(VENDOR_DIR, f))(roleNs);
+  }
+  assert.equal(roleNs.PLAIN_FILE_EXT_RE instanceof RegExp, true, 'PLAIN_FILE_EXT_RE must be a shared ns export (SSOT)');
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'Phase1...', 'plugin', 'subagent_convo__x', { title: '前端视觉导演' }), 'director');
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'Phase2...', 'plugin', 'subagent_convo__y', { title: '红队审计' }), 'audit');
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'Phase3...', 'plugin', 'subagent_convo__z', { label: 'Swarm Worker (fe-lead)' }), 'director');
+  // 普通文件 / 插件标签在 idHit=false 分支必须继续跳过
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'worker-utils.ts', 'other', 'worker-utils.ts'), '');
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'swarm-board.tsx', 'plugin', 'swarm-board.tsx'), '');
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'MCP Extension', 'plugin', 'mcp-extension'), '');
+  // 标题仅含子代理语义（无 ID 命中）仍按既有保护放行
+  assert.equal(roleNs.resolveSubagentRole(null, [], 'Swarm Worker (eng-b)', 'other', 'no-id-hit'), 'eng');
+
+  // classifyFromDom / classifyFromReduxTab：真实子代理 ID 最高优先级锁定 plugin
+  assert.equal(roleNs.classifyFromDom(null, [], 'Phase1 独立只读审查官', 'subagent_convo__phase1-reviewer'), 'plugin');
+  assert.equal(roleNs.classifyFromDom(null, [], '规划文档分析 worker', 'subagent_convo__plan-analyst'), 'plugin');
+  assert.equal(roleNs.classifyFromDom(null, [], 'npm test 执行器', 'subagent_convo__npm-runner'), 'plugin');
+  assert.equal(roleNs.classifyFromDom(null, [], 'worker-utils.ts', 'worker-utils.ts'), 'doc');
+  assert.equal(roleNs.classifyFromReduxTab({ id: 'subagent_convo__ui-fix', type: 'diff' }), 'plugin');
+  assert.equal(roleNs.classifyFromReduxTab({ id: 'subagent_convo__npm-runner', type: 'terminal' }), 'plugin');
+  assert.equal(roleNs.classifyFromReduxTab({ id: 'side_question__1', type: 'sideQuestionView' }), 'btw');
+  assert.equal(roleNs.classifyFromReduxTab({ id: 'file-worker-ts', type: 'editor' }), 'doc');
+
+  ctl.destroy();
 });

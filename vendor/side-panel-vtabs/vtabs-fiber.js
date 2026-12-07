@@ -14,7 +14,7 @@
     const SEL_SQ_CONV = HOST_SEL.sideQuestionConversation;
     const SEL_STATUS_SPIN = `${HOST_SEL.statusLoadingSpinner}, .animate-spin`;
     const SEL_CANCEL_OR_SPIN = `${HOST_SEL.inputCancelButton}, [data-testid="status-loading-spinner"]`;
-    const { REDUX_MISS_COOLDOWN_MS, safe, isFn, ga, qs, qa, isTreeVisible, isOwnNode, getTabId } = ns;
+    const { REDUX_MISS_COOLDOWN_MS, safe, isFn, ga, qs, qa, isTreeVisible, isOwnNode, getTabId, SUBAGENT_TAB_ID_RE, PLAIN_FILE_EXT_RE } = ns;
     const CASCADE_RUNNING_STR_RE = /running|canceling|busy|streaming|in_progress|loading/i;
 
     const isReduxStoreLike = (s) => Boolean(s && typeof s === 'object' && safe(() => isFn(s.getState)));
@@ -205,6 +205,8 @@
         const customKey = String(content.customView?.customPaneKey || content.customPaneKey || rt.customPaneKey || '');
         const tid = String(rt.id || rt.tabId || '');
         if (cType === 'sideQuestionView' || /^side[_-]?question/i.test(tid)) return 'btw';
+        // 真实子代理标签 ID 最高优先级锁定 plugin（与 classifyFromDom 同款），绝不被 diff/doc/term 抢占
+        if (SUBAGENT_TAB_ID_RE.test(tid) && !PLAIN_FILE_EXT_RE.test(tid)) return 'plugin';
         if ((cType === 'customView' && /^browser$/i.test(customKey)) || /^browser/i.test(tid) || /browser/i.test(cType)) return 'browser';
         if (/diff|review|changes/i.test(cType) || /diff|review|changes/i.test(customKey)) return 'diff';
         if (/terminal|pty|shell/i.test(cType) || /terminal|pty|shell/i.test(customKey)) return 'term';

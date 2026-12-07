@@ -2256,12 +2256,27 @@ test('v3.7 orchestrates 4-tier motionLevel, Hero A~E optical transitions, dual-t
   autoBtn.appendChild(makeNode('svg', { attrs: { width: '16', height: '16' } }));
   const copyMsgBtn = makeNode('button', { attrs: { 'aria-label': 'Copy message' } });
   copyMsgBtn.appendChild(makeNode('svg', { attrs: { width: '15', height: '15' } }));
+  // B7-15 ②: 最右侧辅助栏开关必须渲染右轨 panel-right；[data-side-panel-body] 内部抽屉按钮严禁被全局侧栏规则劫持
+  const auxSidebarBtn = makeNode('button', { attrs: { 'data-testid': 'toggle-aux-sidebar' } });
+  auxSidebarBtn.appendChild(makeNode('svg', { attrs: { width: '15', height: '15' } }));
+  const sidePanelBody = makeNode('div', { attrs: { 'data-side-panel-body': 'true' } });
+  const spbDrawerBtn = makeNode('button', { attrs: { 'aria-label': 'Toggle side panel' } });
+  spbDrawerBtn.appendChild(makeNode('svg', { className: 'lucide lucide-panel-left', attrs: { width: '15', height: '15' } }));
+  const spbZhBtn = makeNode('button', { attrs: { 'aria-label': '切换侧边栏' } });
+  spbZhBtn.appendChild(makeNode('svg', { attrs: { width: '15', height: '15' } }));
+  const spbTidBtn = makeNode('button', { attrs: { 'data-testid': 'sidebar-toggle' } });
+  spbTidBtn.appendChild(makeNode('svg', { attrs: { width: '15', height: '15' } }));
+  sidePanelBody.appendChild(spbDrawerBtn);
+  sidePanelBody.appendChild(spbZhBtn);
+  sidePanelBody.appendChild(spbTidBtn);
   sidebar.appendChild(newConvBtn);
   sidebar.appendChild(sidebarToggleBtn);
   sidebar.appendChild(addProjBtn);
   sidebar.appendChild(overviewToggleBtn);
   sidebar.appendChild(autoBtn);
   sidebar.appendChild(copyMsgBtn);
+  sidebar.appendChild(auxSidebarBtn);
+  sidebar.appendChild(sidePanelBody);
 
   const rowList = makeNode('div', { rect: { left: 8, top: 100, right: 232, bottom: 500, width: 224, height: 400 } });
   const row0 = makeNode('div', {
@@ -2378,6 +2393,20 @@ test('v3.7 orchestrates 4-tier motionLevel, Hero A~E optical transitions, dual-t
     assert.equal(copyMsgBtn.getAttribute('data-ag-cs-icon-injected'), 'copy-check');
     assert.ok(newConvBtn.querySelector('.ag-anim-icon'));
     assert.equal(newConvBtn.querySelector('[data-ag-cs-orig-svg]')?.hasAttribute('hidden'), true);
+
+    // B7-15 ②: toggle-aux-sidebar -> panel-right (右轨 M14.8 4v16)；sidebar-toggle 保持 panel-left (左轨 M9.2 4v16)
+    assert.equal(sidebarToggleBtn.getAttribute('data-ag-cs-icon-injected'), 'panel-left');
+    assert.equal(auxSidebarBtn.getAttribute('data-ag-cs-icon-injected'), 'panel-right', 'toggle-aux-sidebar must render panel-right');
+    assert.equal(auxSidebarBtn.querySelector('.ag-anim-icon')?.getAttribute('data-anim-icon'), 'panel-right');
+    assert.equal(auxSidebarBtn.querySelector('.ag-anim-icon')?.classList.contains('ag-icon-panel-right'), true);
+    assert.equal(sidebarToggleBtn.querySelector('.ag-anim-icon')?.classList.contains('ag-icon-panel-left'), true);
+    assert.equal(auxSidebarBtn.querySelector('[data-ag-cs-orig-svg]')?.hasAttribute('hidden'), true);
+    // [data-side-panel-body] 内部的子抽屉按钮：无论 lucide-panel-left 类、切换侧边栏文案还是 sidebar-toggle testid，一律不得注入
+    for (const [label, btn] of [['lucide-panel-left', spbDrawerBtn], ['aria 切换侧边栏', spbZhBtn], ['testid sidebar-toggle', spbTidBtn]]) {
+      assert.equal(btn.hasAttribute('data-ag-cs-icon-injected'), false, `[data-side-panel-body] inner button (${label}) must never be hijacked`);
+      assert.equal(btn.querySelector('.ag-anim-icon'), null, `[data-side-panel-body] inner button (${label}) must keep its native icon`);
+      assert.equal(btn.querySelector('svg')?.hasAttribute('hidden'), false, `[data-side-panel-body] inner button (${label}) native SVG must stay visible`);
+    }
 
     // Clicking copy button plays check icon state
     fireWinClick(copyMsgBtn);
@@ -3114,6 +3143,27 @@ test('Prism v1.0 regression guard: Thought Translator overlay (.ag-prism-thought
     assert.equal(dynamicCopyBtn.getAttribute('data-ag-cs-icon-injected'), 'copy-check');
     assert.equal(sandbox.window.__agPrism.getState().perf.iconFullRuns, fullRunsBefore, 'Incremental button mutation must NOT run full-page button scan');
     assert.ok(sandbox.window.__agPrism.getState().perf.iconIncrementalRuns > incRunsBefore, 'Expected incremental button hydration run');
+
+    // B7-15 ① (PR #341): React 重绘内部 <svg> 时必须走纯增量补挂，不得留下双图标叠影，也不得触发全页扫描
+    assert.equal(dynamicCopyBtn.querySelectorAll('.ag-anim-icon').length, 1, 'Precondition: exactly 1 injected animated icon');
+    const origSvgBefore = dynamicCopyBtn.querySelector('[data-ag-cs-orig-svg]');
+    assert.ok(origSvgBefore, 'Precondition: original host SVG is marked data-ag-cs-orig-svg');
+    // 模拟 React 重绘：移除旧原生 <svg>（连同其标记），在同一按钮内新挂 span.flex.shrink-0 > svg
+    origSvgBefore.remove();
+    const reactWrap = makeNode('span', { className: 'flex shrink-0' });
+    const reactSvg = makeNode('svg', { attrs: { width: '15', height: '15' } });
+    reactWrap.appendChild(reactSvg);
+    dynamicCopyBtn.appendChild(reactWrap);
+    assert.equal(dynamicCopyBtn.querySelectorAll('[data-ag-cs-orig-svg]').length, 0, 'Precondition: no original SVG marker before the mutation');
+    rootObs.cb([{ type: 'childList', target: dynamicCopyBtn, addedNodes: [reactWrap], removedNodes: [origSvgBefore] }]);
+    for (let w = 0; w < 24 && !reactSvg.hasAttribute('data-ag-cs-orig-svg'); w++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(dynamicCopyBtn.querySelectorAll('.ag-anim-icon').length, 1, 'React re-render must leave exactly 1 animated icon (no double-icon ghosting)');
+    assert.equal(reactSvg.getAttribute('data-ag-cs-orig-svg'), '1', 'New React <svg> must be marked as the original host SVG');
+    assert.equal(reactSvg.hasAttribute('hidden'), true, 'New React <svg> must be hidden behind the animated icon');
+    assert.equal(dynamicCopyBtn.getAttribute('data-ag-cs-icon-injected'), 'copy-check');
+    assert.equal(sandbox.window.__agPrism.getState().perf.iconFullRuns, fullRunsBefore, 'React re-render must stay incremental (0 full-page button scan)');
 
     // ── Check ②: Dual lightPreset ('crystal' / 'alabaster') & absorbed module switches sync root attrs + controllers ──
     sandbox.window.__agPrismTelemetry = { sync: (c) => telemetrySyncCalls.push(c.telemetryModule), destroy() {} };

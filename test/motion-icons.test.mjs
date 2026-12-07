@@ -14,6 +14,7 @@ const animatedIcons = require(path.join(ROOT_DIR, 'animated-icons.js'));
 
 const REQUIRED_ICONS_WITH_PARTS = [
   ['panel-left', ['.ai-part-rail']],
+  ['panel-right', ['.ai-part-rail']],
   ['sparkles-pen', ['.ai-part-pen', '.ai-part-spark']],
   ['search', ['.ai-part-lens']],
   ['pin', ['.ai-part-pin']],
@@ -237,8 +238,17 @@ test('renderGoogleSparkOrbitSvg 正统四色高斯柔光单体星：亮暗四色
   assert.match(dataUri, /^data:image\/svg\+xml,/);
 });
 
-test('全部 21 枚微动态图标 SVG 合法性、24x24 描边规范与 .ai-part-* 子节点完整性', () => {
-  assert.equal(animatedIcons.ICON_NAMES.length, 21, `Expected all 21 icons, got ${animatedIcons.ICON_NAMES.length}`);
+test('全部 22 枚微动态图标 SVG 合法性、24x24 描边规范与 .ai-part-* 子节点完整性', () => {
+  assert.equal(animatedIcons.ICON_NAMES.length, 22, `Expected all 22 icons, got ${animatedIcons.ICON_NAMES.length}`);
+  // panel-right 必须是 panel-left 的镜像：同一外框 + 右轨 M14.8 4v16（左轨 M9.2 4v16）
+  const rightSvg = animatedIcons.renderIcon('panel-right', { size: 15 });
+  assert.ok(rightSvg.includes('M14.8 4v16'), 'panel-right must draw the right-side rail M14.8 4v16');
+  assert.ok(rightSvg.includes('<rect class="ai-part-frame" x="3" y="4" width="18" height="16" rx="3"/>'), 'panel-right must reuse the exact panel-left frame');
+  assert.ok(animatedIcons.renderIcon('panel-left', { size: 15 }).includes('M9.2 4v16'), 'panel-left rail must stay M9.2 4v16');
+  const rightSpec = animatedIcons.ICON_SPECS['panel-right'];
+  assert.equal(rightSpec.hover[0].origin, '14.8px 12px');
+  assert.deepEqual(rightSpec.states.collapse[0].keyframes.map((k) => k.transform), ['translateX(0px)', 'translateX(2.2px)', 'translateX(0px)']);
+  assert.deepEqual(rightSpec.states.expand[0].keyframes.map((k) => k.transform), ['translateX(2px)', 'translateX(-2.2px)', 'translateX(0px)']);
 
   for (const [iconName, requiredSelectors] of REQUIRED_ICONS_WITH_PARTS) {
     const svg = animatedIcons.renderIcon(iconName, { size: 15 });
