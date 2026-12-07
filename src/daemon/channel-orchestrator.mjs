@@ -41,6 +41,7 @@ import {
 import { verifyAndHealEntry, verifyAndHealEntryUnlocked } from './session-heal.mjs';
 
 const require = createRequire(import.meta.url);
+const { syncMascotFeatureOnPatch } = require('../config/schema.cjs');
 
 export class ChannelOrchestrator {
   constructor(deps = {}) {
@@ -607,24 +608,7 @@ export class ChannelOrchestrator {
     if (count === 0) return { ok: false, config: current, error: 'empty_config_patch' };
     const cfgPath = path.join(this._rootDir, 'config.json');
     const expandedPatch = typeof cdp.reconcileConfigAliases === 'function' ? cdp.reconcileConfigAliases(validPatch) : validPatch;
-    const next = { ...current, ...expandedPatch };
-    if (
-      Object.prototype.hasOwnProperty.call(expandedPatch, 'mascot') &&
-      typeof expandedPatch.mascot === 'string' &&
-      expandedPatch.mascot !== 'off'
-    ) {
-      const curFeatures = current?.features && typeof current.features === 'object' && !Array.isArray(current.features) ? current.features : {};
-      const patchFeatures = expandedPatch.features && typeof expandedPatch.features === 'object' && !Array.isArray(expandedPatch.features) ? expandedPatch.features : {};
-      if (patchFeatures.mascot !== false) {
-        next.features = { ...curFeatures, ...patchFeatures, mascot: true };
-        if (!Object.prototype.hasOwnProperty.call(expandedPatch, 'hiddenDockTabs')) {
-          const hiddenList = String(next.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter((t) => t && t !== 'mascot');
-          next.hiddenDockTabs = typeof cdp.normalizeHiddenDockTabs === 'function'
-            ? cdp.normalizeHiddenDockTabs(hiddenList)
-            : hiddenList.join(',');
-        }
-      }
-    }
+    const next = syncMascotFeatureOnPatch(current, expandedPatch, { ...current, ...expandedPatch });
     try {
       this._configFingerprintTracker.recordSelfWrite(next);
       writeFileAtomicSync(cfgPath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });

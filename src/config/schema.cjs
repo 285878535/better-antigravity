@@ -448,6 +448,25 @@ function createFreshInstallConfig(overrides = {}) {
   });
 }
 
+/**
+ * When a config patch explicitly sets `mascot` to a non-`'off'` preset,
+ * ensure `features.mascot` is enabled and `'mascot'` is stripped from `hiddenDockTabs`.
+ */
+function syncMascotFeatureOnPatch(current, patch, next) {
+  if (!patch || typeof patch !== 'object' || !Object.prototype.hasOwnProperty.call(patch, 'mascot')) return next;
+  if (typeof patch.mascot !== 'string' || patch.mascot === 'off') return next;
+  const curFeatures = current?.features && typeof current.features === 'object' && !Array.isArray(current.features) ? current.features : {};
+  const patchFeatures = patch.features && typeof patch.features === 'object' && !Array.isArray(patch.features) ? patch.features : {};
+  if (patchFeatures.mascot === false) return next;
+  next.features = { ...curFeatures, ...patchFeatures, mascot: true };
+  if (!Object.prototype.hasOwnProperty.call(patch, 'hiddenDockTabs')) {
+    const hiddenList = String(next.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter((t) => t && t !== 'mascot');
+    const normalized = normalizeHiddenDockTabs(hiddenList);
+    next.hiddenDockTabs = normalized !== null ? normalized : hiddenList.join(',');
+  }
+  return next;
+}
+
 module.exports = {
   STYLE_ID,
   LEGACY_STYLE_ID,
@@ -476,4 +495,5 @@ module.exports = {
   wasPerformanceModeAuto,
   reconcileConfigAliases,
   createFreshInstallConfig,
+  syncMascotFeatureOnPatch,
 };

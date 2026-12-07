@@ -19,7 +19,7 @@ import { isAutomatedTestRuntime } from './pid-lock.mjs';
 import { purgeComposerDraftsFileSync } from './composer-drafts-store.mjs';
 
 const require = createRequire(import.meta.url);
-const { reconcileConfigAliases } = require('../config/schema.cjs');
+const { reconcileConfigAliases, syncMascotFeatureOnPatch } = require('../config/schema.cjs');
 const LLM_CACHE = new Map();
 const WP_LIFECYCLE_GEN = new Map();
 const WP_LIFECYCLE_CHAIN = new Map();
@@ -726,19 +726,7 @@ export async function handleDockActions(action, payload, env) {
       const { patch: validPatch, appliedKeys, rejectedKeys } = filterValidPreferencePatch(patchInput);
       if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
       const reconciledPatch = reconcileConfigAliases(validPatch);
-      const nextCfg = { ...prevCfg, ...reconciledPatch };
-      if (
-        Object.hasOwn(reconciledPatch, 'mascot') &&
-        typeof reconciledPatch.mascot === 'string' &&
-        reconciledPatch.mascot !== 'off' &&
-        reconciledPatch.features?.mascot !== false
-      ) {
-        nextCfg.features = { ...(isObject(prevCfg.features) ? prevCfg.features : {}), ...(isObject(reconciledPatch.features) ? reconciledPatch.features : {}), mascot: true };
-        if (!Object.hasOwn(reconciledPatch, 'hiddenDockTabs')) {
-          const hiddenList = String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter((t) => t && t !== 'mascot');
-          nextCfg.hiddenDockTabs = hiddenList.join(',');
-        }
-      }
+      const nextCfg = syncMascotFeatureOnPatch(prevCfg, reconciledPatch, { ...prevCfg, ...reconciledPatch });
       try { writeConfig(env, nextCfg); } catch { return { ok: false, code: 'config_write_failed', config: safeConfig(env.readConfig()) }; }
       return await finalizeConfigPatchResult(env, prevCfg, nextCfg, patchInput, { appliedKeys, rejectedKeys });
     }
