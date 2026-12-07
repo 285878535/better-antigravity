@@ -4926,3 +4926,28 @@ test('Issue #343: System tab surfaces lastArchiveResult failure notice with bloc
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(notice.hidden, true, 'Failure notice must hide once lastArchiveResult.ok === true');
 });
+
+test('Issue #349: language="auto" ignores host <html lang="en"> and honors data-ag-cs-lang / navigator.language', () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js',
+  ], {
+    navigator: { language: 'zh-CN', languages: ['zh-CN', 'en-US'] },
+  });
+  doc.documentElement.setAttribute('lang', 'en');
+  const bridges = sandbox.__agPrismDockBridges;
+
+  // 1) navigator.language="zh-CN" overrides fixed host <html lang="en"> when config.language="auto"
+  assert.equal(bridges.resolveLang({ config: { language: 'auto' } }, doc, sandbox), 'zh-CN');
+  const trNav = bridges.createTranslator({ config: { language: 'auto' } }, { doc, win: sandbox });
+  assert.equal(trNav('dock.mod.appearance'), '外观');
+
+  // 2) data-ag-cs-lang takes highest priority over navigator.language and <html lang="en">
+  doc.documentElement.setAttribute('data-ag-cs-lang', 'zh-TW');
+  assert.equal(bridges.resolveLang({ config: { language: 'auto' } }, doc, sandbox), 'zh-TW');
+  const trAttr = bridges.createTranslator({ config: { language: 'auto' } }, { doc, win: sandbox });
+  assert.equal(trAttr('dock.mod.appearance'), '外觀');
+
+  // 3) Explicit non-auto config.language always wins
+  assert.equal(bridges.resolveLang({ config: { language: 'en' } }, doc, sandbox), 'en');
+});
