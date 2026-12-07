@@ -1138,11 +1138,10 @@ if (isTc) setAttrIfChanged(q, A_TC, '1');
 }
 for (const sb of sbBtns) {
 if (allow) {
-if (ga(sb, A_PB) !== '1') anyNew = true;
-if (ha(sb, AR)) ra(sb, AR);
+if (ga(sb, A_PB) !== '1' || ga(sb, AR) !== 'bottom') anyNew = true;
 if (ha(sb, A_PM)) ra(sb, A_PM);
-sa(sb, A_PB, '1');
-} else if (ha(sb, A_PB)) { clrPb(sb); anyOff = true; }
+sas(sb, [[A_PB, '1'], [AR, 'bottom']]);
+} else if (ha(sb, A_PB) || ha(sb, AR)) { clrPb(sb); ra(sb, AR); anyOff = true; }
 }
 if (anyNew) { const mn = prismRimCtl.mountNewBoxes; mn ? mn() : invRim(); }
 else if (anyOff) invRim();
