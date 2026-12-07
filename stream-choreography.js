@@ -81,7 +81,15 @@
     rippleCtl,
     convAuraCtl,
     notifyMascot,
+    onComposerGeomChange,
   }) => {
+    const onAnimDone = (h, reason) => {
+      if (!h || !isF(onComposerGeomChange)) return h;
+      const fire = () => { if (!isDestroyed()) T(() => onComposerGeomChange(reason)); };
+      const fin = h.finished;
+      if (fin && isF(fin.then)) fin.then(fire, fire);
+      return h;
+    };
     let hydrateRaf = 0;
     let sparkQueue = [];
     let iconQueue = [];
@@ -601,7 +609,7 @@
         const nr = measuredRect || rectOf(inputBox), rawDelta = r && nr ? rd(r.top - nr.top) : -160;
         const hostFade = !!(closestOf(inputBox, '.animate-fade-in, .no-transitions') || closestOf(formalConv, '.no-transitions') || clHas(formalConv, 'no-transitions'));
         const dy = hostFade ? mx(-24, mn(0, rawDelta === 0 ? -10 : rd(rawDelta * 0.08))) : mx(-420, mn(-24, rawDelta === 0 ? -140 : rawDelta));
-        T(() => motionEngine.spring(inputBox, [{ transform: `translateY(${dy}px) scale(${hostFade ? 0.996 : 0.985})` }, { transform: 'translateY(0) scale(1)' }], { durationMs: hostFade ? 220 : 480, stiffness: hostFade ? 360 : 310, damping: hostFade ? 32 : 28, slot: 'liftoff-dock' }));
+        T(() => onAnimDone(motionEngine.spring(inputBox, [{ transform: `translateY(${dy}px) scale(${hostFade ? 0.996 : 0.985})` }, { transform: 'translateY(0) scale(1)' }], { durationMs: hostFade ? 220 : 480, stiffness: hostFade ? 360 : 310, damping: hostFade ? 32 : 28, slot: 'liftoff-dock' }), 'liftoff-dock'));
       }
       liftoffBubbleUntil = markLiftoffBubble(formalConv) ? 0 : now + 900;
       convAuraCtl?.triggerLiftoffEbb?.(now);
@@ -614,7 +622,7 @@
       rippleCtl?.triggerTideSwell?.();
       if (isF(motionEngine?.stagger)) {
         const items = [qs(home, _ts('home-greeting')), qs(home, '.ag-cs-home-panel'), qs(home, S_IB)].filter(Boolean);
-        if (items.length) T(() => motionEngine.stagger(items, [{ transform: 'translateY(8px)' }, { transform: 'translateY(0px)' }], { durationMs: 200, delayStep: 20, stepMs: 20, stiffness: 360, damping: 32, slot: 'home-return' }));
+        if (items.length) T(() => onAnimDone(motionEngine.stagger(items, [{ transform: 'translateY(8px)' }, { transform: 'translateY(0px)' }], { durationMs: 200, delayStep: 20, stepMs: 20, stiffness: 360, damping: 32, slot: 'home-return' }), 'home-return'));
       }
     };
 
@@ -736,8 +744,10 @@ states.push([r, run]);
     const wa = (el, k, d, e = SP, f = 'none', dl = 0) => (isF(el?.animate) ? T(() => el.animate(k, { duration: d, easing: e, fill: f, delay: dl })) : null);
     const wO = (el, d, dl = 0) => wa(el, [{ opacity: 0 }, { opacity: 1 }], d, 'ease-out', 'backwards', dl);
     const clrAnims = (list = swapAnims) => {
+      const had = list.length > 0;
       for (const a of list) T(() => a?.cancel?.());
       list.length = 0;
+      if (had && list === swapAnims && isF(onComposerGeomChange) && !isDestroyed()) T(() => onComposerGeomChange('conv-swap-cancel'));
     };
     const trackA = (a, list = swapAnims) => {
       if (a) list.push(a);
@@ -760,8 +770,10 @@ states.push([r, run]);
       if (!row || !canGpuMotion() || ga(row, 'data-selected') === 'true') return null;
       const cv = findFormalConvView();
       if (!cv) return null;
-      const v = qs(cv, S_VP), p = peOf(v), i = AF(qsa(docOf(), S_SBR)).indexOf(row);
-      return [(v && p !== cv ? p : v) || cv, sbIndex >= 0 && i >= 0 && i < sbIndex ? -1 : 1];
+      const v = qs(cv, S_VP), p = peOf(v), target = v && p !== cv ? p : v;
+      if (!target) return null;
+      const i = AF(qsa(docOf(), S_SBR)).indexOf(row);
+      return [target, sbIndex >= 0 && i >= 0 && i < sbIndex ? -1 : 1];
     };
     const prepareConvPressDip = (row) => {
       if (!row) {
@@ -780,12 +792,12 @@ states.push([r, run]);
       if (!c) return;
       const [w, dr] = c, seq = ++convSwapSeq, y = dr * -22;
       convDipEl = null; convSwapExitTm = cT(convSwapExitTm); clrAnims();
-      trackA(wa(w, [K1, kf(0, y * 0.6, 1, .92)], 150, 'cubic-bezier(.4,0,1,1)', 'forwards'));
+      trackA(onAnimDone(wa(w, [K1, kf(0, y * 0.6, 1, .92)], 150, 'cubic-bezier(.4,0,1,1)', 'forwards'), 'conv-swap-exit'));
       convSwapExitTm = ST(() => {
         convSwapExitTm = 0;
         if (seq !== convSwapSeq || isDestroyed()) return;
         clrAnims();
-        if (isConn(w)) wa(w, [{ opacity: .92 }, K1], 160, 'ease-out');
+        if (isConn(w)) onAnimDone(wa(w, [{ opacity: .92 }, K1], 160, 'ease-out'), 'conv-swap-recover');
       }, 380);
     };
     const triggerSplitTransition = (splitEl, toDual) => {
@@ -809,7 +821,7 @@ states.push([r, run]);
     const triggerSendLaunch = (scopeEl, btn) => {
       if (!canGpuMotion()) return;
       const card = closestOf(scopeEl, S_SC) || qs(closestOf(scopeEl, S_IB) || docOf(), S_SC);
-      if (card) wa(card, [K0, kf(0, 3, .994), K0], 240);
+      if (card) onAnimDone(wa(card, [K0, kf(0, 3, .994), K0], 240), 'send-launch');
       if (btn) wa(btn, [K0, kf(0, -5, 1.14), K0], 260);
       const cv = closestOf(scopeEl, S_CV) || findFormalConvView();
       if (cv) for (const b of qsa(cv, S_UMB)) seenSentBubbles.add(b);

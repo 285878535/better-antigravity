@@ -370,7 +370,7 @@
         if (fn(W.addEventListener) && fn(W.removeEventListener)) {
           oAdd = W.addEventListener;
           oRm = W.removeEventListener;
-          for (const t of ['scroll', 'resize']) oAdd.call(W, t, inv, { capture: true, passive: true });
+          for (const t of ['scroll', 'resize', 'ag-prism-composer-geom-dirty']) oAdd.call(W, t, inv, { capture: true, passive: true });
           oAdd.call(W, 'blur', onWinBlur);
           oAdd.call(W, 'focus', onWinFocus);
           if (fn(D.addEventListener)) {
@@ -392,7 +392,7 @@
       if (oAdd && oRm) {
         if (W.addEventListener === wAdd) W.addEventListener = oAdd;
         if (W.removeEventListener === wRm) W.removeEventListener = oRm;
-        for (const t of ['scroll', 'resize']) oRm.call(W, t, inv, { capture: true, passive: true });
+        for (const t of ['scroll', 'resize', 'ag-prism-composer-geom-dirty']) oRm.call(W, t, inv, { capture: true, passive: true });
         oRm.call(W, 'blur', onWinBlur);
         oRm.call(W, 'focus', onWinFocus);
         if (fn(D.removeEventListener)) {

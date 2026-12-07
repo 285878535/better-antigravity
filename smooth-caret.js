@@ -91,12 +91,13 @@
       if (!t || t === d || t === d?.documentElement || t === d?.body || t === w || eL.some((e) => t === e || t === e.parentElement || t.contains?.(e))) rE += 1;
     };
     const onRz = () => { if (!isDead()) rE += 1; };
+    const onGeomDirty = () => { if (!isDead()) { invalidateLayout(); queue(false, false, false, true); } };
     const bindW = (d, on) => {
       const w = on ? (!winB && getWin(d)) : winB;
       if (!w) return;
       const m = on ? 'addEventListener' : 'removeEventListener';
-      if (on) { if (w[m]) T(() => { w[m]('scroll', onSc, CAP); w[m]('resize', onRz, CAP); winB = w; }); }
-      else { winB = null; T(() => { w[m]?.('scroll', onSc, CAP); w[m]?.('resize', onRz, CAP); }); }
+      if (on) { if (w[m]) T(() => { w[m]('scroll', onSc, CAP); w[m]('resize', onRz, CAP); w[m]('ag-prism-composer-geom-dirty', onGeomDirty); winB = w; }); }
+      else { winB = null; T(() => { w[m]?.('scroll', onSc, CAP); w[m]?.('resize', onRz, CAP); w[m]?.('ag-prism-composer-geom-dirty', onGeomDirty); }); }
     };
     const obsGeo = (el, d, isEd) => {
       if (!el) return;

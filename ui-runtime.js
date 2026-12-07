@@ -270,7 +270,7 @@ const acc = getAccentTone(), pal = getEffPal();
 return acc !== 'follow' ? acc : pal === 'warm' || (pal === 'obsidian' && !isDarkTheme() && getLightPreset() === 'alabaster') ? 'warm' : 'default';
 };
 
-const isMascotEnabled = () => cfg.mascot !== 'off' && cfg.mascot !== false, isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
+const isMascotEnabled = () => cfg.features?.mascot !== false && cfg.mascot !== 'off' && cfg.mascot !== false, isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
 
 let _rmFn = null;
 let _rmMql = null;
@@ -420,9 +420,11 @@ crabRmT = cT(crabRmT);
 safe(() => getMascotHop()?.cancelForStage?.(msRoot));
 safe(() => msRig?.dispose?.());
 msRoot?.[K_PE]?.removeChild(msRoot);
+const hadCrabAttr = ha(de(), 'data-ag-cs-has-crab');
 ra(msAnc, A_CA); tA(de(), 'data-ag-cs-has-crab', false);
 msRoot = msRig = msAnc = msOrch = queuedCrabAnchor = null;
 msLastTier = undefined; msLastHostSleep = hasTt = false; lastQueuedRoofH = 48; prevRoofKind = '';
+if (hadCrabAttr) notifyComposerGeomDirty('mascot-unmount');
 };
 
 const isHidSt = (s, z) => s && (s.display === 'none' || s.visibility === 'hidden' || (z ? Number(s.opacity) === 0 : String(s.opacity) === '0'));
@@ -499,7 +501,7 @@ if (prevP === hc && ak === 'queued' && roofH > 0 && lastQueuedRoofH > 0 && dh >=
 }
 if (ak === 'queued' && roofH > 0) lastQueuedRoofH = roofH;
 prevRoofKind = ak;
-if (html) setAttrIfChanged(html, 'data-ag-cs-has-crab', '1');
+if (html) { const prevCrab = ha(html, 'data-ag-cs-has-crab'); setAttrIfChanged(html, 'data-ag-cs-has-crab', '1'); if (!prevCrab) notifyComposerGeomDirty('mascot-mount'); }
 const nextYield = yieldMode === 'peek' || yieldMode === 'leap' ? yieldMode : 'none';
 tA(msRoot, 'data-ag-mascot-peek', nextYield === 'peek');
 const isOrch = !!(modelInfo?.isOrchestrator), curTier = lcw(modelInfo?.tier);
@@ -607,7 +609,7 @@ motionEngine, isComposerRestyleEnabled: isCompOn,
 isMotionStandardOrUltra, isMotionUltra, isConvRunning, isThoughtIsolatedNode, isThoughtMutationRecord, isManagedThoughtPanel,
 cloneCachedSvgElement: (k, s) => modelGlyphCtl.cloneCachedSvgElement?.(k, s),
 buildBrandMarkSvg: (b, sz, tr, m) => modelGlyphCtl.buildBrandMarkSvg(b, sz, tr, m),
-applySingleHostIcon, rippleCtl, convAuraCtl, notifyMascot,
+applySingleHostIcon, rippleCtl, convAuraCtl, notifyMascot, onComposerGeomChange: (r) => notifyComposerGeomDirty(r),
 }, {
 heroState: { wasInHome: false, wasInFormalConv: false, lastModelSig: null, pendingModelShiftNotify: false, lastTriggerOrigin: null, lastGroupPress: null },
 scheduleTransient: (fn, ms) => ST(fn, ms),
@@ -733,6 +735,24 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 }
 
 const markRim = (d) => prismRimCtl.markDirty?.(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
+let geomDirtyQueued = false, geomDirtyReason = '';
+const notifyComposerGeomDirty = (reason = 'layout') => {
+if (destroyed) return;
+geomDirtyReason = reason || 'layout';
+if (geomDirtyQueued) return;
+geomDirtyQueued = true;
+const flush = () => {
+geomDirtyQueued = false;
+if (destroyed) return;
+const why = geomDirtyReason;
+safe(() => prismRimCtl.invalidateGeometry?.(why));
+safe(() => smoothCaretCtl.invalidateLayout?.());
+safe(() => smoothCaretCtl.queue?.(false, false, false, true));
+safe(() => wp('SnowEnhancer')?.invalidateRects?.());
+if (isFn(W?.dispatchEvent)) safe(() => W.dispatchEvent(typeof CustomEvent === 'function' ? new CustomEvent('ag-prism-composer-geom-dirty', { detail: { reason: why } }) : { type: 'ag-prism-composer-geom-dirty', detail: { reason: why } }));
+};
+if (typeof queueMicrotask === 'function') queueMicrotask(flush); else Promise.resolve().then(flush);
+};
 const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffPal(), lightPreset: getLightPreset(), teardown: td }));
 let strictFocusCtl = null;
 const isStrictInputFocusOn = () => cfg.strictInputFocus !== 'off' && cfg.strictInputFocus !== false;
@@ -835,12 +855,16 @@ return out;
 };
 const seenClrWraps = new WeakSet();
 const setClr = (el, a, on, gap = '46px') => {
-if (!el) return;
+if (!el) return false;
+let chg = false;
 if (on) {
-seenClrWraps.add(el); setAttrIfChanged(el, a, '1');
+seenClrWraps.add(el);
+if (ga(el, a) !== '1') { setAttrIfChanged(el, a, '1'); chg = true; }
 const mb = gp(el, 'margin-bottom');
-if (gap) { if (mb !== gap) sp(el, 'margin-bottom', gap, 'important'); } else if (mb) rp(el, 'margin-bottom');
-} else if (ha(el, a)) { ra(el, a); rp(el, 'margin-bottom'); }
+if (gap) { if (mb !== gap) { sp(el, 'margin-bottom', gap, 'important'); chg = true; } }
+else if (mb) { rp(el, 'margin-bottom'); chg = true; }
+} else if (ha(el, a)) { ra(el, a); rp(el, 'margin-bottom'); chg = true; }
+return chg;
 };
 const isRunOpen = (el) => tidOf(el) === T_RP && incS(clsOf(el), 'grid-rows-[1fr]');
 const csOf = (el, m) => { if (!el) return null; if (m?.has(el)) return m.get(el); let c = null; try { c = W.getComputedStyle?.(el) || null; } catch {} m?.set(el, c); return c; };
@@ -914,7 +938,7 @@ return bw < 104 ? [0, 0, 1] : [rd(b0), rd(sw - b1), 0];
 };
 const measureCardClr = (card, ib, isPrimary, m, pTk, skipLay) => {
 if (!ib) return null;
-const inSub = !!cl(ib, S_SUB), og = !inSub && isPrimary, ea = og && ga(de(), 'data-ag-prism-mode') !== 'chat';
+const inSub = !!cl(ib, S_SUB), og = !inSub && isPrimary, ea = og && isMascotEnabled() && ga(de(), 'data-ag-prism-mode') !== 'chat';
 const mo = !!(ea && qs(ib, '[role="listbox"],[role="option"],' + _ts('slash-command-menu')));
 let _lay = skipLay ? false : undefined, low = false, visTk = false, queuedAnchor = null, queuedRoofH = 0, ttZ = [0, 0, 0], seenTt = false;
 const getLay = () => (_lay ??= (card?.offsetHeight || rc(card)?.height || 0) > 0), sh = cl(card, S_IBX) || card[K_PE], ops = [];
@@ -970,7 +994,7 @@ const pos = styV(p, 'position', m);
 if (!(pos ? pos === 'absolute' || pos === 'fixed' : /(?:^|\s)(?:absolute|fixed)(?:\s|$)/.test(clsOf(p)))) tgt = p;
 }
 }
-if (!hid) visTk = true;
+if (!hid && !(chOf(c)?.length === 0 && !(c[K_TC] || '').trim())) visTk = true; else hid = true;
 if (seen.has(tgt)) continue;
 const on = ea && !hid && !low;
 if (og && on) pTk?.add(tgt);
@@ -985,8 +1009,10 @@ return { ib, mo, ops, og, tko: og && ea && visTk, qa: queuedAnchor, qh: queuedRo
 const syncCrabClearance = (p) => {
 if (!p) return;
 tA(p.ib, 'data-ag-cs-menu-open', p.mo);
-for (const [el, a, on, g] of p.ops) setClr(el, a, on, g);
+let chg = false;
+for (const [el, a, on, g] of p.ops) if (setClr(el, a, on, g)) chg = true;
 if (p.og) tA(de(), A_TKO, p.tko);
+if (chg) notifyComposerGeomDirty('mascot-clearance');
 };
 
 let actPane = null, activeConvView = null, lastNotifiedPaneCard = null, lastNotifiedConvView = null, lastNotifiedCid = '';
@@ -1123,8 +1149,10 @@ if (touched) markRim();
 
 let hadCrabClearance = true, hasSnowOff = false;
 const clearCrabClearance = () => {
-for (const a of [A_Q, A_TK, A_TT]) qaE(D, `[${a}]`, (e) => setClr(e, a, false));
+let chg = false;
+for (const a of [A_Q, A_TK, A_TT]) qaE(D, `[${a}]`, (e) => { if (setClr(e, a, false)) chg = true; });
 raAll('data-ag-cs-menu-open');
+if (chg) notifyComposerGeomDirty('mascot-clearance-clear');
 };
 function syncComposers(measured, skipSparks = false) {
 const cp = measured?.cp || measureCrabClearanceAll(), { cs: cards, pc: primaryCard, pv, bc, sn } = cp, ui = uiText(getLang()), mascotOn = !!bc, hs = scCtl.heroState, mg = modelGlyphCtl;

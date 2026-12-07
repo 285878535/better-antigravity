@@ -825,6 +825,15 @@ void main() {
       pointerLocalX = pointerClientX - cachedL; pointerLocalY = pointerClientY - cachedT;
     };
 
+    const invalidateGeometry = () => {
+      hasRect = false;
+      rectAge = 999;
+      syncPointerFromRect(true);
+      hasDrawnFrame = false;
+    };
+    const geomWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : null;
+    if (geomWin) { try { geomWin.addEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {} }
+
     const step = (dtSec = 0.016) => {
       const dt = clamp(Number(dtSec) || 0.016, 0.001, 0.08);
       if (!reduceMotion) elapsedTime += dt;
@@ -989,6 +998,7 @@ void main() {
         }
       },
       invalidate() { hasDrawnFrame = false; },
+      invalidateGeometry,
       setPointerClient(clientX, clientY) {
         pointerClientX = Number.isFinite(clientX) ? clientX : -9999;
         pointerClientY = Number.isFinite(clientY) ? clientY : -9999;
@@ -1019,6 +1029,7 @@ void main() {
         };
       },
       dispose() {
+        if (geomWin) { try { geomWin.removeEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {} }
         if (resizeObserver) { try { resizeObserver.disconnect(); } catch {} resizeObserver = null; }
         if (typeof canvas.removeEventListener === 'function') {
           canvas.removeEventListener('webglcontextlost', onContextLost);
