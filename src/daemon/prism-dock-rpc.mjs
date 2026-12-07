@@ -196,7 +196,7 @@ function buildModuleOverheadReport(cfg) {
     const totalBudgetBytes = channels.reduce((sum, ch) => sum + (Number(ch.budgetBytes) || 0), 0);
     return {
       id: def.id, tier: def.tier, removable: def.removable,
-      enabled: def.removable ? !hiddenSet.has(def.id) : true,
+      enabled: def.removable ? (!hiddenSet.has(def.id) && cfg.features?.[def.id] !== false) : true,
       channels, totalBudgetBytes, hostDependencies: [...def.hostDependencies],
     };
   });
