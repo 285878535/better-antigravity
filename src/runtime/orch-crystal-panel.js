@@ -172,15 +172,12 @@
 
     const findOpenModelPanel = (d) => {
       if (!d) return null;
-      const one = qs(d, '[data-testid="model-selector-panel"]');
+      const sel = '[data-testid="model-selector-panel"]';
+      const one = qs(d, sel);
       if (!one && d.querySelector) return null;
-      if (G.__agPrismModelSync?.findOpenPanel) return G.__agPrismModelSync.findOpenPanel(d, '[data-testid="model-selector-panel"]');
-      const ok = (el) => el && el.isConnected !== false && !el.hidden && !ha(el, 'hidden') && !ha(el, 'inert') && ga(el, 'aria-hidden') !== 'true' && ga(el, 'data-state') !== 'closed';
-      if (ok(one)) return one;
-      for (const el of qa(d, '[data-testid="model-selector-panel"]')) {
-        if (ok(el)) return el;
-      }
-      return null;
+      if (G.__agPrismModelSync?.findOpenPanel) return G.__agPrismModelSync.findOpenPanel(d, sel);
+      const p = one || qa(d, sel)[0] || null;
+      return p && p[K_IC] !== false && !p.hidden && !ha(p, 'hidden') && !ha(p, 'inert') && ga(p, A_AH) !== 'true' && ga(p, 'data-state') !== 'closed' ? p : null;
     };
     const syncModelSelectorPanel = (prim) => {
       const p = findOpenModelPanel(docOf()); syncModelMenuAttrs(p);

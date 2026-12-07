@@ -34,6 +34,82 @@ const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
 const { createTelemetryChannelBuilders } = require('./builders-telemetry.cjs');
 
+const EFFORT_SLIDER_WRAPPER_TPL = minifyJs(`(() => {
+  try {
+${CHANNEL_MAIN_FRAME_HOST_GUARD}
+
+    const cleanupEffortSlider = () => {
+      try { (window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider)?.destroy?.(); } catch {}
+      try {
+        if (window.__agCodexEffortSliderInstance && window.__agCodexEffortSliderInstance.__prismOwned) {
+          try { window.__agCodexEffortSliderInstance.stop?.(); } catch {}
+          delete window.__agCodexEffortSliderInstance;
+        }
+      } catch {}
+      try { document.querySelector?.('#ag-codex-effort-slider-styles[data-ag-prism-slider="1"]')?.remove?.(); } catch {}
+      try { document.getElementById?.('ag-prism-effort-slider-hide')?.remove?.(); } catch {}
+      try { document.documentElement?.removeAttribute?.('data-ces-slider-ready'); } catch {}
+      for (const k of ['__agCrystalPrismCore','__agOrchCrystalPanel','__agEffortSliderI18n','__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
+        try { delete window[k]; } catch {}
+        try { delete globalThis[k]; } catch {}
+      }
+    };
+    const getLiveCfg = () => {
+      try {
+        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
+        return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
+      } catch { return null; }
+    };
+
+    const bootCfg = __BC__;
+    const targetHash = __TH__;
+    const mountOrReuse = () => {
+      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
+        return { ok: false, status: 'skipped-non-host' };
+      }
+      const liveCfg = getLiveCfg();
+      const liveMode = liveCfg ? (liveCfg.effortSliderModule !== undefined ? liveCfg.effortSliderModule : liveCfg.effortSlider) : undefined;
+      if (liveMode === 'off' || liveMode === false) {
+        cleanupEffortSlider();
+        return { ok: true, status: 'off', skippedByLiveCfg: true };
+      }
+      const effectiveCfg = liveCfg || bootCfg;
+      const existing = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
+      const hasCrystal = Boolean((window.__agCrystalPrismCore || globalThis.__agCrystalPrismCore) && (window.__agOrchCrystalPanel || globalThis.__agOrchCrystalPanel));
+      if (existing && existing.__prismCodeHash === targetHash && hasCrystal && typeof existing.sync === 'function') {
+        try { existing.sync(effectiveCfg); } catch {}
+        try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
+        return { ok: true, reused: true, codeHash: targetHash };
+      }
+
+      cleanupEffortSlider();
+      {;__RT__;}
+
+      const cp = globalThis.__agCrystalPrismCore || window.__agCrystalPrismCore;
+      if (cp) { try { window.__agCrystalPrismCore = cp; globalThis.__agCrystalPrismCore = cp; } catch {} }
+      const ocp = globalThis.__agOrchCrystalPanel || window.__agOrchCrystalPanel;
+      if (ocp) { try { window.__agOrchCrystalPanel = ocp; globalThis.__agOrchCrystalPanel = ocp; } catch {} }
+      const mounted = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
+      if (mounted && typeof mounted === 'object') {
+        mounted.__prismCodeHash = targetHash;
+        try { window.__agPrismEffortSlider = mounted; } catch {}
+        try { globalThis.__agPrismEffortSlider = mounted; } catch {}
+      }
+      try { mounted?.sync?.(effectiveCfg); } catch {}
+      try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
+      return { ok: true, status: 'mounted', codeHash: targetHash };
+    };
+
+    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
+      return { ok: true, status: 'deferred', codeHash: targetHash };
+    }
+    return mountOrReuse();
+  } catch (err) {
+    return { ok: false, status: 'error', channel: '__CH__', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+  }
+  })()`).replace("channel:'__CH__'", "channel: 'effortSlider'");
+
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
   let resolvedOpts = opts;
@@ -73,29 +149,25 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   function readCompiledEffortSliderAssets(opts = null) {
     const cpRel = 'crystal-prism-core.js';
     const ocpRel = 'src/runtime/orch-crystal-panel.js';
-    const eiRel = 'vendor/effort-slider/effort-i18n.js';
     const msRel = 'vendor/effort-slider/model-sync-helper.js';
     const upRel = 'vendor/effort-slider/upstream-client.js';
     const coRel = 'vendor/effort-slider/slider-coexist.js';
     const cpPath = path.join(rootDir, cpRel);
     const ocpPath = path.join(rootDir, 'src', 'runtime', 'orch-crystal-panel.js');
-    const eiPath = path.join(rootDir, 'vendor', 'effort-slider', 'effort-i18n.js');
     const msPath = path.join(rootDir, 'vendor', 'effort-slider', 'model-sync-helper.js');
     const upPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
     const coPath = path.join(rootDir, 'vendor', 'effort-slider', 'slider-coexist.js');
     if (!fs.existsSync(cpPath) || !fs.existsSync(ocpPath) || !fs.existsSync(upPath) || !fs.existsSync(coPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
-    const hasEi = fs.existsSync(eiPath);
     const hasMs = fs.existsSync(msPath);
-    const sig = `${getFileSig(cpPath)}|${getFileSig(ocpPath)}|${hasEi ? getFileSig(eiPath) : 'noei'}|${hasMs ? getFileSig(msPath) : 'noms'}|${getFileSig(upPath)}|${getFileSig(coPath)}`;
+    const sig = `${getFileSig(cpPath)}|${getFileSig(ocpPath)}|${hasMs ? getFileSig(msPath) : 'noms'}|${getFileSig(upPath)}|${getFileSig(coPath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('effortSlider');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
     const fileEntries = [{ rel: cpRel, fullPath: cpPath }, { rel: ocpRel, fullPath: ocpPath }];
-    if (hasEi) fileEntries.push({ rel: eiRel, fullPath: eiPath });
     if (hasMs) fileEntries.push({ rel: msRel, fullPath: msPath });
     fileEntries.push({ rel: upRel, fullPath: upPath }, { rel: coRel, fullPath: coPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
@@ -107,14 +179,12 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
         const cpPre = minifyEmbeddedGlslTemplates(fs.readFileSync(cpPath, 'utf8'));
         const cpMin = minifySingleSource(cpPre, { allowMemberProps: false });
         const ocpMin = minifySingleSource(fs.readFileSync(ocpPath, 'utf8'));
-        const eiMin = hasEi ? minifySingleSource(fs.readFileSync(eiPath, 'utf8'), { allowMemberProps: false }) : '';
         const msMin = hasMs ? minifySingleSource(fs.readFileSync(msPath, 'utf8'), { allowMemberProps: false }) : '';
         const upPre = stripUnusedUpstreamMenuObserver(fs.readFileSync(upPath, 'utf8'));
         const upMin = minifySingleSource(upPre, { allowMemberProps: false });
         const coMin = minifySingleSource(fs.readFileSync(coPath, 'utf8'), { allowMemberProps: false });
         const minRuntime =
           `${cpMin};\n${ocpMin};\n` +
-          (eiMin ? `${eiMin};\n` : '') +
           (msMin ? `${msMin};\n` : '') +
           'globalThis.__agCodexEffortSliderDisableAutoBoot=!0;if(typeof window!=="undefined")window.__agCodexEffortSliderDisableAutoBoot=!0;\n' +
           `${upMin};\n${coMin}`;
@@ -148,82 +218,12 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     };
     const bootCfgJson = serializeJsonForEval(ch14Cfg);
     const hashJson = serializeJsonForEval(codeHash);
+    const tplMap = { __BC__: bootCfgJson, __TH__: hashJson, __RT__: minRuntime };
 
-    return tagChannelExpressionHash(`(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupEffortSlider = () => {
-      try { (window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider)?.destroy?.(); } catch {}
-      try {
-        if (window.__agCodexEffortSliderInstance && window.__agCodexEffortSliderInstance.__prismOwned) {
-          try { window.__agCodexEffortSliderInstance.stop?.(); } catch {}
-          delete window.__agCodexEffortSliderInstance;
-        }
-      } catch {}
-      try { document.querySelector?.('#ag-codex-effort-slider-styles[data-ag-prism-slider="1"]')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-effort-slider-hide')?.remove?.(); } catch {}
-      try { document.documentElement?.removeAttribute?.('data-ces-slider-ready'); } catch {}
-      for (const k of ['__agCrystalPrismCore','__agOrchCrystalPanel','__agEffortSliderI18n','__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    };
-    const getLiveCfg = () => {
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
-      } catch { return null; }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      const liveCfg = getLiveCfg();
-      const liveMode = liveCfg ? (liveCfg.effortSliderModule !== undefined ? liveCfg.effortSliderModule : liveCfg.effortSlider) : undefined;
-      if (liveMode === 'off' || liveMode === false) {
-        cleanupEffortSlider();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existing = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
-      const hasCrystal = Boolean((window.__agCrystalPrismCore || globalThis.__agCrystalPrismCore) && (window.__agOrchCrystalPanel || globalThis.__agOrchCrystalPanel));
-      if (existing && existing.__prismCodeHash === targetHash && hasCrystal && typeof existing.sync === 'function') {
-        try { existing.sync(effectiveCfg); } catch {}
-        try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupEffortSlider();
-      ;${minRuntime};
-
-      const cp = globalThis.__agCrystalPrismCore || window.__agCrystalPrismCore;
-      if (cp) { try { window.__agCrystalPrismCore = cp; globalThis.__agCrystalPrismCore = cp; } catch {} }
-      const ocp = globalThis.__agOrchCrystalPanel || window.__agOrchCrystalPanel;
-      if (ocp) { try { window.__agOrchCrystalPanel = ocp; globalThis.__agOrchCrystalPanel = ocp; } catch {} }
-      const mounted = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismEffortSlider = mounted; } catch {}
-        try { globalThis.__agPrismEffortSlider = mounted; } catch {}
-      }
-      try { mounted?.sync?.(effectiveCfg); } catch {}
-      try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'effortSlider', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`, codeHash);
+    return tagChannelExpressionHash(
+      EFFORT_SLIDER_WRAPPER_TPL.replace(/__BC__|__TH__|__RT__/g, (m) => tplMap[m]),
+      codeHash
+    );
   }
 
   // ── Channel 15: Workbench Enhancer (overlay-scrollbar-clip.js + host-workbench-enhancer.js) ──
