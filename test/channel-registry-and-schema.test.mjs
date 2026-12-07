@@ -866,8 +866,23 @@ test('Fresh install configVersion=2 restrained defaults vs legacy minimal config
   assert.equal(fresh.homeGlow, false);
   assert.equal(fresh.homeRipple, false);
   assert.equal(fresh.convRipple, 'off');
+  assert.equal(fresh.sidePanelVerticalTabs, 'off');
   assert.equal(fresh.hiddenDockTabs, 'wallpaper,mascot,ai');
   assert.deepEqual(fresh.features, { wallpaper: false, mascot: false, ai: false });
+
+  // Ch18 (sidePanelVtabs) factory default must stay 'off' with strictly 0 B compiled output
+  assert.equal(cdp.DEFAULT_CONFIG.sidePanelVerticalTabs, 'off');
+  const ch18 = cdp.findChannel('sidePanelVtabs');
+  assert.ok(ch18, 'Ch18 sidePanelVtabs must be registered');
+  assert.equal(ch18.shouldEnable(cdp.DEFAULT_CONFIG), false);
+  assert.equal(ch18.build(cdp.DEFAULT_CONFIG, { noDiskCache: true }), '');
+  assert.equal(ch18.shouldEnable(fresh), false);
+  assert.equal(ch18.build(fresh, { noDiskCache: true }), '');
+  for (const cfg of [cdp.DEFAULT_CONFIG, fresh]) {
+    const ch18Row = cdp.getChannelBudgetReport(cfg, { noDiskCache: true }).channels.find((c) => c.id === 'sidePanelVtabs');
+    assert.equal(ch18Row?.enabled, false);
+    assert.equal(ch18Row?.bytes, 0);
+  }
 
   // 2) ensureConfigExists writes configVersion=2 on fresh dir, while existing minimal legacy config preserves legacy defaults
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-fresh-cfg-'));

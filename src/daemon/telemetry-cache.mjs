@@ -512,6 +512,34 @@ export function putUsageDiskCache(tel, id, stepCount, lastModifiedSec, record, s
   }
 }
 
+function isUsageCacheSubagentEntry(key, val) {
+  const rec = val?.record;
+  if (!rec || typeof rec !== 'object') return 0;
+  const self = String(key || rec.cascadeId || '').trim().toLowerCase();
+  const pid = String(rec.parentId || '').trim().toLowerCase();
+  const rid = String(rec.rootId || rec.rootConversationId || '').trim().toLowerCase();
+  const selfPoison = Boolean((pid && pid === self) || (!pid && rid && rid === self));
+  if (selfPoison) return 0;
+  if ((pid && pid !== self) || (rid && rid !== self)) return 1;
+  return rec.subagent ? 1 : 0;
+}
+
+function compareUsageCacheEntryPriority(aKey, aVal, bKey, bVal) {
+  const aSub = isUsageCacheSubagentEntry(aKey, aVal);
+  const bSub = isUsageCacheSubagentEntry(bKey, bVal);
+  if (aSub !== bSub) return aSub - bSub;
+  return (bVal?.lastModifiedSec || 0) - (aVal?.lastModifiedSec || 0);
+}
+
+function maxLastModifiedSec(entries) {
+  let newest = 0;
+  for (const [, v] of entries) {
+    const lm = v?.lastModifiedSec || 0;
+    if (lm > newest) newest = lm;
+  }
+  return newest;
+}
+
 export function buildUsageDiskCacheSerialized(tel) {
   const normalizedScopes = [];
   let totalCount = 0;
@@ -519,12 +547,12 @@ export function buildUsageDiskCacheSerialized(tel) {
     const sc = normalizeUsageScopeKey(rawScope);
     if (!sc || !(bucket instanceof Map) || bucket.size === 0) continue;
     let entries = Array.from(bucket.entries());
-    entries.sort((a, b) => (b[1].lastModifiedSec || 0) - (a[1].lastModifiedSec || 0));
+    entries.sort((a, b) => compareUsageCacheEntryPriority(a[0], a[1], b[0], b[1]));
     if (entries.length > USAGE_CACHE_MAX_PER_SCOPE) {
       entries = entries.slice(0, USAGE_CACHE_MAX_PER_SCOPE);
       tel._usageDiskCache.set(sc, new Map(entries));
     }
-    const newestSec = entries[0]?.[1]?.lastModifiedSec || 0;
+    const newestSec = maxLastModifiedSec(entries);
     normalizedScopes.push({ scope: sc, entries, newestSec });
     totalCount += entries.length;
   }
@@ -538,7 +566,7 @@ export function buildUsageDiskCacheSerialized(tel) {
     for (const s of normalizedScopes) {
       for (const [k, v] of s.entries) allItems.push({ scope: s.scope, key: k, val: v });
     }
-    allItems.sort((a, b) => (b.val.lastModifiedSec || 0) - (a.val.lastModifiedSec || 0));
+    allItems.sort((a, b) => compareUsageCacheEntryPriority(a.key, a.val, b.key, b.val));
     const kept = allItems.slice(0, USAGE_CACHE_MAX_TOTAL_RECORDS);
     const byScope = new Map();
     for (const it of kept) {
@@ -551,7 +579,7 @@ export function buildUsageDiskCacheSerialized(tel) {
     }
     normalizedScopes.length = 0;
     for (const [sc, entries] of byScope.entries()) {
-      normalizedScopes.push({ scope: sc, entries, newestSec: entries[0]?.[1]?.lastModifiedSec || 0 });
+      normalizedScopes.push({ scope: sc, entries, newestSec: maxLastModifiedSec(entries) });
     }
   }
 
