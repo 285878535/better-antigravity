@@ -185,6 +185,9 @@ test('compareSemver handles v-prefix, prereleases, build metadata, and invalid i
   assert.equal(compareSemver('1.0.4-alpha.1', '1.0.4'), -1);
   assert.equal(compareSemver('1.0.4', '1.0.4-rc.1'), 1);
   assert.equal(compareSemver('1.0.4-alpha.1', '1.0.4-alpha.2'), -1);
+  assert.equal(compareSemver('1.0.9-beta.10', '1.0.9-beta.9'), 1);
+  assert.equal(compareSemver('1.0.9-beta.9', '1.0.9-beta.10'), -1);
+  assert.equal(compareSemver('1.0.9', '1.0.9-beta.10'), 1);
   assert.equal(compareSemver('1.0.4-1', '1.0.4-alpha'), -1);
   assert.equal(compareSemver('1.0.4+build.99', '1.0.4+build.1'), 0);
   assert.equal(compareSemver('invalid', '1.0.3'), 0);
