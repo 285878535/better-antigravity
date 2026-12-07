@@ -89,15 +89,6 @@ fr|sous-agents|tokens||entr.|sort.|Quota bas|Presque épuisé|Optimal|Que faison
 de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als Nächstes an|||Alle|Aktuell|Aktiv|Verlauf|Nur lokal|Nur lokal gespeicherte Sitzungen (ohne Cloud)|Umfasst die Nutzung gelöschter und archivierter Sitzungen für eine fortlaufende Gesamtstatistik
 tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne var|||Tümü|Geçerli|Etkin|Geçmiş|Yalnızca yerel|Yalnızca yerel kayıtlı oturumlar (bulut hariç)|Toplamların sürekliliğini korumak için silinen ve arşivlenen oturumların kullanımını içerir`.split('\n').map((s) => { const [lang, ...a] = s.split('|'); a[2] ||= 'Swarm'; a[9] ||= ', '; a[10] ||= '?'; return [lang, a]; })
   );
-  const normStudioLang = (l) => {
-    const c = G.__agCsI18nCore?.normalizeLanguage;
-    if (isFn(c)) return c(l, 'en');
-    const s = String(l || '').trim();
-    if (STUDIO_FB[s]) return s;
-    const lo = s.toLowerCase();
-    return /^(?:zh|yue)/.test(lo) ? (/[-_](?:tw|hant|hk|mo)/.test(lo) ? 'zh-TW' : 'zh-CN') : lo.match(/^(ja|ko|es|fr|de|tr)/)?.[1] || 'en';
-  };
-  const studioFb = (l) => STUDIO_FB[normStudioLang(l)] || STUDIO_FB.en;
   const hasTok = (r, c) => !!(r?.days && (toNum(r.calls) > 0 || Object.values(r.days).some((d) => d && (toNum(d.total || d.tokens) > 0 || (c && toNum(d.calls) > 0)))));
   const sT = (f, m) => G.setTimeout(f, m), cT = (t) => G.clearTimeout(t);
   const hasRealUsage = (r) => hasTok(r, 1), hasPersistedTokens = (r) => hasTok(r), sleep = (ms) => new Promise((r) => sT(r, ms));
@@ -117,7 +108,8 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
     let liveQuotaSnap = null, quotaPending = null, cachedAggData = null, panelSeat = null, panelEl = null, panelBody = null, heatTipEl = null, shownHeatCell = null, pendingHeatCell = null, pendingHeatGrid = null;
     let bookPick = 0.07, activeTab = 'overview', activeRange = 'all', activeWorkspace = 'all', includeArchived = true, detectedCurrentWorkspace = '', lastPanelRenderKey = '', cachedAggKey = '', curScope = 'local';
     const scopePrefKey = 'ag-prism:homeSessionScope.v1', HC = 'ag-cs-home-', QC = 'ag-cs-quota-';
-    const modelColours = usageCore?.createHomeModelColours ? usageCore.createHomeModelColours() : () => ({});
+    const normStudioLang = (l) => G.__agCsI18nCore?.normalizeLanguage?.(l, 'en') || usageCore?.resolveLang?.(l) || (STUDIO_FB[l] ? l : 'en');
+    const studioFb = (l) => STUDIO_FB[normStudioLang(l)] || STUDIO_FB.en;
     const mk = (tag, cls, txt, attrs) => {
       if (txt && typeof txt === 'object') { attrs = txt; txt = null; }
       const e = getDoc().createElement(tag);
@@ -666,7 +658,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           if (!models.length) return ap(panel, dv(HC + 'models-empty', !includeArchived && arch > 0 ? `${emptyMsg} (${scL[3]} ${ar})` : emptyMsg), makeLocalNote());
           const ids = models.map((m) => m.id), columns = data.modelDays || [];
           for (const col of columns) for (const id in col.models || {}) ids.push(id);
-          const baseColours = modelColours(ids), colourSpecs = resolveHomeModelColours(ids, baseColours), mcOf = (id) => colourSpecs[id] || { idx: baseColours[id] ?? 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow = isLightHomeTheme(d);
+          const colourSpecs = resolveHomeModelColours(ids), mcOf = (id) => colourSpecs[id] || { idx: 0, dark: '#4F8BFF', light: '#2563EB' }, lightNow = isLightHomeTheme(d);
 
           if (columns.length) {
             let peak = 0, peakIdx = -1;

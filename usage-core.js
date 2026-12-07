@@ -216,8 +216,8 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
   const Q_IDX = { exhaust: 5, tight: 6, ok: 7, idle: 8 };
 
   return {
-    HOME_HEAT_WEEKS: 26, HOME_HEAT_RAMP: [8, 28, 52, 76, 100], HOME_HEAT_STEPS: 5, HOME_CHART_DAYS: 30, HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
-    resolveLang, homeBookTitle: hBkT, homeDayKey: hDayK, homeRangeStart: hRngS, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
+    HOME_CHART_DAYS: 30, HOME_MODEL_ROWS: 6, HOME_RANGES, HOME_BOOKS,
+    resolveLang, homeDayKey: hDayK, formatHomeCount: fmtHC, formatHomeHour: fmtHH,
     isSubagentSummary: isSub, extractWorkspaceId: extWs, homeHeatGrid: hGrid, quotaGroupKind, quotaRemaining, quotaWindows, shortEta, quotaForecast, durSec, tsSec,
     analyzeTrajectoryForUsage: (t0, s0, cid) => {
       const t = t0?.response?.trajectory || t0?.trajectory || t0 || {}, st = isA(t.steps) ? t.steps : [], gmL = isA(t.generatorMetadata) ? t.generatorMetadata : [], sTm = new Map();
@@ -389,24 +389,6 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
       for (let i = boxes.length - 1; i >= 0; i--) if (!kept[0] || boxes[i].left + widths[boxes[i].index] + gap <= kept[0].left) kept.unshift(boxes[i]);
       return kept;
     },
-    createHomeModelColours: () => {
-      const assigned = new Map();
-      return (ids) => {
-        const out = {};
-        for (const id of [...new Set(ids)].sort()) {
-          if (assigned.has(id)) { out[id] = assigned.get(id); continue; }
-          const used = new Set(assigned.values());
-          let h = 2166136261;
-          for (let i = 0; i < id.length; i++) h = M.imul(h ^ id.charCodeAt(i), 16777619);
-          let c = (h >>> 0) % 10;
-          while (used.size < 10 && used.has(c)) c = (c + 1) % 10;
-          assigned.set(id, c); out[id] = c;
-        }
-        return out;
-      };
-    },
-    fmtK: (n) => { const v = toNum(n); return v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : S(rd(v)); },
-    fmtInt: (n) => toNum(n).toLocaleString(),
     fmtPct: (p, d = 1) => toNum(p).toFixed(d) + '%',
     fmtSec: (s) => { const v = toNum(s); return v <= 0 ? '—' : v < 1 ? rd(v * 1000) + 'ms' : v.toFixed(1) + 's'; },
     fmtResetTime: (ts, l, nowS) => { const n0 = numOr(nowS), sec = (isObj(ts) ? tsSec(ts) : toNum(ts)) - (isN(n0) ? n0 : Date.now() / 1000); return sec <= 0 ? t8(4, l) : fmtEtaSec(sec, resolveLang(l)); },

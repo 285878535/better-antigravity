@@ -265,6 +265,6 @@ function hydWp(R,r){
   const pW=ok(()=>JSON.stringify(S.wallpaper||null))||'',w=st0.setWallpaperState?.(normWp(r,isO));
   if(w){S.wallpaper=w;if((ok(()=>JSON.stringify(w))||'')!==pW){uH();S.activeTab==='wallpaper'&&!isFormEd(R.m,R.sr,D)&&dPr();}}
 }
-const api={ICONS,TRIG_CSS_ID,FRESH_OVR,mkIcon,getPortal,isMac,measureTitlebarInset:mInset,isPrev,keyToTab,eqCfg,isFormEd,syncNeedsDraw,syncShell,hydCfg,hydWp,collectMods,formatModVal,resolveModTitle,focusFieldIn,resetModItem,renderSearch,renderModified,createDockHostTrigger,createHostTrigger:createDockHostTrigger};
+const api={ICONS,TRIG_CSS_ID,FRESH_OVR,mkIcon,getPortal,isMac,isPrev,keyToTab,eqCfg,isFormEd,syncNeedsDraw,syncShell,hydCfg,hydWp,collectMods,formatModVal,resolveModTitle,focusFieldIn,resetModItem,renderSearch,renderModified,createDockHostTrigger};
 G.__agPrismDockHostTrigger=api;if(typeof window!=='undefined'&&window!==G)window.__agPrismDockHostTrigger=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);

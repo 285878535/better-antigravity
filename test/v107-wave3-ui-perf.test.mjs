@@ -1142,7 +1142,6 @@ test('Wave 3 home-studio-panel P2-3: quota telemetry refreshes perform 0 panel r
   const usageCore = {
     HOME_RANGES: [{ id: 'all', labelEn: 'All' }],
     HOME_MODEL_ROWS: 5,
-    createHomeModelColours: () => () => ({ 'gemini-4': 0 }),
     aggregateUsageRollup: () => ({
       workspaces: [],
       sessions: 3,
