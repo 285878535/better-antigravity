@@ -233,7 +233,7 @@ export class ComposerDraftsStore {
     this._shuttingDown = false;
     this._lastKeepKey = '';
     this._disposed = false;
-    this._selfRef = new WeakRef(this);
+    this._selfRef = new WeakRef(this); this._awaitingPersist = false;
     this._debounceMs = Number.isFinite(options.debounceMs) && options.debounceMs >= 0 ? Number(options.debounceMs) : 350;
   }
 
@@ -258,13 +258,16 @@ export class ComposerDraftsStore {
   _settleBatchPersist(batch, ok, payloadOrErr) {
     if (!batch || batch.settled) return;
     batch.settled = true;
-    if (this._batchPersist === batch) this._batchPersist = null;
+    if (this._batchPersist === batch) { this._batchPersist = null; this._awaitingPersist = false; }
     if (ok) batch.resolve(payloadOrErr);
     else batch.reject(payloadOrErr);
   }
 
   waitForPersist() {
-    if (this._batchPersist && !this._batchPersist.settled) return this._batchPersist.promise;
+    if (this._batchPersist && !this._batchPersist.settled) {
+      this._awaitingPersist = true; this._flushTimer?.ref?.();
+      return this._batchPersist.promise;
+    }
     if (this._flushingPromise) return this._flushingPromise;
     if (this._dirty) return this.flush();
     return Promise.resolve({ ok: true, flushed: false });
@@ -311,7 +314,7 @@ export class ComposerDraftsStore {
       this._flushTimer = null;
       this.flush().catch(() => {});
     }, this._debounceMs);
-    this._flushTimer.unref?.();
+    if (!this._awaitingPersist) this._flushTimer.unref?.();
   }
 
   _trimMaxEntriesInMemory(entries, keepKey) {

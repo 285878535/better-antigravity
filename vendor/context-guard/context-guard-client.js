@@ -499,7 +499,7 @@
           let tId = null;
           const payload = await Promise.race([
             Promise.resolve(bridge.getMetrics({ conversationId: cid, force: false })),
-            new Promise((r) => { tId = setTimeout(() => r(null), numOpt(options.bridgeTimeoutMs, 10, 1500)); tId?.unref?.(); }),
+            new Promise((r) => { tId = setTimeout(() => r(null), numOpt(options.bridgeTimeoutMs, 10, 1500)); }),
           ]);
           if (tId) clearTimeout(tId);
           const pCid = String(payload?.conversationId || payload?.cascadeId || payload?.speed?.conversationId || '').trim().toLowerCase();

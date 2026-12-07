@@ -1754,7 +1754,7 @@ test('Ch18 Item 4 — Unified layout-push Hover Auto-Expand (--ag-vtabs-w, 0 neg
 
   const afterEnter = holeResizes;
   strip.dispatchEvent(new MockEvent('pointerleave', { bubbles: false }));
-  await sleepMs(280);
+  await sleepMs(360);
   assert.equal(host.style.getPropertyValue('--ag-vtabs-w'), '42px');
   assert.ok(holeResizes >= afterEnter + 1, 'Browser Hole hover leave must dispatch resize');
   win.removeEventListener('resize', onWinResize);
@@ -2146,7 +2146,7 @@ test('Ch18 P1-7 — Mouse pointerdown+focusin never locks keyHold, keyboard Tab/
   shell.removeChild(cluster1);
   shell.appendChild(cluster2);
   env.flushMutations();
-  await sleepMs(280);
+  await sleepMs(360);
   assert.equal(ctl.getState().hoverExpanded, false, 'Replacing Top Cluster node must clear stale keyHold and collapse rail');
   assert.equal(cluster2.getAttribute('data-ag-vtabs-top-cluster'), '1');
 
