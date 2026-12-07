@@ -103,9 +103,12 @@ export async function resetPreferences(env, keys, resetWidth = false, hooks = {}
   const baseFeatures = isObject(current.features) ? { ...current.features } : {};
   if (resetWidth) delete baseFeatures.dockWidthPx;
   const hiddenSet = new Set(String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter(Boolean));
-  nextCfg.features = isFreshV2
-    ? { ...baseFeatures, wallpaper: !hiddenSet.has('wallpaper'), mascot: !hiddenSet.has('mascot'), ai: !hiddenSet.has('ai') }
-    : { ...baseFeatures, ai: !hiddenSet.has('ai'), wallpaper: !hiddenSet.has('wallpaper') };
+  nextCfg.features = {
+    ...baseFeatures,
+    wallpaper: !hiddenSet.has('wallpaper'),
+    mascot: !hiddenSet.has('mascot'),
+    ai: !hiddenSet.has('ai'),
+  };
   if (typeof writeConfig === 'function') writeConfig(env, nextCfg);
   const syncedCfg = typeof syncFeaturesAndAiAfterConfigWrite === 'function'
     ? await syncFeaturesAndAiAfterConfigWrite(env, nextCfg)

@@ -389,6 +389,25 @@ function reconcileConfigAliases(raw) {
     if (normTabs !== null) out.hiddenDockTabs = normTabs;
   }
 
+  // 自愈 beta.5/6 升级残留脏配置：用户保留桌宠配置且未在 hiddenDockTabs 隐藏桌宠时，翻正 features.mascot
+  if (
+    has('features') &&
+    out.features &&
+    typeof out.features === 'object' &&
+    !Array.isArray(out.features) &&
+    out.features.mascot === false &&
+    has('mascot') &&
+    typeof out.mascot === 'string' &&
+    out.mascot !== 'off'
+  ) {
+    const hiddenList = typeof out.hiddenDockTabs === 'string'
+      ? out.hiddenDockTabs.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    if (!hiddenList.includes('mascot')) {
+      out.features.mascot = true;
+    }
+  }
+
   for (const strKey of ['chatFontCustom', 'codeFontCustom', 'uiFontCustom', 'terminalFontCustom']) {
     if (has(strKey)) {
       const maxLen = CONFIG_SCHEMA[strKey].maxLength || 160;

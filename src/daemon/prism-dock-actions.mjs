@@ -553,7 +553,8 @@ async function invokeRepoActionWithFallback(ctx, reqPayload, offlineError) {
 }
 
 async function finalizeConfigPatchResult(env, prevCfg, nextCfg, patchInput, extra = {}) {
-  const hasFeatureTouch = Object.hasOwn(patchInput, 'hiddenDockTabs') || Object.hasOwn(patchInput, 'features');
+  const hasMascotEnablePatch = Object.hasOwn(patchInput, 'mascot') && typeof nextCfg?.mascot === 'string' && nextCfg.mascot !== 'off';
+  const hasFeatureTouch = Object.hasOwn(patchInput, 'hiddenDockTabs') || Object.hasOwn(patchInput, 'features') || hasMascotEnablePatch;
   const outCfg = hasFeatureTouch
     ? await syncFeaturesAndAiAfterConfigWrite(env, nextCfg, {
         preserveExplicitDisabledFeatures: Object.hasOwn(patchInput, 'features') || !Object.hasOwn(patchInput, 'hiddenDockTabs'),
@@ -724,7 +725,20 @@ export async function handleDockActions(action, payload, env) {
       }
       const { patch: validPatch, appliedKeys, rejectedKeys } = filterValidPreferencePatch(patchInput);
       if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
-      const nextCfg = { ...prevCfg, ...reconcileConfigAliases(validPatch) };
+      const reconciledPatch = reconcileConfigAliases(validPatch);
+      const nextCfg = { ...prevCfg, ...reconciledPatch };
+      if (
+        Object.hasOwn(reconciledPatch, 'mascot') &&
+        typeof reconciledPatch.mascot === 'string' &&
+        reconciledPatch.mascot !== 'off' &&
+        reconciledPatch.features?.mascot !== false
+      ) {
+        nextCfg.features = { ...(isObject(prevCfg.features) ? prevCfg.features : {}), ...(isObject(reconciledPatch.features) ? reconciledPatch.features : {}), mascot: true };
+        if (!Object.hasOwn(reconciledPatch, 'hiddenDockTabs')) {
+          const hiddenList = String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter((t) => t && t !== 'mascot');
+          nextCfg.hiddenDockTabs = hiddenList.join(',');
+        }
+      }
       try { writeConfig(env, nextCfg); } catch { return { ok: false, code: 'config_write_failed', config: safeConfig(env.readConfig()) }; }
       return await finalizeConfigPatchResult(env, prevCfg, nextCfg, patchInput, { appliedKeys, rejectedKeys });
     }

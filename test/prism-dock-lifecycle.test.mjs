@@ -393,3 +393,90 @@ test('enabling mascot from fresh-install config flips features.mascot to true, p
   assert.equal(patchRes.config.features.wallpaper, false);
   assert.equal(patchRes.config.features.ai, false);
 });
+
+test('Issue #338 & PR #211: config store strips UTF-8 BOM, self-heals legacy dirty features.mascot, and mascot preset patch flips features.mascot=true', async (t) => {
+  const dir = makeTmpDir('ag-prism-b10-2-mascot-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const { createConfigStore } = require('../src/config/store.cjs');
+  const { createFreshInstallConfig } = require('../src/config/schema.cjs');
+  const { ChannelOrchestrator } = await import('../src/daemon/channel-orchestrator.mjs');
+  const { executePrismDockAction } = await import('../src/daemon/prism-dock-rpc.mjs');
+
+  // 1) PR #211: UTF-8 BOM in config.json must not reset user settings, and beta.5/6 dirty features.mascot=false self-heals when mascot is active & unhidden
+  const dirtyBomCfg = {
+    palette: 'warm',
+    mascot: 'quad',
+    hiddenDockTabs: '',
+    features: { wallpaper: true, mascot: false, ai: true },
+  };
+  const cfgPath = path.join(dir, 'config.json');
+  fs.writeFileSync(cfgPath, '\uFEFF' + JSON.stringify(dirtyBomCfg, null, 2), 'utf8');
+  const store = createConfigStore({ rootDir: dir, configFile: cfgPath });
+  const loaded = store.readConfig();
+  assert.equal(loaded.palette, 'warm', 'UTF-8 BOM must be stripped before JSON.parse');
+  assert.equal(loaded.mascot, 'quad');
+  assert.equal(loaded.features.mascot, true, 'active unhidden mascot must self-heal features.mascot=true');
+
+  // Explicit hidden/off mascot must remain disabled
+  const explicitOffCfg = {
+    mascot: 'crab',
+    hiddenDockTabs: 'mascot',
+    features: { wallpaper: true, mascot: false, ai: true },
+  };
+  fs.writeFileSync(cfgPath, JSON.stringify(explicitOffCfg, null, 2), 'utf8');
+  store.invalidateConfigCache();
+  assert.equal(store.readConfig().features.mascot, false, 'hiddenDockTabs containing mascot must keep features.mascot=false');
+
+  // 2) ChannelOrchestrator.updateConfigBatchWithResult({ mascot: 'quad' }) enables features.mascot and strips 'mascot' from hiddenDockTabs
+  let orchCfg = createFreshInstallConfig();
+  fs.writeFileSync(cfgPath, JSON.stringify(orchCfg, null, 2), 'utf8');
+  const fakeCdp = {
+    readConfig: () => orchCfg,
+    validateConfigEntry: cdp.validateConfigEntry,
+    reconcileConfigAliases: cdp.reconcileConfigAliases,
+    normalizeHiddenDockTabs: cdp.normalizeHiddenDockTabs,
+    invalidateConfigCache: () => {},
+  };
+  const orch = new ChannelOrchestrator({
+    rootDir: dir,
+    getCdp: () => fakeCdp,
+    sessionRegistry: { sessions: new Map() },
+  });
+  const batchRes = orch.updateConfigBatchWithResult({ mascot: 'quad' });
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.config.mascot, 'quad');
+  assert.equal(batchRes.config.features.mascot, true);
+  assert.equal(batchRes.config.features.wallpaper, false);
+  assert.equal(batchRes.config.features.ai, false);
+  assert.equal(batchRes.config.hiddenDockTabs, 'wallpaper,ai');
+
+  // 3) config-patch fallback (without orchestrator) also flips features.mascot=true on explicit mascot preset write
+  let fallbackCfg = createFreshInstallConfig();
+  const patchRes = await executePrismDockAction('config-patch', { patch: { mascot: 'minis' } }, {
+    baseDir: dir,
+    configDir: dir,
+    readConfig: () => fallbackCfg,
+    writeConfig: (c) => { fallbackCfg = c; },
+    broadcastConfigRefresh: async () => {},
+  });
+  assert.equal(patchRes.ok, true);
+  assert.equal(patchRes.config.mascot, 'minis');
+  assert.equal(patchRes.config.features.mascot, true);
+  assert.equal(patchRes.config.features.wallpaper, false);
+  assert.equal(patchRes.config.features.ai, false);
+  assert.equal(patchRes.config.hiddenDockTabs, 'wallpaper,ai');
+
+  // 4) v1 config-reset also resets features.mascot=true
+  let v1Cfg = { ...cdp.DEFAULT_CONFIG, configVersion: 1, mascot: 'off', hiddenDockTabs: '', features: { wallpaper: false, mascot: false, ai: false } };
+  const resetRes = await executePrismDockAction('config-reset', {}, {
+    baseDir: dir,
+    configDir: dir,
+    readConfig: () => v1Cfg,
+    writeConfig: (c) => { v1Cfg = c; },
+    broadcastConfigRefresh: async () => {},
+  });
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.config.mascot, 'crab');
+  assert.equal(resetRes.config.features.mascot, true);
+});
