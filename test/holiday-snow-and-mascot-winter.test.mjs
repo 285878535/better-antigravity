@@ -708,3 +708,59 @@ test('W2: Ch10 mascot channel compiles mascot-winter-decor.js and tears down cle
   assert.equal(typeof sandbox.__agPrismMascotWinterDecor?.buildWinterLayers, 'function');
   assert.equal(typeof sandbox.__agDualMascotRig?.buildClipLayers, 'function');
 });
+
+test('holiday-snow-enhancer invalidates cached overlay rect when layout container resizes and disconnects on destroy', () => {
+  const snowEnh = require(path.join(ROOT, 'src', 'runtime', 'holiday-snow-enhancer.js'));
+  const { doc, html, body, makeNode } = createMiniDom();
+  const sidebarPane = makeNode('div');
+  const sidebarSplit = makeNode('div');
+  sidebarSplit.setAttribute('data-testid', 'sidebar-split');
+  sidebarSplit.appendChild(sidebarPane);
+  const tilingPane = makeNode('div');
+  tilingPane.setAttribute('data-tiling-pane', '1');
+  const shell = makeNode('div');
+  shell.id = 'antigravity.agentSidePanelInputBox';
+  const snowEl = makeNode('div');
+  snowEl.setAttribute('data-testid', 'holiday-snow-overlay');
+  shell.appendChild(snowEl);
+  tilingPane.appendChild(shell);
+  body.appendChild(sidebarSplit);
+  body.appendChild(tilingPane);
+
+  let curLeft = 260, gbrCalls = 0, roDisconnected = 0;
+  const roObserved = new Set();
+  let roCb = null;
+  snowEl.getBoundingClientRect = () => { gbrCalls++; return { left: curLeft, top: 700, width: 420, height: 124 }; };
+  snowEl.closest = (sel) => (sel.includes('data-tiling-pane') ? tilingPane : null);
+  const origQsa = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => (sel.includes('sidebar-split') ? [sidebarPane] : origQsa(sel));
+
+  const win = {
+    document: doc, innerHeight: 1000, devicePixelRatio: 1,
+    performance: { now: () => 5000 },
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    setTimeout: () => 1, clearTimeout() {},
+    addEventListener() {}, removeEventListener() {},
+    ResizeObserver: class {
+      constructor(cb) { roCb = cb; }
+      observe(el) { roObserved.add(el); }
+      unobserve(el) { roObserved.delete(el); }
+      disconnect() { roDisconnected++; roObserved.clear(); }
+    },
+  };
+
+  const ctl = snowEnh.mountHolidaySnowEnhancer({ root: win, doc, getDomBus: () => null });
+  assert.equal(roObserved.has(snowEl) && roObserved.has(sidebarPane) && roObserved.has(tilingPane) && roObserved.has(shell), true);
+  assert.equal(snowEl.getBoundingClientRect().left, 260);
+  assert.equal(snowEl.getBoundingClientRect().left, 260);
+  assert.equal(gbrCalls, 1, 'Cached overlay rect must avoid repeat reads');
+
+  curLeft = 120;
+  roCb([{ target: sidebarPane }]);
+  assert.equal(snowEl.getBoundingClientRect().left, 120, 'Layout container ResizeObserver must bump ep and invalidate cached overlay rect');
+  assert.equal(gbrCalls, 2);
+
+  ctl.destroy();
+  assert.equal(roDisconnected, 1);
+  assert.equal(roObserved.size, 0);
+});
