@@ -5,6 +5,42 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.8] - 2026-12-07
+
+> **Pre-release Beta Train**: This stabilization and architecture-slimming beta release fixes cursor-tracked prism rim translation drift when toggling sidebars in full-window subagent sessions, resolves Prism Dock `language="auto"` locale short-circuiting (`#349`), stops forcibly appending `/v1` to custom AI relay URLs (`#347`), aligns v2.38.0 compact composer snow ridges (`#348`), fixes three Wallpaper Mica / maximized side-panel / Studio Home layout issues (`#350`), integrates `@beihuNF`'s macOS PRs (`#344`, `#346` / `#343`), and delivers major codebase slimming across core runtime, `Ch25`, `conversation-archive`, `Ch13`, and `Ch14`. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
+>
+> **预发布 Beta 班车**：本版本聚焦稳态修 Bug 与架构大瘦身：根治子代理 `full` 窗口开/关侧边栏导致输入框棱镜高光整体错位及同类平移缓存问题，修复 Prism Dock `language="auto"` 被宿主 `<html lang="en">` 短路为全英文（`#349`）、自定义 AI 中转地址强补 `/v1`（`#347`）、`v2.38.0` 紧凑输入框下雪顶脊双层露边（`#348`）与壁纸 Mica/最大化侧栏/首页顶距三项视觉问题（`#350`），合入 `@beihuNF` 两项 macOS 优质 PR（`#344`、`#346` / `#343`），并完成核心运行时、`Ch25`、归档、`Ch13` 与 `Ch14` 五路代码瘦身。`v1.0.8` 维持正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
+>
+> *3D Periodic Table Console attribution: integrated by the same author from [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### English Summary
+
+#### Bug Fixes & Cross-Platform Reliability
+- **Prism Rim & Layout-Translation Cache Invalidation**: Added layout-container `ResizeObserver` invalidation and lightweight active-pointer rect recalibration across `prism-rim-canvas.js`, `crystal-prism-core.js`, `smooth-caret.js`, and `src/runtime/holiday-snow-enhancer.js`, eliminating horizontal prism highlight offsets when toggling sidebars in full-window subagent sessions with centered `max-width` composers.
+- **Prism Dock `language="auto"` & Live Locale Refresh (`#349`)**: Prioritized `data-ag-cs-lang` and `navigator.language` over the host's fixed `<html lang="en">` in `vendor/prism-dock/dock-bridges.js`, and included `language` in `Ch12 homeStudio` config/hash signatures with an `en` fallback under `auto` so switching locales refreshes Home Studio immediately.
+- **Custom AI Relay Base URL Preservation (`#347`)**: Removed forced `/v1` auto-appending when saving bare-domain or custom-path endpoints across `translator-service.mjs`, `llm-profiles-service.mjs`, and `prompt-enhancer`, keeping SSRF/protocol safety checks intact and falling back cleanly on `/models` 404 probes.
+- **v2.38.0 Holiday Snow Ridge & Wallpaper / Studio Home Polish (`#348`, `#350`)**: Calibrated `composer="on"` snow ridge offset from `5.5px` to exact integer `4px` to eliminate top/corner double-edge overshoot; decoupled `.ag-cs-home-panel` from `--ag-wp-mica-input` to prevent stretched crops; hardened `[data-side-panel-maximized] [data-side-panel-body]` backdrop opacity (`0.92–0.96`) and removed AUX transition flicker; and raised Studio Home top clearance to `68px`.
+- **macOS Offline Archive Gate, POSIX Rescue Relaunch & Pinned Dock Geometry (`#343`, PR `#344`, PR `#346`)**: Exempted macOS `sidecar_sdk` plugin helper orphans (including quoted paths and `(Plugin)` variants), added POSIX rescue relaunch after timeout/settle aborts, surfaced `.last-archive-result.json` failure summaries across all 9 locales in Prism Dock, shifted `toggle-aux-sidebar` cleanly when pinned on macOS, and eliminated the `4px` Pin/Unpin vertical jump across all platforms.
+
+#### Architecture Slimming & Governance Alignment
+- **Core Runtime & Channels (`ui-runtime.js`, `Ch13`, `Ch14`, `Ch25`)**: Trimmed `ui-runtime.js` by `11.8 KB` (migrating Host Animated Icons to `animated-icons.js`, snow-caret tracking to `smooth-caret.js`, Ch9 helpers to `settings-ext-beta4.js`, and Ch12-only i18n keys back to `Ch12`), simplified `composer-drafts-store.mjs` (`798 → 544` lines, `Ch25` `-4.3 KB`) onto a single serialized write queue with clean `clearAsync` / `shutdown` drain, unminified `inline-fallback.js` from 19 packed lines into 1,099 readable lines (`-2.0 KB`) while eliminating duplicate compiled `TIER_CSS`, dropped the dead compiled `effort-i18n.js` bundle from `Ch14` (`-7.0 KB`), and fixed Ch14 minified wrapper error spacing.
+- **Archive & Daemon Cleanup**: Split `archive-host-control.mjs` and `archive-workbench-i18n.mjs` out of `conversation-archive.mjs` (`2,909 → 2,081` lines), deduplicated `storage-guard-*` and daemon helpers, and aligned `.github/CONTRIBUTING.md`, `docs/ROADMAP.md`, `.github/ARCHITECTURE.md`, and `AGENTS.md` with the 26-channel registry and 41-anchor version SSOT.
+
+---
+
+### 中文更新摘要
+
+#### 问题修复与跨平台稳定性
+- **子代理 `full` 窗口棱镜平移错位与同类缓存根治**：为 `prism-rim-canvas.js` 新增侧边栏/辅助栏/主内容区容器 `ResizeObserver` 联动失效与活跃指针轻量兜底重校，并同步修补 `crystal-prism-core.js`、`smooth-caret.js` 与 `holiday-snow-enhancer.js`，彻底消除居中限宽输入框仅发生水平平移时棱镜高光整体错位。
+- **Prism Dock 自动语言短路与切换即时热刷新（`#349`）**：修复 `dock-bridges.js` 被宿主固定 `<html lang="en">` 截胡导致 `language="auto"` 始终显示全英文的问题，同步将 `language` 纳入 `Ch12 homeStudio` 变更指纹与哈希并补齐 `auto` 下 `en` 兜底。
+- **自定义 AI 中转地址不强补 `/v1`（`#347`）**：移除思考翻译、统一 AI Profiles 与提示词增强在保存自定义地址时强拼 `/v1` 的逻辑，原样保留用户路径，同时完整保留协议/SSRF 安全防线与 `/models` 404 只读回退。
+- **`v2.38.0` 紧凑输入框下雪顶脊与壁纸/首页三项视觉修复（`#348`、`#350`）**：将 `composer="on"` 下雪顶脊偏移从 `5.5px` 校准为精确整数 `4px` 消除顶角双层露边；解耦首页卡片脱离 `--ag-wp-mica-input` 消除拉伸压扁；解耦最大化右侧栏脱离 AUX Mica 并提升背板不透明度（`0.92–0.96`）防透底去闪烁；Studio Home 顶距提升至 `68px` 防裁切。
+- **macOS 归档豁免、POSIX 超时救援重启与固定侧栏让位（`#343`、收编 PR `#344`、PR `#346`）**：豁免 macOS `sidecar_sdk` 插件孤儿辅助进程（含引号路径与 `(Plugin)` 变体）、补齐 POSIX 超时/静置中止安全救援重启并在 Prism Dock 展示 9 语上次归档失败摘要；修复 macOS 固定 Prism Dock 遮挡右上角辅助栏开关并消除全平台 Pin/Unpin `4px` 垂直跳动。
+
+#### 架构瘦身与治理对齐
+- **核心运行时与紧缺通道减负**：`ui-runtime.js` 净减 `11.8 KB`（余量由 `36 B` 增至 `11.8 KB`）；`Ch25` 草稿存储收敛为单串行写队列与完整停机排空（`798 → 544` 行，通道 `-4.3 KB`）；`inline-fallback.js` 从 19 行压缩长行还原为 1,099 行可读源码且净减 `2.0 KB` 并消除编译期重复 `TIER_CSS`；`Ch14` 移除已裁空调用方的编译死包 `effort-i18n.js` 释放 `7.0 KB`。
+- **归档拆分、死代码清理与文档同步**：从 `conversation-archive.mjs` 拆出 `archive-host-control.mjs` 与 `archive-workbench-i18n.mjs`（`2,909 → 2,081` 行），合并存储守卫与守护重复辅助，并对齐 `.github/CONTRIBUTING.md`、`docs/ROADMAP.md`、`.github/ARCHITECTURE.md` 与 `AGENTS.md`。
+
 ## [1.0.9-beta.7] - 2026-12-07
 
 > **Pre-release Beta Train**: This beta release delivers four root-cause main-thread/IO relief optimizations, revamps the opt-in `Ch18` vertical tabs (`sidePanelVerticalTabs`, factory default `off`) with Chrome-aligned single-toggle UX and semantic collapsed icons, restores right-rail panel icon symmetry (`panel-right` + React icon re-hide fix), hardens offline archival & Quotas refresh, and absorbs 8 community PRs (`#329`, `#330`, `#331`, `#333`, `#336`, `#339`, `#340`, `#341`). `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
