@@ -108,7 +108,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: '__CH__', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`).replace("channel:'__CH__'", "channel: 'effortSlider'");
+  })()`).replace("status:'error',channel:'__CH__'", "status: 'error', channel: 'effortSlider'");
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
