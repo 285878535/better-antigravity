@@ -404,6 +404,44 @@ export function resolveCdpQuitTarget(upd, _testOverrides = null) {
   return { cdpPort, cdpBrowserWsPath };
 }
 
+export function tryClaimArchiveInFlight(upd, archiveDir, reqLang = 'en', _testOverrides = null) {
+  const diskActiveLock =
+    typeof conversationArchive.inspectActiveArchiveTask === 'function'
+      ? conversationArchive.inspectActiveArchiveTask(archiveDir, _testOverrides?.activeLockCheckOpts || _testOverrides || {})
+      : { active: false };
+  if (
+    upd._archiveActionInFlight ||
+    diskActiveLock.active ||
+    (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)
+  ) {
+    return { claimed: false, errorResult: { ok: false, code: 'ARCHIVE_IN_PROGRESS', error: getStorageMessage('archiveInProgress', reqLang) } };
+  }
+  upd._archiveActionInFlight = true;
+  return { claimed: true, errorResult: null };
+}
+
+export function resolveValidatedArchiveBatch(batches, rawInput, { reqLang = 'en', requireNonEmpty = false } = {}) {
+  const list = Array.isArray(batches) ? batches : [];
+  if (requireNonEmpty && list.length === 0) {
+    return { ok: false, batch: null, errorResult: { ok: false, code: 'NO_BATCH', error: getStorageMessage('noArchiveBatch', reqLang), batches: [] } };
+  }
+  const rawBatch =
+    typeof rawInput?.batchName === 'string' && rawInput.batchName.trim()
+      ? rawInput.batchName.trim()
+      : typeof rawInput?.batch === 'string' && rawInput.batch.trim() ? rawInput.batch.trim() : 'latest';
+  let validatedBatch = 'latest';
+  try {
+    validatedBatch = conversationArchive.validateBatchSelector(rawBatch || 'latest');
+  } catch (err) {
+    return { ok: false, batch: null, errorResult: { ok: false, code: 'INVALID_BATCH', error: sanitizeSecretText(err?.message || 'invalid_batch'), batches: list } };
+  }
+  const matched = validatedBatch === 'latest' ? list[0] || null : list.find((b) => b.batchName === validatedBatch) || null;
+  if (!matched) {
+    return { ok: false, batch: null, errorResult: { ok: false, code: 'BATCH_NOT_FOUND', error: 'batch_not_found', batches: list } };
+  }
+  return { ok: true, batch: matched, errorResult: null };
+}
+
 export async function handleStorageAction(upd, action, _testOverrides = null, rawInput = {}) {
   let acquiredArchiveLock = false;
   const reqLang = resolveGuardActionLang(upd, rawInput);
@@ -412,18 +450,10 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       return { ok: false, action, error: 'confirmation_required' };
     }
     const lockCheckArchiveDir = _testOverrides?.archiveDir || conversationArchive.getDefaultArchiveDir();
-    const diskActiveLock =
-      typeof conversationArchive.inspectActiveArchiveTask === 'function'
-        ? conversationArchive.inspectActiveArchiveTask(lockCheckArchiveDir, _testOverrides?.activeLockCheckOpts || _testOverrides || {})
-        : { active: false };
-    if (
-      upd._archiveActionInFlight ||
-      diskActiveLock.active ||
-      (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)
-    ) {
-      return { ok: false, action, code: 'ARCHIVE_IN_PROGRESS', error: getStorageMessage('archiveInProgress', reqLang) };
+    const lockClaim = tryClaimArchiveInFlight(upd, lockCheckArchiveDir, reqLang, _testOverrides);
+    if (!lockClaim.claimed) {
+      return { ...lockClaim.errorResult, action };
     }
-    upd._archiveActionInFlight = true;
     acquiredArchiveLock = true;
   }
   try {
@@ -449,20 +479,15 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
 
     if (action === 'prepare-restore') {
       const batches = (typeof arch.listArchiveBatchesAsync === 'function' ? await arch.listArchiveBatchesAsync(archiveDir) : arch.listArchiveBatches(archiveDir)).slice(0, 12);
-      const rawBatch =
-        typeof rawInput?.batchName === 'string' && rawInput.batchName.trim()
-          ? rawInput.batchName.trim()
-          : typeof rawInput?.batch === 'string' && rawInput.batch.trim() ? rawInput.batch.trim() : 'latest';
-      let validatedBatch = 'latest';
-      try {
-        validatedBatch = arch.validateBatchSelector(rawBatch || 'latest');
-      } catch (err) {
-        return { ok: false, action, code: 'INVALID_BATCH', error: sanitizeSecretText(err?.message || 'invalid_batch'), batches };
+      const batchRes = resolveValidatedArchiveBatch(batches, rawInput, { reqLang, requireNonEmpty: false });
+      if (!batchRes.ok) {
+        return {
+          ...batchRes.errorResult,
+          action,
+          ...(batchRes.errorResult.code === 'BATCH_NOT_FOUND' && labels ? { labels } : {}),
+        };
       }
-      const matched = validatedBatch === 'latest' ? batches[0] || null : batches.find((b) => b.batchName === validatedBatch) || null;
-      if (!matched) {
-        return { ok: false, action, code: 'BATCH_NOT_FOUND', error: 'batch_not_found', batches, ...(labels ? { labels } : {}) };
-      }
+      const matched = batchRes.batch;
       const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
       const helpers = arch.writeHelperScripts({ scriptPath, archiveDir, restoreBatch: matched.batchName, writeArchiveScript: false, writeRestoreScript: true, lang: reqLang });
       const chipText = labels?.restoreReadyTpl ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath) : `${matched.batchName}: ${helpers.restoreScriptPath}`;

@@ -1546,7 +1546,12 @@ test('Windows AV-clean archive runtime: pure Node detached spawn (node.exe & ELE
       /app\.asar/i,
       /(?:fetchTimer|timer)\.unref\s*\(/i,
     ];
-    for (const rel of ['sidecars/daemon/conversation-archive.mjs', 'sidecars/daemon/gomemlimit-service.mjs']) {
+    for (const rel of [
+      'sidecars/daemon/conversation-archive.mjs',
+      'sidecars/daemon/archive-workbench-i18n.mjs',
+      'sidecars/daemon/archive-host-control.mjs',
+      'sidecars/daemon/gomemlimit-service.mjs',
+    ]) {
       const buf = fs.readFileSync(path.join(ROOT, rel));
       assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, `${rel} must have 0 BOM`);
       assert.equal(buf.includes(0x0d), false, `${rel} must have 0 CRLF`);

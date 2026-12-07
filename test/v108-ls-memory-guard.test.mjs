@@ -1105,7 +1105,12 @@ test('Defense 3: optional Go native GOMEMLIMIT enforces strict preset allowlist,
     /app\.asar/i,
     /(?:fetchTimer|timer)\.unref\s*\(/i,
   ];
-  for (const rel of ['sidecars/daemon/gomemlimit-service.mjs', 'sidecars/daemon/conversation-archive.mjs']) {
+  for (const rel of [
+    'sidecars/daemon/gomemlimit-service.mjs',
+    'sidecars/daemon/conversation-archive.mjs',
+    'sidecars/daemon/archive-workbench-i18n.mjs',
+    'sidecars/daemon/archive-host-control.mjs',
+  ]) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const re of forbiddenPatterns) {
       assert.equal(re.test(src), false, `${rel} must contain 0 matches for ${re}`);
