@@ -12,6 +12,7 @@ const PERIODIC_3D_TRUSTED_FILES = Object.freeze({
   'periodic-picker.js': Object.freeze([
     'c4d7b9908f5888c1b794f7d001184936caba4bcbec2091444824b10a9a96a9f3',
     '01d155d024202384da27636ad614b54bd4acb2c493f029ec3e816f246897c06e',
+    '6fa58f7256dada4656de9c7893591625e0ee37f6c2e8b45803cc06a28cf9fe56',
   ]),
 });
 

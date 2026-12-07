@@ -278,6 +278,7 @@
     let scrollGlideRaf = 0, scrollGlideCleanup = null, lastAmbientSyncAt = 0, ambientThrottleTimer = 0;
     let sidebarMoreExpanded = false, sidebarMoreBtn = null;
     const hostStyleIndex = (win?.__agPrismHostStyleIndex || G.__agPrismHostStyleIndex)?.create?.(doc) || null;
+    const middleAutoscroll = (win?.__agPrismMiddleAutoscroll || G.__agPrismMiddleAutoscroll)?.createMiddleAutoscrollController?.({ doc, win, isDestroyed: isDead }) || null;
     const sidebarMotion = (win?.__agPrismSidebarMotion || G.__agPrismSidebarMotion)?.create?.(doc, win, getConfig) || null;
 
     const clrA = (e, k) => { if (ha(e, k)) ra(e, k); };
@@ -1522,6 +1523,7 @@ if (localDestroyed) return;
 localDestroyed = true;
 try { hostStyleIndex?.destroy?.(); } catch {}
 try { sidebarMotion?.destroy?.(); } catch {}
+try { middleAutoscroll?.destroy?.(); } catch {}
 cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
 foldFeedbackTimer = cTO(foldFeedbackTimer);
 deferredThemeTimer = cTO(deferredThemeTimer);

@@ -126,6 +126,8 @@
     const getTop = desc ? () => Number(desc.get.call(vp)) || 0 : () => rawTop;
     const setTop = desc ? (v) => safe(() => desc.set.call(vp, v)) : (v) => { rawTop = Math.max(0, Number(v) || 0); };
 
+    const shieldWin = ctx.win || doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const isMidCruise = () => Boolean(shieldWin?.__agPrismMiddleScrollActive || G?.__agPrismMiddleScrollActive);
     let pinned = getTop(), intentUntil = 0, dy = 0, drag = false, rel = false, sawSt = false, relT = null, topOv = false;
     const t0 = nowFn(), sL = [], ovs = [];
     const shieldTopGet = () => getTop();
@@ -164,7 +166,12 @@
 
     safe(() => {
       if (!hadTop || ownTop?.configurable !== false) {
-        Object.defineProperty(vp, 'scrollTop', { configurable: true, enumerable: Boolean(ownTop?.enumerable), get: shieldTopGet, set: () => {} });
+        Object.defineProperty(vp, 'scrollTop', {
+          configurable: true,
+          enumerable: Boolean(ownTop?.enumerable),
+          get: shieldTopGet,
+          set: (v) => { if (isMidCruise()) { setTop(v); pinned = getTop(); mark(320); } },
+        });
         topOv = true;
       }
     });
@@ -186,9 +193,10 @@
       if (ev?.target?.closest?.('[data-testid="conversation-row-sidebar"]')) { release(); return; }
       const btn = ev?.target?.closest?.('button');
       if (btn && /scroll.?to.?bottom|\u6eda\u52a8\u5230\u5e95\u90e8|\u56de\u5230\u6700\u65b0/i.test(`${ga(btn, 'aria-label') || ''} ${ga(btn, 'data-testid') || ''} ${btn.textContent || ''}`)) { release(); return; }
+      if (ev?.button === 1 && (ev?.target === vp || vp.contains?.(ev?.target))) { dy = 0; drag = true; onUserScrollAt(nowFn()); mark(600); return; }
       if (ev?.target === vp || vp.contains?.(ev?.target)) { drag = true; mark(450); }
     };
-    const onPM = (ev) => { if (drag && (ev?.buttons === undefined || ev.buttons > 0)) mark(350); };
+    const onPM = (ev) => { if (isMidCruise() || (drag && (ev?.buttons === undefined || ev.buttons > 0))) mark(350); };
     const onPU = () => { if (drag) { drag = false; mark(220); } };
     const onPC = () => { drag = false; };
     const onKD = (ev) => {
@@ -199,6 +207,7 @@
     const onSc = () => {
       if (rel || isDestroyed()) return;
       const cur = getTop();
+      if (isMidCruise()) { mark(320); pinned = cur; return; }
       if ((!isIntent() || (dy < 0 && cur - pinned > 260)) && Math.abs(cur - pinned) > 1) { setTop(pinned); return; }
       pinned = cur;
       if (isIntent() && dy > 0 && (Number(vp.scrollHeight) || 0) - (Number(vp.clientHeight) || 0) - cur <= 24) release();

@@ -5767,7 +5767,7 @@
       }
 
       function onDocPointerUp(ev) {
-        if (isDestroyed || currentMode === 'off' || !ev || isReplayingNativeTrigger) return;
+        if (isDestroyed || currentMode === 'off' || !ev || isReplayingNativeTrigger || (ev.button !== undefined && ev.button !== 0)) return;
         if (pendingLongPressReleaseBtn) {
           var lpBtn = pendingLongPressReleaseBtn;
           pendingLongPressReleaseBtn = null;

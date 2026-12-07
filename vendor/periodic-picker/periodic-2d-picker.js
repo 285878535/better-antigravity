@@ -496,7 +496,7 @@
     }
 
     function onUp(ev) {
-      if (dead || curMode === 'off' || !ev || replaying) return;
+      if (dead || curMode === 'off' || !ev || replaying || (ev.button !== undefined && ev.button !== 0)) return;
       if (pendLpBtn) {
         var lp = pendLpBtn; pendLpBtn = null; armSup(lp);
         if (!view || !sy.isIn(view.rootEl, sy.normTarget(ev.target))) sy.stopEv(ev);

@@ -1360,7 +1360,7 @@ snapIndex = finalIndex;
 if (finalIndex !== snap.officialIndex) commitAtIndex(finalIndex, "release");
 _settle(readSeatSnapshot(), finalIndex, mode === "quick", ptrPct);
 }
-var swallowEvent = (ev) => ev?.stopPropagation?.();
+var swallowEvent = (ev) => { if (ev && ev.button === 1) return; ev?.stopPropagation?.(); };
 function onPointerDown(ev) {
 if (ev && _isN(ev.button) && ev.button !== 0) return;
 var snap = readSeatSnapshot();

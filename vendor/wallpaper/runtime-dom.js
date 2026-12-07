@@ -298,7 +298,7 @@
         const bind = (on) => { const fn = on ? win.addEventListener : win.removeEventListener; try { fn?.call(win, 'pointermove', onMove); fn?.call(win, 'pointerup', onUp); fn?.call(win, 'pointercancel', onUp); } catch {} };
         const onUp = () => { if (drag) { drag = false; bind(false); } };
         rt.stopSplitDrag = () => { drag = false; bind(false); };
-        knob.addEventListener('pointerdown', (ev) => { ev.preventDefault?.(); ev.stopPropagation?.(); drag = true; bind(true); });
+        knob.addEventListener('pointerdown', (ev) => { if (ev && ev.button !== undefined && ev.button !== 0) return; ev.preventDefault?.(); ev.stopPropagation?.(); drag = true; bind(true); });
         doc.body.appendChild(cur); rt.splitCurtainEl = cur; syncSplitCss(`${rt.splitPct.toFixed(2)}%`);
       }
       if (rt.rootEl && rt.mediaTag === 'IMG' && rt.mediaEl?.src && !rt.rawMirrorEl) {

@@ -5321,12 +5321,14 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
     };
     const onDocModelPointerCapture = (e) => {
+      if (!e || (e.button !== undefined && e.button !== 0)) return;
       const hit = matchChatRunningModelTrigger(e);
       if (!hit) return;
       // Radix DropdownMenu 在 pointerdown/mousedown 阶段就会打开原生菜单，必须在捕获阶段直接拦截
       stopHostEvt(e);
     };
     const onDocModelTriggerCapture = (e) => {
+      if (!e || (e.button !== undefined && e.button !== 0)) return;
       const hit = matchChatRunningModelTrigger(e);
       if (!hit) return;
       stopHostEvt(e);
