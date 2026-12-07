@@ -56,7 +56,7 @@
       pending.forEach((entry) => { CT(entry.timer); try { entry.resolve({ ok: false, error: reason || 'cancelled' }); } catch {} });
       pending.clear();
     };
-    return { call: call, resolve: resolve, clearPending: clearPending, dispose: () => { disposed = true; clearPending('bridge_disposed'); }, isDisposed: () => disposed };
+    return { call: call, resolve: resolve, clearPending: clearPending, dispose: () => { disposed = true; clearPending('bridge_disposed'); } };
   }
 
   function classifyKeyDown(ev) {
@@ -103,9 +103,10 @@
 
     var destroyed = false, active = false;
     var instances = new Map(), scopeQueues = new Map(), retryTimers = new Set();
-    var globalCleanups = [], mo = null, domBusUnsub = null, routeTimer = 0, unsubHistory = null;
+    var globalCleanups = [], domBusUnsub = null, routeTimer = 0, unsubHistory = null;
     var nextBindGen = 1, routeEpoch = 0, lastRouteUrl = '', cachedDocCid = null, cachedDocNode = null;
     var isEdEmpty = (ed) => isEmptyText(readEditorPlainText(ed));
+    var getMO = () => (win && win.MutationObserver) || G.MutationObserver || null;
     var notEdTarget = (ev, ed) => { var target = ev && ev.target; return Boolean(target && target !== ed && !(ed.contains && ed.contains(target))); };
 
     function getScopeQueue(scopeKey) {
@@ -156,8 +157,9 @@
       bucket.push(() => { try { el.removeEventListener(type, handler, Boolean(capture)); } catch {} });
     }
     function flushCleanups(bucket) { while (bucket.length) { try { bucket.pop()(); } catch {} } }
-    function clearDeleteProbe(inst) { CT(inst.deleteTimer); inst.deleteTimer = 0; inst.pendingDeleteProbe = null; }
-    function clearDebounce(inst) { CT(inst.debounceTimer); inst.debounceTimer = 0; }
+    function clearInstTimer(inst, key) { CT(inst[key]); inst[key] = 0; }
+    function clearDeleteProbe(inst) { clearInstTimer(inst, 'deleteTimer'); inst.pendingDeleteProbe = null; }
+    function clearDebounce(inst) { clearInstTimer(inst, 'debounceTimer'); }
     function hasUserDeleteIntent(inst) {
       return Boolean(inst && (inst.pendingDeleteProbe || (inst.lastUserEditAt > 0 && (nowMs() - inst.lastUserEditAt) <= USER_INTENT_WINDOW_MS)));
     }
@@ -233,7 +235,7 @@
     function flushInstance(inst) {
       if (!inst) return;
       clearDebounce(inst);
-      if (canCommitEmptyDelete(inst)) { clearDeleteProbe(inst); commitDeleteScope(inst, inst.boundScopeKey); return; }
+      if (checkEmptiedNow(inst)) return;
       if (inst.dirty && inst.dirtySnapshot && inst.dirtySnapshot.scopeKey === inst.boundScopeKey) commitSnapshot(inst, inst.dirtySnapshot);
     }
 
@@ -370,17 +372,19 @@
     function unbindInstance(inst, flush) {
       if (!inst) return;
       if (flush) flushInstance(inst);
-      inst.disposed = true; inst.pendingDeleteProbe = null;
-      CT(inst.debounceTimer); CT(inst.submitTimer); CT(inst.deleteTimer);
-      inst.debounceTimer = inst.submitTimer = inst.deleteTimer = 0;
+      inst.disposed = true;
+      clearDeleteProbe(inst);
+      clearDebounce(inst);
+      clearInstTimer(inst, 'submitTimer');
       flushCleanups(inst.cleanups);
       instances.delete(inst.editor);
     }
 
     function checkEmptiedNow(inst) {
-      if (!canCommitEmptyDelete(inst)) return;
+      if (!canCommitEmptyDelete(inst)) return false;
       clearDeleteProbe(inst);
       commitDeleteScope(inst, inst.boundScopeKey);
+      return true;
     }
 
     function mountInstance(rootEl, ed, scopeKey) {
@@ -421,7 +425,7 @@
       track(inst.cleanups, ed, 'blur', () => { flushInstance(inst); });
       [ed, doc].forEach((target) => { track(inst.cleanups, target, 'keydown', onKeyDown, true); });
       track(inst.cleanups, doc, 'submit', onDocSubmit, true);
-      var EdMO = (win && win.MutationObserver) || G.MutationObserver || null;
+      var EdMO = getMO();
       if (isFn(EdMO)) {
         try {
           var edMo = new EdMO(() => { checkEmptiedNow(inst); });
@@ -434,7 +438,6 @@
           var target = ev && ev.target;
           if (target && target.closest && target.closest(SEND_SEL)) onSubmitIntent(inst, ev);
         }, true);
-        track(inst.cleanups, rootEl, 'submit', (ev) => { onSubmitIntent(inst, ev); }, true);
       }
       instances.set(ed, inst);
       loadInstanceDraft(inst);
@@ -548,13 +551,13 @@
           return;
         } catch { domBusUnsub = null; }
       }
-      var MO = (win && win.MutationObserver) || G.MutationObserver || null;
+      var MO = getMO();
       if (!MO) return;
       try {
-        mo = new MO(onDomMut);
-        mo.observe((doc.documentElement || doc.body), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] });
-        domBusUnsub = () => { try { mo && mo.disconnect(); } catch {} mo = null; };
-      } catch { mo = null; }
+        var curMo = new MO(onDomMut);
+        curMo.observe((doc.documentElement || doc.body), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] });
+        domBusUnsub = () => { try { curMo.disconnect(); } catch {} };
+      } catch {}
     }
 
     function retryPendingLoad() {
@@ -579,7 +582,6 @@
       instances.forEach((inst) => { unbindInstance(inst, true); });
       clearRetryTimers(); flushCleanups(globalCleanups);
       if (domBusUnsub) { try { domBusUnsub(); } catch {} domBusUnsub = null; }
-      if (mo) { try { mo.disconnect(); } catch {} mo = null; }
       CT(routeTimer); routeTimer = 0;
       if (unsubHistory) { try { unsubHistory(); } catch {} unsubHistory = null; }
     }
@@ -612,7 +614,6 @@
     };
   }
 
-  createRuntime.mountComposerDrafts = createRuntime;
   G.__agPrismComposerDraftsFactory = createRuntime;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismComposerDraftsFactory = createRuntime;
   if (typeof module === 'object' && module.exports) {
