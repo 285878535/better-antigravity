@@ -123,7 +123,7 @@ test('B10-3: interactive controls & horizontal-only containers are never hijacke
   const ctl = createMiddleAutoscrollController({ doc: h.doc, win: h.win, now: h.getNow });
 
   for (const target of [link, tab, btn, horizOnly]) {
-    const ev = h.emitDoc('mousedown', { button: 1, clientX: 200, clientY: 200, target });
+    const ev = h.emitWin('mousedown', { button: 1, clientX: 200, clientY: 200, target });
     assert.equal(ev.defaultPrevented, false, `middle click on ${target.tagName} must NOT preventDefault`);
     assert.equal(ctl.isActive(), false);
   }
@@ -136,7 +136,7 @@ test('B10-3: hold-and-drag autoscroll scrolls smoothly and exits in 1ms when (bu
   const leaf = h.mkNode('p', { parentElement: scroller });
 
   const ctl = createMiddleAutoscrollController({ doc: h.doc, win: h.win, now: h.getNow });
-  const down = h.emitDoc('mousedown', { button: 1, buttons: 4, clientX: 300, clientY: 300, target: leaf });
+  const down = h.emitWin('mousedown', { button: 1, buttons: 4, clientX: 300, clientY: 300, target: leaf });
   assert.equal(down.defaultPrevented, true);
   assert.equal(ctl.isActive(), true);
   assert.equal(h.win.__agPrismMiddleScrollActive, true);
@@ -169,7 +169,7 @@ test('B10-3: click-release cruise mode scrolls hands-free and exits cleanly on E
   const ctl = createMiddleAutoscrollController({ doc: h.doc, win: h.win, now: h.getNow });
 
   const enterCruise = () => {
-    h.emitDoc('mousedown', { button: 1, buttons: 4, clientX: 400, clientY: 400, target: scroller });
+    h.emitWin('mousedown', { button: 1, buttons: 4, clientX: 400, clientY: 400, target: scroller });
     h.advance(60);
     h.emitWin('mouseup', { button: 1, buttons: 0, clientX: 400, clientY: 400 });
     assert.equal(ctl.isActive(), true);
@@ -189,7 +189,7 @@ test('B10-3: click-release cruise mode scrolls hands-free and exits cleanly on E
   assert.equal(ctl.isActive(), false, 'wheel must exit cruise');
 
   enterCruise();
-  h.emitDoc('mousedown', { button: 0, clientX: 100, clientY: 100, target: scroller });
+  h.emitWin('mousedown', { button: 0, clientX: 100, clientY: 100, target: scroller });
   assert.equal(ctl.isActive(), false, 'left mousedown must exit cruise');
 
   enterCruise();

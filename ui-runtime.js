@@ -994,7 +994,7 @@ const pos = styV(p, 'position', m);
 if (!(pos ? pos === 'absolute' || pos === 'fixed' : /(?:^|\s)(?:absolute|fixed)(?:\s|$)/.test(clsOf(p)))) tgt = p;
 }
 }
-if (!hid && !(chOf(c)?.length === 0 && !(c[K_TC] || '').trim())) visTk = true; else hid = true;
+if (!hid) visTk = true;
 if (seen.has(tgt)) continue;
 const on = ea && !hid && !low;
 if (og && on) pTk?.add(tgt);

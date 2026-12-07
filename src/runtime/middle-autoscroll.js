@@ -281,10 +281,11 @@
       }
     };
 
-    if (doc?.addEventListener) {
+    const entryHost = isFn(win?.addEventListener) ? win : doc;
+    if (entryHost?.addEventListener) {
       try {
-        doc.addEventListener('mousedown', onDocMouseDown, true);
-        doc.addEventListener('auxclick', onDocAuxClick, true);
+        entryHost.addEventListener('mousedown', onDocMouseDown, true);
+        entryHost.addEventListener('auxclick', onDocAuxClick, true);
       } catch {}
     }
 
@@ -292,10 +293,10 @@
       if (destroyed) return;
       destroyed = true;
       stop();
-      if (doc?.removeEventListener) {
+      if (entryHost?.removeEventListener) {
         try {
-          doc.removeEventListener('mousedown', onDocMouseDown, true);
-          doc.removeEventListener('auxclick', onDocAuxClick, true);
+          entryHost.removeEventListener('mousedown', onDocMouseDown, true);
+          entryHost.removeEventListener('auxclick', onDocAuxClick, true);
         } catch {}
       }
     };
