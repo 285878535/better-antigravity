@@ -764,3 +764,33 @@ test('holiday-snow-enhancer invalidates cached overlay rect when layout containe
   assert.equal(roDisconnected, 1);
   assert.equal(roObserved.size, 0);
 });
+
+test('Issue #348: composer="on" holiday snow ridge uses flush integer 4px GPU alignment (no 5.5px corner/top double-edge overshoot)', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
+  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  // Legacy 5.5px downward overshoot exposed the outer .surface-composer-card top border & corners above the snow ridge
+  assert.equal(flat.includes('translateY(5.5px)'), false, 'style.css must remove legacy 5.5px downward overshoot on snow canvas & ridge hit');
+
+  // Exact integer 4px GPU offset lands y_canvas=96 ([96,97] at top:-101px) flush at [-1px,0px] right atop the [0,1px] card top edge
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateY(4px) translateZ(0)!important}'),
+    'composer="on" snow canvas must use exact integer translateY(4px) translateZ(0)'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-snow-ridge-hit"]{transform:translateY(4px)!important}'),
+    'composer="on" snow ridge hit target must stay synchronized at translateY(4px)'
+  );
+  // composer="off" keeps native Onyx outer-frame alignment with zero translateY
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateZ(0)}'),
+    'composer="off" snow canvas must keep translateZ(0) without translateY'
+  );
+  // All three corner styles (sharp/balanced/soft) & dark/light frost clipping stay intact
+  assert.ok(flat.includes('[data-ag-cs-corners="sharp"]') && flat.includes('--ag-cs-r-lg:6px'));
+  assert.ok(flat.includes('[data-ag-cs-corners="balanced"]') && flat.includes('--ag-cs-r-lg:10px'));
+  assert.ok(flat.includes('[data-ag-cs-corners="soft"]') && flat.includes('--ag-cs-r-lg:14px'));
+  assert.ok(flat.includes('html[data-ag-cs-style][data-ag-cs-theme="light"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:1!important;filter:contrast(1.12) saturate(1.1)}'));
+});

@@ -1011,8 +1011,8 @@ test('2.38.0 holiday snow/frost seamless composer alignment, official model-sele
   assert.equal(css.includes(':has('), false, 'style.css must contain 0 :has(');
   assert.ok(
     flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]{top:var(--ag-cs-snow-top,0px)!important}') &&
-      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateY(5.5px) translateZ(0)!important}') &&
-      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-snow-ridge-hit"]{transform:translateY(5.5px)!important}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateY(4px) translateZ(0)!important}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-snow-ridge-hit"]{transform:translateY(4px)!important}') &&
       flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-frost-dismiss-button"]{top:-30px!important;left:8px!important;right:auto!important;') &&
       flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox[data-ag-cs-snow-off="1"] [data-testid="holiday-snow-overlay"] [data-testid="holiday-frost-dismiss-button"]{top:-72px!important}') &&
       flat.includes('.ag-cs-snow-shed-cv{position:absolute!important;left:0!important;top:var(--ag-cs-snow-top,0px)!important;'),
