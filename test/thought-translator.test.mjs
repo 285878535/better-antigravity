@@ -289,7 +289,8 @@ test('Open-source defaults use neutral engineering prompts, enforce HTTP(S) URL 
     assert.ok(prompt.length > 30, `Preset ${presetName} should be non-empty`);
     assert.ok(prompt.includes('软件工程'), `Preset ${presetName} should be technical engineering focused`);
   }
-  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com'), 'https://api.example.com/v1');
+  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com'), 'https://api.example.com');
+  assert.equal(normalizeOpenAiBaseUrl('https://api.example.com/api/v3/'), 'https://api.example.com/api/v3');
   assert.equal(
     normalizeOpenAiBaseUrl('https://user:secret@api.example.com/v1/chat/completions/?foo=1#bar'),
     'https://api.example.com/v1'
@@ -370,7 +371,7 @@ test('Multi-profile CRUD and key masking never expose raw API keys in sanitized 
     assert.equal(updated.profiles.length, 2);
     assert.equal(updated.profiles[0].hasApiKey, true);
     assert.equal(updated.profiles[1].hasApiKey, true);
-    assert.equal(updated.profiles[1].baseUrl, 'https://backup.example.org/v1');
+    assert.equal(updated.profiles[1].baseUrl, 'https://backup.example.org');
     assert.equal(JSON.stringify(updated).includes(mockKey2), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -5509,4 +5510,67 @@ test('normalizeAiProtocol handles trailing DNS root dot and blocks substring hos
   assert.equal(normalizeAiProtocol('', 'https://generativelanguage.googleapis.com./v1beta'), 'gemini');
   assert.equal(normalizeAiProtocol('', 'https://generativelanguage.googleapis.com./v1beta/openai'), 'openai-compat');
   assert.equal(normalizeAiProtocol('', 'https://evil.example/?x=api.anthropic.com'), 'openai-compat');
+});
+
+test('Issue #347: custom relay baseUrl preserves bare origin and custom routes without forced /v1 while supporting bare-origin 404 fallback on fetchModels', async (t) => {
+  const tmpDir = mkRealTempDir('prism-thought-347-');
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const seen = [];
+  const svc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    fetchImpl: async (url) => {
+      seen.push(url);
+      if (url === 'https://relay.example.com/models') return new Response('Not Found', { status: 404 });
+      if (url === 'https://relay.example.com/v1/models') {
+        return new Response(JSON.stringify({ data: [{ id: 'relay-model' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://relay.example.com/api/v3/models') {
+        return new Response(JSON.stringify({ data: [{ id: 'custom-v3-model' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://relay.example.com/api/v3/chat/completions') {
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://anth.relay.example/api/v3/messages') {
+        return new Response(JSON.stringify({ content: [{ type: 'text', text: 'OK' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    },
+  });
+
+  // 1) Bare origin & custom subpath saved verbatim (no forced /v1)
+  const saved = svc.saveConfig({
+    activeProfileId: 'bare',
+    profiles: [
+      { id: 'bare', name: 'Bare Relay', baseUrl: 'https://relay.example.com/', apiKey: 'sk-relay-111', model: 'relay-model' },
+      { id: 'v3', name: 'Custom V3', baseUrl: 'https://relay.example.com/api/v3/', apiKey: 'sk-relay-222', model: 'custom-v3-model' },
+      { id: 'anth-v3', name: 'Anthropic V3', protocol: 'anthropic', baseUrl: 'https://anth.relay.example/api/v3/', apiKey: 'sk-ant-333', model: 'claude-3-7-sonnet' },
+    ],
+  });
+  assert.equal(saved.profiles[0].baseUrl, 'https://relay.example.com');
+  assert.equal(saved.profiles[1].baseUrl, 'https://relay.example.com/api/v3');
+  assert.equal(saved.profiles[2].baseUrl, 'https://anth.relay.example/api/v3');
+
+  // 2) Custom /api/v3 requests use /api/v3/models and /api/v3/chat/completions (never /v1)
+  const v3Models = await svc.fetchModels({ profileId: 'v3' });
+  assert.equal(v3Models.ok, true);
+  assert.deepEqual(v3Models.models, ['custom-v3-model']);
+  const v3Chat = await svc.testConnection({ profileId: 'v3' });
+  assert.equal(v3Chat.ok, true);
+
+  // 3) Custom Anthropic /api/v3 uses /api/v3/messages (never /api/v3/v1/messages)
+  const anthChat = await svc.testConnection({ profileId: 'anth-v3' });
+  assert.equal(anthChat.ok, true);
+
+  // 4) Bare-origin fetchModels tries /models first, falls back once to /v1/models on 404, and NEVER mutates saved baseUrl
+  const bareModels = await svc.fetchModels({ profileId: 'bare' });
+  assert.equal(bareModels.ok, true);
+  assert.deepEqual(bareModels.models, ['relay-model']);
+  assert.equal(svc.loadStore().profiles[0].baseUrl, 'https://relay.example.com');
+  assert.deepEqual(seen, [
+    'https://relay.example.com/api/v3/models',
+    'https://relay.example.com/api/v3/chat/completions',
+    'https://anth.relay.example/api/v3/messages',
+    'https://relay.example.com/models',
+    'https://relay.example.com/v1/models',
+  ]);
 });

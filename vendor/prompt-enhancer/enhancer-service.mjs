@@ -264,7 +264,17 @@ export class PromptEnhancerService {
 
   async _probeModels(r) {
     const probe = buildModelsReq(r.profile);
-    return { probe, res: await this._sendOutbound(probe.url, { method: 'GET', headers: probe.headers }, r.profile, { secrets: r.secrets, timeoutMs: r.profile.timeoutMs }) };
+    let res = await this._sendOutbound(probe.url, { method: 'GET', headers: probe.headers }, r.profile, { secrets: r.secrets, timeoutMs: r.profile.timeoutMs });
+    if (res.status === 404 && probe.protocol === 'openai-compat' && !/\/models$/i.test(r.profile.baseUrl)) {
+      let bare = false;
+      const b = normUrl(r.profile.baseUrl);
+      try { bare = new URL(b).pathname.replace(/\/+$/, '') === ''; } catch {}
+      if (bare) {
+        const fbRes = await this._sendOutbound(`${b}/v1/models`, { method: 'GET', headers: probe.headers }, r.profile, { secrets: r.secrets, timeoutMs: r.profile.timeoutMs }).catch(() => null);
+        if (fbRes?.ok) res = fbRes;
+      }
+    }
+    return { probe, res };
   }
 
   async fetchModels(payload = {}) {

@@ -305,8 +305,8 @@ export function detectOutputIssue(original, enhanced, meta = {}) {
 
 export function buildModelsReq(p) {
   const b = normUrl(p.baseUrl), proto = inferProto(p.protocol, b), h = { Accept: 'application/json' };
-  if (proto === 'gemini') { if (p.apiKey) h['x-goog-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v1(?:beta)?$/i.test(b) ? `${b}/models` : `${b}/v1beta/models` }; }
-  if (proto === 'anthropic') { h['anthropic-version'] = '2023-06-01'; if (p.apiKey) h['x-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v1$/i.test(b) ? `${b}/models` : `${b}/v1/models` }; }
+  if (proto === 'gemini') { if (p.apiKey) h['x-goog-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v\d+(?:alpha|beta)?$/i.test(b) ? `${b}/models` : `${b}/v1beta/models` }; }
+  if (proto === 'anthropic') { h['anthropic-version'] = '2023-06-01'; if (p.apiKey) h['x-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v\d+(?:alpha|beta)?$/i.test(b) ? `${b}/models` : `${b}/v1/models` }; }
   if (p.apiKey) h.Authorization = `Bearer ${p.apiKey}`;
   return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : `${b}/models` };
 }
@@ -316,12 +316,12 @@ export function buildChatReq({ baseUrl, apiKey = '', protocol = 'openai-compat',
   const msgs = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m.content === 'string' && m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
   if (proto === 'anthropic') {
     h['anthropic-version'] = '2023-06-01'; if (apiKey) h['x-api-key'] = apiKey;
-    return { protocol: proto, headers: h, url: /\/messages$/i.test(b) ? b : /\/v1$/i.test(b) ? `${b}/messages` : `${b}/v1/messages`, body: { model, max_tokens: maxTokens || 2048, ...(systemPrompt && { system: systemPrompt }), messages: msgs, stream: false, ...(!reason && temperature !== undefined && { temperature }), ...(!reason && topP !== undefined && { top_p: topP }) } };
+    return { protocol: proto, headers: h, url: /\/messages$/i.test(b) ? b : /\/v\d+(?:alpha|beta)?$/i.test(b) ? `${b}/messages` : `${b}/v1/messages`, body: { model, max_tokens: maxTokens || 2048, ...(systemPrompt && { system: systemPrompt }), messages: msgs, stream: false, ...(!reason && temperature !== undefined && { temperature }), ...(!reason && topP !== undefined && { top_p: topP }) } };
   }
   if (proto === 'gemini') {
     if (apiKey) h['x-goog-api-key'] = apiKey;
     const gc = { ...(maxTokens !== undefined && { maxOutputTokens: maxTokens }), ...(!reason && temperature !== undefined && { temperature }), ...(!reason && topP !== undefined && { topP }) };
-    const gemId = String(model || '').trim().replace(/^models\//i, ''); return { protocol: proto, headers: h, url: /\/models\/[^/]+:generateContent$/i.test(b) ? b : `${/\/v1(?:beta)?$/i.test(b) ? b : `${b}/v1beta`}/models/${encodeURIComponent(gemId)}:generateContent`, body: { ...(systemPrompt && { systemInstruction: { parts: [{ text: systemPrompt }] } }), contents: msgs.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), ...(Object.keys(gc).length && { generationConfig: gc }) } };
+    const gemId = String(model || '').trim().replace(/^models\//i, ''); return { protocol: proto, headers: h, url: /\/models\/[^/]+:generateContent$/i.test(b) ? b : `${/\/v\d+(?:alpha|beta)?$/i.test(b) ? b : `${b}/v1beta`}/models/${encodeURIComponent(gemId)}:generateContent`, body: { ...(systemPrompt && { systemInstruction: { parts: [{ text: systemPrompt }] } }), contents: msgs.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), ...(Object.keys(gc).length && { generationConfig: gc }) } };
   }
   if (apiKey) h.Authorization = `Bearer ${apiKey}`;
   const body = { model, stream: false, messages: systemPrompt ? [{ role: 'system', content: systemPrompt }, ...msgs] : msgs };

@@ -308,7 +308,6 @@ export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
     let pathname = stripTrailingSlashes(parsed.pathname);
     pathname = stripTrailingSlashes(pathname.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, ''));
     if (proto === 'anthropic') pathname = stripTrailingSlashes(pathname.replace(/\/messages$/i, ''));
-    if (!pathname && proto !== 'gemini' && proto !== 'anthropic') pathname = '/v1';
     return { ok: true, url: `${parsed.origin}${pathname}`, isDefault: false, insecureHttp };
   } catch {
     return { ok: false, reason: 'invalid-url', error: 'Invalid Base URL format' };
@@ -1748,12 +1747,12 @@ export class ThoughtTranslatorService {
     if (p === 'anthropic') {
       h['anthropic-version'] = '2023-06-01';
       if (apiKey) h['x-api-key'] = apiKey;
-      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v1$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
+      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v\d+(?:alpha|beta)?$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
       return { url, headers: h, protocol: p };
     }
     if (p === 'gemini') {
       if (apiKey) h['x-goog-api-key'] = apiKey;
-      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v1(?:beta)?$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1beta/models`;
+      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v\d+(?:alpha|beta)?$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1beta/models`;
       return { url, headers: h, protocol: p };
     }
     if (apiKey) h.Authorization = `Bearer ${apiKey}`;
@@ -1774,13 +1773,13 @@ export class ThoughtTranslatorService {
     if (p === 'anthropic') {
       headers['anthropic-version'] = '2023-06-01';
       if (apiKey) headers['x-api-key'] = apiKey;
-      const url = /\/messages$/i.test(baseUrl) ? baseUrl : /\/v1$/i.test(baseUrl) ? `${baseUrl}/messages` : `${baseUrl}/v1/messages`;
+      const url = /\/messages$/i.test(baseUrl) ? baseUrl : /\/v\d+(?:alpha|beta)?$/i.test(baseUrl) ? `${baseUrl}/messages` : `${baseUrl}/v1/messages`;
       const body = { model, max_tokens: maxTokens || 4096, ...(system ? { system } : {}), messages: nonSys, ...(temperature !== undefined ? { temperature } : {}), stream: Boolean(stream) };
       return { url, headers, body, protocol: p };
     }
     if (p === 'gemini') {
       if (apiKey) headers['x-goog-api-key'] = apiKey;
-      const basePrefix = /\/v1(?:beta)?$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
+      const basePrefix = /\/v\d+(?:alpha|beta)?$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
       const url = `${basePrefix}/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
       const gc = { ...(temperature !== undefined ? { temperature } : {}), ...(maxTokens !== undefined ? { maxOutputTokens: maxTokens } : {}) };
       const body = {
@@ -1793,7 +1792,7 @@ export class ThoughtTranslatorService {
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const body = { model, stream: Boolean(stream), ...chatSamplingParams(model, temperature, maxTokens), messages };
     if (extraBody) Object.assign(body, extraBody);
-    return { url: `${baseUrl}/chat/completions`, headers, body, protocol: p };
+    return { url: /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`, headers, body, protocol: p };
   }
 
   _extractProtoReplyText(data, protocol = 'openai-compat') {
@@ -1943,9 +1942,20 @@ export class ThoughtTranslatorService {
     const t0 = Date.now();
     const reqTimeout = createManagedTimeoutSignal(12000);
     try {
-      const res = await this._request(req.url, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy, { allowInsecureHttp });
-      const latencyMs = Date.now() - t0;
-      const text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
+      let res = await this._request(req.url, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy, { allowInsecureHttp });
+      let latencyMs = Date.now() - t0;
+      let text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
+      const isBareOpenAi = protocol === 'openai-compat' && !/\/models$/i.test(baseUrl) && (() => {
+        try { return new URL(baseUrl).pathname.replace(/\/+$/, '') === ''; } catch { return false; }
+      })();
+      if (res.status === 404 && isBareOpenAi) {
+        const fbRes = await this._request(`${baseUrl}/v1/models`, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy, { allowInsecureHttp }).catch(() => null);
+        if (fbRes) {
+          const fbText = await this._readResponseTextBounded(fbRes, 4 * 1024 * 1024).catch(() => '');
+          latencyMs = Date.now() - t0;
+          if (fbRes.ok) { res = fbRes; text = fbText; }
+        }
+      }
       if (!res.ok) return { ok: false, status: res.status, latencyMs, error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 220), apiKey)}` };
       let body;
       try { body = JSON.parse(text); } catch { return { ok: false, status: res.status, latencyMs, error: 'Invalid JSON from /models endpoint' }; }
