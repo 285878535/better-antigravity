@@ -244,10 +244,10 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     mountGlobal: '__agPrismSettingsPanel', probeKey: 'hasSettingsPanel',
     probeExtraKeys: ['needsSettingsChannel'], budgetBytes: 500 * 1024,
     probeLines: [
-      'hasSettingsPanel: Boolean((window.__agPrismSettingsPanel || globalThis.__agPrismSettingsPanel) && window.__agCsLocales && window.__agCsLocales.__isFullLocales)',
+      "hasSettingsPanel: Boolean((window.__agPrismSettingsPanel || globalThis.__agPrismSettingsPanel) && window.__agCsLocales && window.__agCsLocales.__isFullLocales && typeof (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.isSettingButtonMatch === 'function')",
       "hasSettingsDialog: Boolean(document.querySelector('[role=\"dialog\"]') || document.getElementById('ag-cs-settings-sec'))",
       "settingsCodeHash: String((window.__agPrismSettingsPanel || globalThis.__agPrismSettingsPanel)?.__prismCodeHash || '')",
-      "needsSettingsChannel: Boolean((document.querySelector('[role=\"dialog\"]') || document.getElementById('ag-cs-settings-sec')) && (!window.__agPrismSettingsPanel || !(window.__agCsLocales && window.__agCsLocales.__isFullLocales)))",
+      "needsSettingsChannel: Boolean((document.querySelector('[role=\"dialog\"]') || document.getElementById('ag-cs-settings-sec')) && (!window.__agPrismSettingsPanel || !(window.__agCsLocales && window.__agCsLocales.__isFullLocales) || typeof (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.isSettingButtonMatch !== 'function'))",
     ],
     fieldOverrides: {
       scriptField: '', mountedField: 'settingsChannelDelivered', sigField: '', scriptSigField: '',
@@ -299,7 +299,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'homeStudio', channelNumber: 12, order: 120, tier: 'studio',
-    label: 'Home Studio Dashboard', configKeys: ['homeLayout'], files: ['usage-core.js', 'src/runtime/home-studio-storage.js', 'src/runtime/home-studio-expand.js', 'home-studio-panel.js'],
+    label: 'Home Studio Dashboard', configKeys: ['homeLayout', 'language'], files: ['usage-core.js', 'src/runtime/home-studio-storage.js', 'src/runtime/home-studio-expand.js', 'home-studio-panel.js'],
     mountGlobal: '__agPrismHomeStudioPanel', probeExtraKeys: ['needsHomeStudioChannel'],
     respectSkippedByLiveCfg: true, budgetBytes: 72 * 1024,
     probeLines: [
@@ -312,7 +312,11 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       cdpRemoveConst: 'HOME_STUDIO_REMOVE_EXPRESSION',
     },
     defaultShouldEnable: (cfg) => (cfg?.homeLayout || cfg?.homeMode || 'studio') === 'studio',
-    cfgSig: (cfg) => ((cfg?.homeLayout || cfg?.homeMode || 'studio') === 'studio' ? 'studio' : 'off'),
+    cfgSig: (cfg) => {
+      if ((cfg?.homeLayout || cfg?.homeMode || 'studio') !== 'studio') return 'off';
+      const lang = resolveChannelLocaleSig({ language: cfg?.language || cfg?.lang });
+      return `studio:${lang || 'auto'}`;
+    },
   }),
   defineSpec({
     id: 'telemetry', channelNumber: 13, order: 130, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,

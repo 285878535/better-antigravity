@@ -2713,6 +2713,41 @@ test('Issue #343: macOS sidecar_sdk helpers are exempted into ignoredSidecars wh
     assert.equal(res.running, true, `${label} must remain a blocker even when sidecar_sdk helpers exist`);
     assert.equal(res.blockers.length, 1);
   }
+
+  // PR #346 edge cases: quoted paths & Helper (<variant>) e.g. Antigravity Helper (Plugin)
+  const quotedPluginSidecar = '"/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Plugin).app/Contents/MacOS/Antigravity Helper (Plugin)" --import=file:///Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.mjs';
+  const singleQuotedSidecar = "'/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper' --import='file:///Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js' compose-preview";
+  const quotedMainApp = '"/Applications/Antigravity.app/Contents/MacOS/Antigravity" --remote-debugging-port=0';
+  const spoofedMainApp = '"/Applications/Antigravity.app/Contents/MacOS/Antigravity" --user-data-dir="/tmp/Antigravity Helper.app/Contents/MacOS/Antigravity Helper" --import=file:///Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js';
+  const quotedRenderer = '"/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Plugin).app/Contents/MacOS/Antigravity Helper (Plugin)" --type="renderer" --import=file:///Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js';
+  const plainPluginHelper = '"/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Plugin).app/Contents/MacOS/Antigravity Helper (Plugin)" --some-arg';
+  const quotedLs = '"/Applications/Antigravity.app/Contents/Resources/app/extensions/antigravity/bin/language_server_macos_arm" --import=file:///Users/test/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js';
+
+  assert.equal(isPosixPluginSidecarCommandLine(quotedPluginSidecar), true);
+  assert.equal(isPosixPluginSidecarCommandLine(singleQuotedSidecar), true);
+  assert.equal(isPosixPluginSidecarCommandLine(quotedMainApp), false);
+  assert.equal(isPosixPluginSidecarCommandLine(spoofedMainApp), false);
+  assert.equal(isPosixPluginSidecarCommandLine(quotedRenderer), false);
+  assert.equal(isPosixPluginSidecarCommandLine(plainPluginHelper), false);
+  assert.equal(isPosixPluginSidecarCommandLine(quotedLs), false);
+
+  const psQuotedOnly = `91001 ${quotedPluginSidecar}\n91002 ${singleQuotedSidecar}\n`;
+  const resQuoted = inspectLanguageServerProcesses({ platform: 'darwin', exec: () => psQuotedOnly });
+  assert.equal(resQuoted.running, false);
+  assert.deepEqual(resQuoted.blockers, []);
+  assert.equal(resQuoted.ignoredSidecars.length, 2);
+
+  for (const [label, line] of [
+    ['quotedMainApp', `92001 ${quotedMainApp}`],
+    ['spoofedMainApp', `92002 ${spoofedMainApp}`],
+    ['quotedRenderer', `92003 ${quotedRenderer}`],
+    ['plainPluginHelper', `92004 ${plainPluginHelper}`],
+    ['quotedLs', `92005 ${quotedLs}`],
+  ]) {
+    const res = inspectLanguageServerProcesses({ platform: 'darwin', exec: () => `${psQuotedOnly}${line}\n` });
+    assert.equal(res.running, true, `${label} must remain blocked`);
+    assert.equal(res.blockers.length, 1);
+  }
 });
 
 test('Issue #343: macOS HOST_EXIT_TIMEOUT and HOST_RESTARTED_DURING_SETTLE rescue-relaunch desktop host when main app is absent', async () => {

@@ -2156,3 +2156,82 @@ test('29. P1-4 regression: in-place same-URL [data-cascade-id] DOM mutation inva
   assert.equal(upserts.some((c) => c.payload?.scopeKey === 'c:conv-b'), false);
   rt.destroy();
 });
+
+test('30. B8-4 regression: clearAsync drains before shutdown disposes, and shutdown/runFlushLoop leave 0 lingering debounce timers', async (t) => {
+  const dir = makeTmpDir('prism-drafts-b8-4-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, DRAFTS_STORE_FILENAME);
+
+  // 1) clearAsync + concurrent shutdown must drain clearAsync completely before setting _disposed
+  const seed = new ComposerDraftsStore({ filePath: file });
+  seed.upsert('c:old', 'stale-entry-must-clear', 100);
+  const store1 = new ComposerDraftsStore({ filePath: file, debounceMs: 500 });
+  t.after(() => store1.dispose({ flush: false }));
+  let commitEntered, releaseClearCommit;
+  const enteredP = new Promise((r) => { commitEntered = r; });
+  const origCommit1 = store1._commitAsync.bind(store1);
+  store1._commitAsync = async (...args) => {
+    commitEntered();
+    await new Promise((r) => { releaseClearCommit = r; });
+    return origCommit1(...args);
+  };
+
+  const clearP = store1.clearAsync();
+  await enteredP;
+  const shutP = store1.shutdown();
+  await flushMicrotasks();
+  assert.equal(store1._disposed, false, 'shutdown must wait for in-flight clearAsync before disposing');
+  releaseClearCommit();
+  const [clearRes, shutRes] = await Promise.all([clearP, shutP]);
+  assert.deepEqual(clearRes, { ok: true, count: 0 });
+  assert.equal(shutRes.ok, true);
+  assert.equal(store1._disposed, true);
+  assert.equal(store1._flushTimer, null);
+  assert.equal(new ComposerDraftsStore({ filePath: file }).load('c:old').found, false, 'cleared draft must be erased on disk');
+
+  // 2) Concurrent upsert + waitForPersist during _runFlushLoop must clear _flushTimer before exit
+  const file2 = path.join(dir, 'timer-drain.json');
+  const store2 = new ComposerDraftsStore({ filePath: file2, debounceMs: 350 });
+  t.after(() => store2.dispose({ flush: false }));
+  let iter1Entered, releaseIter1;
+  const iter1Gate = new Promise((r) => { iter1Entered = r; });
+  const origCommit2 = store2._commitAsync.bind(store2);
+  let callIdx = 0;
+  store2._commitAsync = async (...args) => {
+    callIdx += 1;
+    if (callIdx === 1) {
+      iter1Entered();
+      await new Promise((r) => { releaseIter1 = r; });
+    }
+    return origCommit2(...args);
+  };
+  await store2.upsertAsync('c:first', 'v1', 100, 1, 'cliA');
+  const flushP = store2.flush();
+  await iter1Gate;
+
+  await store2.upsertAsync('c:second', 'v2', 200, 1, 'cliA');
+  assert.ok(store2._flushTimer, 'concurrent upsert armed debounce timer during active flush');
+  const waitP = store2.waitForPersist();
+  releaseIter1();
+  await Promise.all([flushP, waitP]);
+  assert.equal(store2._flushTimer, null, '_runFlushLoop exit must clear any 350ms debounce timer armed concurrently');
+  assert.equal(new ComposerDraftsStore({ filePath: file2 }).load('c:second').text, 'v2');
+
+  // 3) In-flight upsert finishing while shutdown() is waiting must NOT arm _flushTimer
+  const store3 = new ComposerDraftsStore({ filePath: file2, debounceMs: 350 });
+  t.after(() => store3.dispose({ flush: false }));
+  let releaseLoad3;
+  const origEnsure3 = store3._ensureLoadedAsync.bind(store3);
+  store3._ensureLoadedAsync = () => new Promise((r) => { releaseLoad3 = () => r(origEnsure3()); });
+  const up3 = store3.upsertAsync('c:third', 'v3', 300, 1, 'cliB');
+  await flushMicrotasks();
+  const shut3 = store3.shutdown();
+  releaseLoad3();
+  const [up3Res, shut3Res] = await Promise.all([up3, shut3]);
+  assert.equal(up3Res.ok, true);
+  assert.equal(shut3Res.ok, true);
+  assert.equal(store3._flushTimer, null, 'shutdown must leave 0 armed _flushTimer');
+  assert.equal((await store3.waitForPersist()).ok, false, 'disposed waitForPersist must not re-arm timer or resurrect');
+  assert.equal(store3._flushTimer, null);
+  assert.equal(new ComposerDraftsStore({ filePath: file2 }).load('c:third').text, 'v3');
+});

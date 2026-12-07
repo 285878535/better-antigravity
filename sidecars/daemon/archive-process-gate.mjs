@@ -11,19 +11,19 @@ export const WIN_HOST_PROCESS_RE = /^(?:language_server[^"]*|antigravity|agy)\.e
 export const WIN_LS_ONLY_PROCESS_RE = /^language_server[^"]*\.exe$/i;
 export const WIN_AGY_ONLY_PROCESS_RE = /^agy\.exe$/i;
 export const WIN_ANTIGRAVITY_EXE_RE = /^antigravity\.exe$/i;
-export const POSIX_LS_RE = /(?:^|\/)language_server(?:[^\s/]*)?(?:\s|$)/i;
-export const POSIX_ANTIGRAVITY_APP_RE = /(?:^|\/)Antigravity(?:\s+Helper(?:\s+\([^)]+\))?)?\.app\/Contents\/MacOS\//i;
-export const POSIX_DESKTOP_MAIN_APP_RE = /(?:^|\/)Antigravity\.app\/Contents\/MacOS\/Antigravity(?:\s|$)/i;
+export const POSIX_LS_RE = /(?:^|[/"'])language_server(?:[^\s/]*)?(?:\s|$)/i;
+export const POSIX_ANTIGRAVITY_APP_RE = /(?:^|[/"'])Antigravity(?:\s+Helper(?:\s+\([^)]+\))?)?\.app\/Contents\/MacOS\//i;
+export const POSIX_DESKTOP_MAIN_APP_RE = /(?:^|[/"'])Antigravity\.app\/Contents\/MacOS\/Antigravity["']?(?:\s|$)/i;
 export const POSIX_HOST_ARGV0_RE = /^(?:["']?)(?:\S*\/)?(?:antigravity(?:\.appimage)?|agy)(?:["']?)(?:\s|$)/i;
 export const POSIX_ELECTRON_APP_RE = /(?:^|\/)antigravity\/resources\/app/i;
 export const POSIX_SELF_SCRIPT_RE = /(?:^|[\/\s"'])(?:conversation-archive\.mjs|archive-(?:subagents|old-main)\.(?:sh|command)|restore-(?:latest-archive|batch-[0-9T-]+(?:-[a-f0-9]{8})?)\.(?:sh|command))(?:["'\s]|$)/i;
 
-const POSIX_HELPER_APP_RE = /(?:^|\/)Antigravity\s+Helper\.app\/Contents\/MacOS\/Antigravity\s+Helper(?:\s|$)/i;
-const POSIX_ELECTRON_SUBPROCESS_FLAG_RE = /(?:^|\s)--type=(?:renderer|gpu-process|utility|zygote|crashpad-handler|broker)(?:\s|$)/i;
+const POSIX_HELPER_APP_RE = /(?:^|[/"'])Antigravity\s+Helper(\s+\([^)]+\))?\.app\/Contents\/MacOS\/Antigravity\s+Helper\1["']?(?:\s|$)/i;
+const POSIX_ELECTRON_SUBPROCESS_FLAG_RE = /(?:^|\s)--type=(?:["']?)(?:renderer|gpu-process|utility|zygote|crashpad-handler|broker)(?:["']?)(?:\s|$)/i;
 const POSIX_SIDECAR_SDK_RE = /(?:^|\s)--import=(?:["']?)(?:file:\/\/)?[^\s"']*\/node_modules\/sidecar_sdk\/register_loader\.js(?:["']?)(?:\s|$)/i;
 export const isPosixPluginSidecarCommandLine = (cmd) => {
   const s = String(cmd || '').trim();
-  return Boolean(s && !POSIX_LS_RE.test(s) && !POSIX_ELECTRON_SUBPROCESS_FLAG_RE.test(s) && POSIX_HELPER_APP_RE.test(s) && POSIX_SIDECAR_SDK_RE.test(s));
+  return Boolean(s && !POSIX_LS_RE.test(s) && !POSIX_DESKTOP_MAIN_APP_RE.test(s) && !POSIX_ELECTRON_SUBPROCESS_FLAG_RE.test(s) && POSIX_HELPER_APP_RE.test(s) && POSIX_SIDECAR_SDK_RE.test(s));
 };
 
 const AGY_ACP_SUBCOMMAND_RE = /(?:^|[\\/\s"'])agy(?:\.exe)?["']?\s+acp(?:\s|$)/i;

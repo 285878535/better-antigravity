@@ -302,7 +302,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const targetHash = ${hashJson};
     const existingPanel = globalThis.__agPrismSettingsPanel || window.__agPrismSettingsPanel;
     const existingLoc = globalThis.__agCsLocales || window.__agCsLocales;
-    if (existingPanel && existingPanel.__prismCodeHash === targetHash && existingLoc && existingLoc.__isFullLocales) {
+    const existingExt = globalThis.__agPrismSettingsExtBeta4 || window.__agPrismSettingsExtBeta4;
+    if (existingPanel && existingPanel.__prismCodeHash === targetHash && existingLoc && existingLoc.__isFullLocales && typeof existingExt?.isSettingButtonMatch === 'function') {
       if (!document.getElementById?.('ag-cs-settings-sec')) {
         try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
       }

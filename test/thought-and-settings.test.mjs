@@ -1701,3 +1701,106 @@ test('Thought stream always-thinking models use reasoning_effort=low directly/vi
     clearTimeout(timeoutTimer);
   }
 });
+
+test('Ch9 hot-upgrade compat: probe & reuse detect old __agPrismSettingsExtBeta4 without isSettingButtonMatch, and ui-runtime preserves fallback active highlights', () => {
+  const { PAGE_HEALTH_PROBE_EXPRESSION } = require('../src/channels/registry.cjs')
+    ? { PAGE_HEALTH_PROBE_EXPRESSION: cdp.buildPageHealthProbeExpression() }
+    : { PAGE_HEALTH_PROBE_EXPRESSION: cdp.buildPageHealthProbeExpression() };
+  const ch9Expr = cdp.buildSettingsChannelExpression(null, { noDiskCache: true });
+  const hashMatch = /const targetHash = "([^"]+)"/.exec(ch9Expr);
+  assert.ok(hashMatch && hashMatch[1]);
+  const ch9Hash = hashMatch[1];
+
+  const { doc } = createMockDomEnv('dark');
+  const dlg = doc.createElement('div');
+  dlg.setAttribute('role', 'dialog');
+  const pane = doc.createElement('div');
+  pane.className = 'p-6';
+  const h2 = doc.createElement('h2');
+  h2.textContent = 'Appearance';
+  pane.appendChild(h2);
+  dlg.appendChild(pane);
+  doc.body.appendChild(dlg);
+
+  const probeSandbox = {
+    document: doc,
+    location: { href: 'vscode-file://vscode-app/index.html', protocol: 'vscode-file:', hostname: '' },
+    __agPrismSettingsPanel: { __prismCodeHash: ch9Hash },
+    __agCsLocales: { __isFullLocales: true },
+    __agPrismSettingsExtBeta4: { sync() {}, formatSettingsSummary: () => 'Obsidian' }, // pre-beta.8 ext lacking isSettingButtonMatch
+  };
+  probeSandbox.window = probeSandbox;
+  probeSandbox.globalThis = probeSandbox;
+  const oldProbe = vm.runInNewContext(PAGE_HEALTH_PROBE_EXPRESSION, probeSandbox);
+  assert.equal(oldProbe.hasSettingsPanel, false, 'Old Ch9 without ext.isSettingButtonMatch must report hasSettingsPanel=false');
+  assert.equal(oldProbe.needsSettingsChannel, true, 'Open dialog with old Ch9 must request Ch9 hot-upgrade');
+
+  // Even if __prismCodeHash matched, Ch9 expression must NOT reuse old ext without isSettingButtonMatch
+  probeSandbox.setTimeout = setTimeout;
+  probeSandbox.clearTimeout = clearTimeout;
+  probeSandbox.console = console;
+  probeSandbox.self = probeSandbox;
+  probeSandbox.top = probeSandbox;
+  const reloadRes = vm.runInNewContext(ch9Expr, probeSandbox);
+  assert.equal(reloadRes.ok, true);
+  assert.equal(reloadRes.reused, undefined, 'Must remount instead of reusing stale __agPrismSettingsExtBeta4');
+  assert.equal(typeof probeSandbox.__agPrismSettingsExtBeta4?.isSettingButtonMatch, 'function');
+  const upgradedProbe = vm.runInNewContext(PAGE_HEALTH_PROBE_EXPRESSION, probeSandbox);
+  assert.equal(upgradedProbe.hasSettingsPanel, true);
+  assert.equal(upgradedProbe.needsSettingsChannel, false);
+
+  // ui-runtime ensureSettingsSection fallback: triggers request-settings-panel AND keeps active button highlights instead of returning false
+  const calls = [];
+  const rtEnv = createMockDomEnv('dark');
+  const rtDlg = rtEnv.doc.createElement('div');
+  rtDlg.setAttribute('role', 'dialog');
+  const rtPane = rtEnv.doc.createElement('div');
+  rtPane.className = 'p-6';
+  const rtH2 = rtEnv.doc.createElement('h2');
+  rtH2.textContent = 'Appearance';
+  rtPane.appendChild(rtH2);
+  rtDlg.appendChild(rtPane);
+  rtEnv.doc.body.appendChild(rtDlg);
+
+  let receivedCtx = null;
+  const rtTimers = new Set();
+  const rtSb = {
+    document: rtEnv.doc,
+    location: { href: 'https://127.0.0.1:42000/', pathname: '/' },
+    navigator: { language: 'en-US', languages: ['en-US'] },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); rtTimers.add(id); return id; },
+    clearTimeout: (id) => { rtTimers.delete(id); clearTimeout(id); },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    performance: { now: () => Date.now() },
+    [cdp.SETTING_BINDING]: (p) => calls.push(JSON.parse(p)),
+    __agCsLocales: { __isFullLocales: true, getUiStrings: (l) => i18nLocales.getUiStrings(l) },
+    __agPrismSettingsPanel: {
+      mountOrSyncSettingsSection(ctx) { receivedCtx = ctx; },
+    },
+    __agPrismSettingsExtBeta4: { formatSettingsSummary: () => 'Obsidian' },
+  };
+  rtSb.window = rtSb;
+  rtSb.globalThis = rtSb;
+  rtSb.self = rtSb;
+  rtSb.top = rtSb;
+  vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en', palette: 'warm' }), rtSb);
+  assert.ok(receivedCtx, 'ensureSettingsSection must still invoke mountOrSyncSettingsSection');
+  assert.ok(calls.some((c) => c && c.action === 'request-settings-panel'), 'Missing ext methods must request fresh Ch9');
+  assert.equal(receivedCtx.isSettingButtonMatch, undefined, 'Fallback must pass undefined so settings-panel uses JSON.parse(valJson) === cur');
+  assert.equal(receivedCtx.resolveSettingRowActiveValue('palette', 'en'), 'warm');
+  rtSb.__agPrism?.destroy?.();
+  for (const id of rtTimers) clearTimeout(id);
+});

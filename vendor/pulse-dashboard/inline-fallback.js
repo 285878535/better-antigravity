@@ -60,7 +60,8 @@
   });
   const HIDE_PROPS = 'position:fixed|left:-9999px|top:-9999px|width:1px|height:1px|opacity:0|pointer-events:none|visibility:hidden|overflow:hidden'.split('|').map((s) => s.split(':'));
 
-  const skinOf = (w) => w?.__agPrismCapsuleSkin || globalRoot?.__agPrismCapsuleSkin || (typeof window !== 'undefined' ? window.__agPrismCapsuleSkin : null) || skinDep || null;
+  const skinOf = (w) => (w && Object.hasOwn(w, '__agPrismCapsuleSkin') ? w.__agPrismCapsuleSkin : w?.__agPrismCapsuleSkin || globalRoot?.__agPrismCapsuleSkin || (typeof window !== 'undefined' ? window.__agPrismCapsuleSkin : null) || skinDep || null);
+  const hasSkin = (w = gW()) => { const s = skinOf(w); return !!(s && isFn(s.createFallbackDom) && isFn(s.paintFallbackDom) && s.TIER_CSS); };
   const speedCardOf = (w) => w?.__agCsTelemetrySpeedCard || globalRoot?.__agCsTelemetrySpeedCard || (typeof window !== 'undefined' ? window.__agCsTelemetrySpeedCard : null) || speedCardDep || null;
   const qKind = (g) => skinOf()?.qKind?.(g) || 'other';
   const chooseQuotaGroupFallback = (gs, m) => skinOf()?.chooseQuotaGroupFallback?.(gs, m) || null;
@@ -724,12 +725,10 @@
     };
 
     const cBI = (d, anc) => {
-      const parts = skinOf(gW())?.createFallbackDom?.(d, HOST_ATTRS, gStr()) || (() => {
-        const host = d.createElement('div');
-        for (const [k, v] of Object.entries(HOST_ATTRS)) sA(host, k, v);
-        return isFn(host.attachShadow) ? { host, sr: host.attachShadow({ mode: 'open' }) } : null;
-      })();
-      if (!parts) return null;
+      const sk = hasSkin(gW()) ? skinOf(gW()) : null;
+      const parts = sk?.createFallbackDom?.(d, HOST_ATTRS, gStr());
+      const srK = parts?.sr?.children || parts?.sr?.childNodes;
+      if (!parts || !parts.host || !parts.sr || (srK && srK.length === 0)) return null;
       const { host, sr, fC, wC, xD, sD } = parts;
       const it = { ...mkTier(anc, host), ...parts, sr, pn: null, hV: !1, hO: null, hC: null, hT: null, nT: !1, cid: null, snap: null, lG: null, rG: 0 };
       const mA = () => { aH = host; };
@@ -975,7 +974,7 @@
       const w = gW(), d = gD();
       if (!w || !d || (typeof d.attachShadow === 'undefined' && !isFn(d.createElement))) return !1;
       if (!envOpts && w.__agPrismTelemetry && w.__agPrismTelemetry !== api) { uFb(); return !1; }
-      if (md === 'off') return !1;
+      if (md === 'off' || !hasSkin(w)) { if (!hasSkin(w)) uFb(); return !1; }
       if (!isConv(d, w)) { clrH(!1, 1); eSO(); return !1; }
       if (md === 'on') setExt(!0, !0);
       else if (hEx(null, !0)) { yld = !0; uFb(!0); eSO(); return !1; }
@@ -1016,7 +1015,7 @@
     };
     const getSnapshotForBar = (x) => (!x ? (actIn()?.snap || lS) : isStr(x) ? (SC.get(x) || (lS && isValidSnap(x, lS, null) && lS.speed?.[CK] === x ? lS : null)) : fSn(IH.get(x) || IH.get(gBV(x))));
     const getState = () => {
-      const n = lvI().length, m = n > 0, bl = iBl();
+      const n = lvI().length, m = n > 0 && hasSkin(gW()), bl = iBl();
       if (m && bl && pTm !== null) { pSp = !0; cPl(); }
       return {
         mode: md, quotaMode: qm, telemetryMetrics: mStr, telemetrySpeedCard: scOn, telemetryCardOrder: ordStr,
@@ -1051,7 +1050,7 @@
       eBr(); eSO();
       const d = gD(), w = gW();
       if (!isConv(d, w)) { clrH(!1, 1); eHs(); return getState(); }
-      if (md === 'on') { yld = !1; cWt(); setExt(!0, !0); eHs(); mFb(); return getState(); }
+      if (md === 'on') { yld = !1; cWt(); if (hasSkin(w)) { setExt(!0, !0); eHs(); mFb(); } else { uFb(); setExt(!1); } return getState(); }
       setExt(!1);
       if (hEx()) {
         yld = !0; uFb(!0); eHs(); eTO();

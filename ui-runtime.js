@@ -1251,11 +1251,12 @@ const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel',
     const spm = gMod('__agPrismSettingsPanel'), loc = getLocalesMod();
     if (!spm || !isFn(spm.mountOrSyncSettingsSection) || !(loc && (loc.__isFullLocales || loc.UI_TABLE))) return requestSettingsChannelIfDialogOpen();
     const ext = gMod('__agPrismSettingsExtBeta4');
+    if (!ext || !isFn(ext.resolveSettingRowActiveValue) || !isFn(ext.isSettingButtonMatch)) requestSettingsChannelIfDialogOpen();
     spm.mountOrSyncSettingsSection({
       version: VERSION, getLang, uiText, isZh, i18nCore,
       formatSettingsSummary: (lang, ui) => ext?.formatSettingsSummary?.(getEffPal(), getLightPreset(), getMotLvl(), ui) || '',
-      resolveSettingRowActiveValue: (key, lang) => ext?.resolveSettingRowActiveValue?.(key, lang, cfg, normCfg),
-      isSettingButtonMatch: (key, btnValJson, curVal) => !!ext?.isSettingButtonMatch?.(key, btnValJson, curVal),
+      resolveSettingRowActiveValue: isFn(ext?.resolveSettingRowActiveValue) ? (key, lang) => ext.resolveSettingRowActiveValue(key, lang, cfg, normCfg) : (key, lang) => (key === 'language' ? lang : normCfg(cfg)?.[key]),
+      isSettingButtonMatch: isFn(ext?.isSettingButtonMatch) ? (key, btnValJson, curVal) => ext.isSettingButtonMatch(key, btnValJson, curVal) : undefined,
       saveSetting, saveSettingsBatch, getConfig: () => ({ ...cfg }), getThoughtTranslateMode, handledGroupClicks, runSettingsGroupGlide, runGuardedMut,
     });
   }

@@ -621,7 +621,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
             T(() => { const p = '.ag-cs-home-'; a?.detachHomeStudio?.(); D.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); D.querySelectorAll?.(p + 'panel-seat,' + p + 'panel')?.forEach?.((n) => n.remove()); D.documentElement?.removeAttribute?.('data-ag-prism-scope'); for (const o of [W, G]) { delete o[K]; delete o[L]; delete o.__agPrismHomeStorage; delete o.__agPrismHomeExpand; delete o.__agPrismHomeI18n; } });
             return R(!0, 'off', { skippedByLiveCfg: !0 });
           }
-          if (typeof targetI18n < 'u' && targetI18n) W.__agPrismHomeI18n = G.__agPrismHomeI18n = targetI18n;
+          if (typeof targetI18n < 'u' && targetI18n) {
+            let hm = targetI18n;
+            if (Array.isArray(hm)) {
+              const [ks, vs] = hm; hm = {};
+              for (const l in vs) { const m = hm[l] = {}; for (let i = 0; i < ks.length; i++) if (vs[l][i]) m[ks[i]] = vs[l][i]; }
+            }
+            W.__agPrismHomeI18n = G.__agPrismHomeI18n = hm;
+          }
           if (M()?.__prismCodeHash === targetHash) { S(); return { ok: !0, reused: !0, codeHash: targetHash }; }
           T(() => a?.detachHomeStudio?.());
           ${body};
@@ -670,13 +677,23 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       }
     } catch { return 'null'; }
     if (!loc || typeof loc.getUiStrings !== 'function') return 'null';
-    const lang = normalizeChannelLocale9(cfg?.language || cfg?.lang, detectSystemUiLocale);
-    const u = loc.getUiStrings(lang) || {};
-    const slice = {};
-    for (const k of CH12_UI_KEYS) if (typeof u[k] === 'string' && u[k]) slice[k] = u[k];
-    if (typeof u.swarmSplitSub === 'function') slice.swarmSplitFmt = u.swarmSplitSub('{0}', '{1}');
-    if (typeof u.showMoreN === 'function') slice.showMoreFmt = u.showMoreN('{0}');
-    return serializeJsonForEval({ [lang]: slice });
+    const pickSlice = (l) => {
+      const u = loc.getUiStrings(l) || {};
+      const slice = {};
+      for (const k of CH12_UI_KEYS) if (typeof u[k] === 'string' && u[k]) slice[k] = u[k];
+      if (typeof u.swarmSplitSub === 'function') slice.swarmSplitFmt = u.swarmSplitSub('{0}', '{1}');
+      if (typeof u.showMoreN === 'function') slice.showMoreFmt = u.showMoreN('{0}');
+      return slice;
+    };
+    const rawLang = String(cfg?.language || cfg?.lang || 'auto').trim().toLowerCase();
+    const lang = normalizeChannelLocale9(rawLang, detectSystemUiLocale);
+    const prim = pickSlice(lang);
+    if ((!rawLang || rawLang === 'auto') && lang !== 'en') {
+      const en = pickSlice('en');
+      const ks = [...CH12_UI_KEYS, 'swarmSplitFmt', 'showMoreFmt'];
+      return serializeJsonForEval([ks, { [lang]: ks.map((k) => prim[k] || ''), en: ks.map((k) => en[k] || '') }]);
+    }
+    return serializeJsonForEval({ [lang]: prim });
   }
 
   // 第十二通道独立注入（Studio 首页用量仪表盘与分层缓存控制器）：完全独立于 Channel 1，接入磁盘缓存，支持幂等复用、热替换旧实例与零泄漏卸载
@@ -702,9 +719,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!minRuntime || !codeHash) {
       return '';
     }
-    const hashJson = serializeJsonForEval(codeHash);
     const i18nJson = buildHomeStudioUiSliceJson(cfg);
-    return tagChannelExpressionHash(`(()=>{try{const targetHash = ${hashJson}, targetI18n = ${i18nJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`, codeHash);
+    const exprHash = computeHash(`${codeHash}\0${i18nJson}`);
+    const hashJson = serializeJsonForEval(exprHash);
+    return tagChannelExpressionHash(`(()=>{try{const targetHash = ${hashJson}, targetI18n = ${i18nJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`, exprHash);
   }
 
   return {

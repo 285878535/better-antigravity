@@ -190,6 +190,11 @@ export class ComposerDraftsStore {
   }
 
   waitForPersist() {
+    if (this._disposed || this._shuttingDown) {
+      this._clearFlushTimer();
+      if (this._flushingPromise) return this._flushingPromise;
+      return this._disposed ? Promise.resolve({ ok: false, error: 'store_disposed', flushed: false }) : this._dirty ? this.flush() : Promise.resolve({ ok: true, flushed: false });
+    }
     if (this._persistWaiter && !this._persistWaiter.settled) {
       this._awaitingPersist = true; this._flushTimer?.ref?.();
       return this._persistWaiter.promise;
@@ -212,7 +217,7 @@ export class ComposerDraftsStore {
   }
   _scheduleDebouncedFlush() {
     this._clearFlushTimer();
-    if (this._disposed) return;
+    if (this._disposed || this._shuttingDown) return;
     this._ensurePersistWaiter();
     this._flushTimer = setTimeout(() => { this._flushTimer = null; this.flush().catch(() => {}); }, this._debounceMs);
     if (!this._awaitingPersist) this._flushTimer.unref?.();
@@ -300,48 +305,50 @@ export class ComposerDraftsStore {
 
   async _runFlushLoop() {
     let flushed = false;
-    while (this._dirty && !this._disposed) {
-      await enqueueFileBarrier(this.filePath, async () => {
-        if (this._disposed || !this._dirty) return;
-        const iterEpoch = this._writeEpoch;
-        const waiter = this._persistWaiter;
-        if (waiter && this._persistWaiter === waiter) this._persistWaiter = null;
-        const abortWaiter = () => {
-          if (this._disposed || this._writeEpoch !== iterEpoch) { this._settlePersistWaiter(waiter, false, new Error(this._aborted().error)); return true; }
-          return false;
-        };
-        const snap = new Map(Array.from(this._pendingDelta, ([k, v]) => [k, { ...v }]));
-        if (snap.size === 0) { this._setDirty(false); this._settlePersistWaiter(waiter, true, { ok: true, flushed }); return; }
-        try {
-          const disk = await this._readDiskEntriesAsync();
-          if (abortWaiter()) return;
-          const merged = safeEntries(disk.entries);
-          applyDelta(merged, snap);
-          const committed = await this._commitAsync(merged, this._lastKeepKey || '', iterEpoch);
-          if (committed.aborted || abortWaiter()) return;
-          for (const [k, v] of snap) if (this._pendingDelta.get(k)?.opSeq === v.opSeq) this._pendingDelta.delete(k);
-          const nextMem = safeEntries(committed.entries);
-          applyDelta(nextMem, this._pendingDelta);
-          if (this._lastKeepKey) sortAndTrimEntries(nextMem, this._lastKeepKey);
-          this.entries = nextMem;
-          if (committed.mtimeMs >= 0) { this._diskMtimeMs = committed.mtimeMs; this._diskSize = committed.size; }
-          this._loaded = true; flushed = true;
-          if (this._pendingDelta.size === 0) this._setDirty(false);
-          this._settlePersistWaiter(waiter, true, { ok: true, flushed: true });
-        } catch (err) {
-          this._settlePersistWaiter(waiter, false, err);
-          this._settlePersistWaiter(this._persistWaiter, false, err);
-          throw err;
-        }
-      });
-    }
+    try {
+      while (this._dirty && !this._disposed) {
+        await enqueueFileBarrier(this.filePath, async () => {
+          if (this._disposed || !this._dirty) return;
+          const iterEpoch = this._writeEpoch;
+          const waiter = this._persistWaiter;
+          if (waiter && this._persistWaiter === waiter) this._persistWaiter = null;
+          const abortWaiter = () => {
+            if (this._disposed || this._writeEpoch !== iterEpoch) { this._settlePersistWaiter(waiter, false, new Error(this._aborted().error)); return true; }
+            return false;
+          };
+          const snap = new Map(Array.from(this._pendingDelta, ([k, v]) => [k, { ...v }]));
+          if (snap.size === 0) { this._setDirty(false); this._settlePersistWaiter(waiter, true, { ok: true, flushed }); return; }
+          try {
+            const disk = await this._readDiskEntriesAsync();
+            if (abortWaiter()) return;
+            const merged = safeEntries(disk.entries);
+            applyDelta(merged, snap);
+            const committed = await this._commitAsync(merged, this._lastKeepKey || '', iterEpoch);
+            if (committed.aborted || abortWaiter()) return;
+            for (const [k, v] of snap) if (this._pendingDelta.get(k)?.opSeq === v.opSeq) this._pendingDelta.delete(k);
+            const nextMem = safeEntries(committed.entries);
+            applyDelta(nextMem, this._pendingDelta);
+            if (this._lastKeepKey) sortAndTrimEntries(nextMem, this._lastKeepKey);
+            this.entries = nextMem;
+            if (committed.mtimeMs >= 0) { this._diskMtimeMs = committed.mtimeMs; this._diskSize = committed.size; }
+            this._loaded = true; flushed = true;
+            if (this._pendingDelta.size === 0) this._setDirty(false);
+            this._settlePersistWaiter(waiter, true, { ok: true, flushed: true });
+          } catch (err) {
+            this._settlePersistWaiter(waiter, false, err);
+            this._settlePersistWaiter(this._persistWaiter, false, err);
+            throw err;
+          }
+        });
+      }
+    } finally { if (!this._dirty || this._disposed || this._shuttingDown) this._clearFlushTimer(); }
     return { ok: true, flushed };
   }
 
   flush() {
     this._clearFlushTimer();
     if (this._flushingPromise) return this._flushingPromise;
-    if (!this._dirty) return Promise.resolve({ ok: true, flushed: false });
+    if (this._disposed || !this._dirty) return Promise.resolve({ ok: true, flushed: false });
     this._flushingPromise = this._runFlushLoop().finally(() => { this._flushingPromise = null; });
     return this._flushingPromise;
   }
@@ -372,13 +379,13 @@ export class ComposerDraftsStore {
   }
 
   async shutdown() {
-    if (this._disposed) { if (this._flushingPromise) { try { await this._flushingPromise; } catch {} } return { ok: true, flushed: false }; }
+    if (this._disposed) { this._clearFlushTimer(); if (this._flushingPromise) { try { await this._flushingPromise; } catch {} } return { ok: true, flushed: false }; }
     this._shuttingDown = true;
     try {
       while (this._activeOps > 0) await new Promise((r) => this._idleWaiters.push(r));
       this._clearFlushTimer();
       return (this._dirty || this._flushingPromise) ? await this.flush() : { ok: true, flushed: false };
-    } finally { this._disposed = true; this._setDirty(false); this._shuttingDown = false; }
+    } finally { this._disposed = true; this._clearFlushTimer(); this._setDirty(false); this._shuttingDown = false; }
   }
 
   disableAndPurgeAsync({ dispose = true } = {}) {
@@ -402,22 +409,26 @@ export class ComposerDraftsStore {
     return (this._disposed || this._writeEpoch !== opEpoch) ? this._aborted({ text: '', found: false }) : this._readEntry(sk);
   }
 
+  async _trackActiveOp(fn) {
+    this._activeOps += 1;
+    try { return await fn(); } finally {
+      if (this._activeOps > 0) this._activeOps -= 1;
+      if (this._activeOps === 0 && this._idleWaiters.length > 0) for (const wake of this._idleWaiters.splice(0)) wake();
+    }
+  }
+
   async _withScopeOp(scopeKey, rev, clientId, checkExternal, extra, fn) {
     if (this._disposed || this._shuttingDown) return { ok: false, error: 'store_disposed', ...extra };
     const sk = normalizeScopeKey(scopeKey);
     if (!sk) return { ok: false, error: 'invalid_scope_key' };
     if (this._isStaleRev(sk, clientId, rev)) return { ok: true, stale: true, scopeKey: sk, ...extra };
     const opEpoch = this._writeEpoch;
-    this._activeOps += 1;
-    try {
+    return this._trackActiveOp(async () => {
       await this._ensureLoadedAsync({ checkExternal });
       if (this._disposed || this._writeEpoch !== opEpoch) return this._aborted(extra);
       if (this._isStaleRev(sk, clientId, rev)) return { ok: true, stale: true, scopeKey: sk, ...extra };
       return await fn(sk, opEpoch);
-    } finally {
-      if (this._activeOps > 0) this._activeOps -= 1;
-      if (this._activeOps === 0 && this._idleWaiters.length > 0) for (const wake of this._idleWaiters.splice(0)) wake();
-    }
+    });
   }
 
   _applyAsyncDelta(sk, delta, rev, clientId) {
@@ -457,13 +468,13 @@ export class ComposerDraftsStore {
     if (this._disposed || this._shuttingDown) return { ok: false, error: 'store_disposed' };
     this._resetState('store_cleared');
     const myEpoch = this._writeEpoch;
-    return enqueueFileBarrier(this.filePath, async () => {
+    return this._trackActiveOp(() => enqueueFileBarrier(this.filePath, async () => {
       if (this._disposed || this._writeEpoch !== myEpoch) return this._aborted();
       const committed = await this._commitAsync(emptyRecord(), '', myEpoch);
       if (committed.aborted || this._disposed || this._writeEpoch !== myEpoch) return this._aborted();
       if (committed.mtimeMs >= 0) { this._diskMtimeMs = committed.mtimeMs; this._diskSize = committed.size; }
       return { ok: true, count: Object.keys(this.entries).length };
-    });
+    }));
   }
 
   _prepareSyncMut(scopeKey, rev, clientId, extra) {
