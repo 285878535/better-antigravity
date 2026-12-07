@@ -470,8 +470,8 @@
         for (const [box, prev, br, rect] of pre) {
           const isHp = !!box.classList?.contains?.('ag-cs-home-panel');
           if (isHp && ga(box, PM) !== '1') sA(box, PM, '1');
-          const mM = isHp || ga(box, PM) === '1', rf = mM ? '' : ga(box, RF);
-          next.push(mkEntry(box, rect, prev, mM || isHp || ga(box, 'data-testid') === 'step-plan' ? 0 : 2, br, mM, rf === 'bottom', rf === 'top'));
+          const mM = isHp || ga(box, PM) === '1', rf = mM ? '' : ga(box, RF), isSb = !!box.classList?.contains?.('agy-scroll-bottom');
+          next.push(mkEntry(box, rect, prev, mM || isHp || isSb || ga(box, 'data-testid') === 'step-plan' ? 0 : 2, br, mM, rf === 'bottom', rf === 'top'));
         }
         if (trk) nextO = mkEntry(trk, oRect, oE?.box === trk ? oE : null, 0, 999);
         pruneObs(szOffs, obsSet, ro, (el) => nextObs.has(el));
