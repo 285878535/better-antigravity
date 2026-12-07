@@ -20,8 +20,8 @@
   const MICA_SHELL_SELS = [
     '.agy-shell>div.shrink-0.flex,.agy-inset-shell>div.shrink-0.flex:not(.absolute),.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar:not(.absolute),[data-testid="title-menu-bar"]',
     'first:[data-testid="sidebar-split"]',
-    'last:[data-testid="aux-pane-split"],[data-split-panes] [data-tiling-pane],[data-side-panel-maximized] [data-side-panel-body]',
-    '.surface-composer-card,[data-testid="subagent-tab-composer"]>div.rounded-xl,.ag-cs-home-panel',
+    'last:[data-testid="aux-pane-split"],[data-split-panes] [data-tiling-pane]',
+    '.surface-composer-card,[data-testid="subagent-tab-composer"]>div.rounded-xl',
     '[data-ag-cs-conv-seat="1"]',
   ];
   const MICA_ZONE_SWATCHES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11], [12]];

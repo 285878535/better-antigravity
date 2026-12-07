@@ -676,3 +676,18 @@ test('Expanded right pane avoids <aside> SB_SEL prism cutoff, matches card hover
     h.restore();
   }
 });
+
+test('Issue #350 (Bug 3): Studio Home reserves 68px top clearance below floating top bar while preserving 72px crab bottom padding', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
+  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  const studioRule = 'html[data-ag-cs-style][data-ag-cs-home="studio"] .agy-home>div:not(.ag-cs-ripple-host)>div:first-child{justify-content:flex-start!important;padding-block:68px 16px!important;gap:10px!important}';
+  const crabRule = 'html[data-ag-cs-style][data-ag-cs-home="studio"][data-ag-cs-has-crab="1"] .agy-home>div:not(.ag-cs-ripple-host)>div:first-child{padding-bottom:72px!important}';
+
+  assert.equal(flat.includes('padding-block:20px 16px!important'), false, 'Legacy cramped 20px Studio Home top padding must be removed');
+  assert.ok(flat.includes(studioRule), 'Studio Home must apply padding-block:68px 16px!important to prevent top greeting/panel clipping');
+  assert.ok(flat.includes(crabRule), 'Studio Home with dual mascots must preserve padding-bottom:72px!important');
+  assert.ok(flat.indexOf(crabRule) > flat.indexOf(studioRule), 'has-crab padding-bottom override must appear after base Studio Home padding-block rule');
+});
