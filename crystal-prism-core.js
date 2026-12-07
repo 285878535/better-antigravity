@@ -62,31 +62,16 @@
     return wave > 0 ? M.pow(wave, 16) : 0;
   }
 
-  /**
-   * 零分配版本：把 4 路星芒强度写入调用方提供的定长缓冲（渲染循环每帧复用）。
-   */
   function fillGlintIntensities(timeSec, reduceMotion, out) {
-    if (reduceMotion) {
-      for (let i = 0; i < 4; i++) out[i] = REDUCED_GLINT_INTENSITY[i];
-      return out;
-    }
+    if (reduceMotion) { for (let i = 0; i < 4; i++) out[i] = REDUCED_GLINT_INTENSITY[i]; return out; }
     const t = M.max(0, Number(timeSec) || 0);
     for (let i = 0; i < 4; i++) out[i] = glintIntensityAt(GLINT_ANCHORS[i], t);
     return out;
   }
 
-  /**
-   * 评估 4 路异步晶体顶点星芒微闪（避免整条跑马灯式扫描）。
-   * 对外导出版本每次返回全新数组（语义安全，便于测试 deepEqual 比较）；渲染循环使用 fillGlintIntensities。
-   */
   function evaluateDeterministicGlints(timeSec, reduceMotion = false) {
     const t = M.max(0, Number(timeSec) || 0);
-    return GLINT_ANCHORS.map((a, idx) => ({
-      u: a.u,
-      v: a.v,
-      scale: a.scale,
-      intensity: reduceMotion ? REDUCED_GLINT_INTENSITY[idx] : glintIntensityAt(a, t),
-    }));
+    return GLINT_ANCHORS.map((a, idx) => ({ u: a.u, v: a.v, scale: a.scale, intensity: reduceMotion ? REDUCED_GLINT_INTENSITY[idx] : glintIntensityAt(a, t) }));
   }
 
   function createShader(gl, type, src) {
@@ -116,16 +101,16 @@ precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
 
-uniform vec2 u_res;         // CSS 像素尺寸
-uniform float u_dpr;        // 设备像素比（用于 ~0.9px 刀锋棱线的设备级抗锯齿）
+uniform vec2 u_res;
+uniform float u_dpr;
 uniform float u_time;
 uniform float u_dark;
-uniform vec2 u_pointer;     // 相对胶囊中心的 CSS 坐标（y 轴朝上），远距为 (-9999,-9999)
-uniform float u_proximity;  // 0..1，已乘 prismStrength 并经过非对称平滑
+uniform vec2 u_pointer;
+uniform float u_proximity;
 uniform float u_reduce;
-uniform vec4 u_glints;      // 4 路异步星芒强度
-uniform vec4 u_glintU;      // 星芒锚点 u（左原点）
-uniform vec4 u_glintV;      // 星芒锚点 v（上原点）
+uniform vec4 u_glints;
+uniform vec4 u_glintU;
+uniform vec4 u_glintV;
 uniform vec2 u_wake;
 uniform float u_accent;
 uniform float u_ambient;
@@ -825,14 +810,9 @@ void main() {
       pointerLocalX = pointerClientX - cachedL; pointerLocalY = pointerClientY - cachedT;
     };
 
-    const invalidateGeometry = () => {
-      hasRect = false;
-      rectAge = 999;
-      syncPointerFromRect(true);
-      hasDrawnFrame = false;
-    };
+    const invalidateGeometry = () => { hasRect = false; rectAge = 999; syncPointerFromRect(true); hasDrawnFrame = false; };
     const geomWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : null;
-    if (geomWin) { try { geomWin.addEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {} }
+    if (geomWin) try { geomWin.addEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {}
 
     const step = (dtSec = 0.016) => {
       const dt = clamp(Number(dtSec) || 0.016, 0.001, 0.08);
