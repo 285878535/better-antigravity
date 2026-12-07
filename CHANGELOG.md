@@ -5,41 +5,49 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
-## [1.0.9-beta.8] - 2026-12-07
+## [1.0.9-beta.9] - 2026-12-07
 
-> **Pre-release Beta Train**: This stabilization and architecture-slimming beta release fixes cursor-tracked prism rim translation drift when toggling sidebars in full-window subagent sessions, resolves Prism Dock `language="auto"` locale short-circuiting (`#349`), stops forcibly appending `/v1` to custom AI relay URLs (`#347`), aligns v2.38.0 compact composer snow ridges (`#348`), fixes three Wallpaper Mica / maximized side-panel / Studio Home layout issues (`#350`), integrates `@beihuNF`'s macOS PRs (`#344`, `#346` / `#343`), and delivers major codebase slimming across core runtime, `Ch25`, `conversation-archive`, `Ch13`, and `Ch14`. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
+> **预发布 Beta 班车**：本版本聚焦稳定性缺陷修复、跨平台体验打磨与核心代码瘦身——彻底消除子代理全屏窗口开合侧栏时输入框棱镜高光水平错位与同类平移缓存漂移，修复 Prism Dock `language="auto"` 被宿主 `<html lang="en">` 短路为全英文（`#349`）、自定义 AI 中转地址强拼 `/v1`（`#347`）、`v2.38.0` 紧凑输入框下雪顶脊双层露边（`#348`）以及壁纸毛玻璃/最大化右侧栏/Studio Home 顶距三项视觉问题（`#350`），合并 `@beihuNF` 两项 macOS 贡献（PR `#344`、PR `#346` / `#343`），并完成核心运行时、草稿保存、离线归档、遥测胶囊与推理滑条五路减负瘦身。`v1.0.8` 继续作为正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
 >
-> **预发布 Beta 班车**：本版本聚焦稳态修 Bug 与架构大瘦身：根治子代理 `full` 窗口开/关侧边栏导致输入框棱镜高光整体错位及同类平移缓存问题，修复 Prism Dock `language="auto"` 被宿主 `<html lang="en">` 短路为全英文（`#349`）、自定义 AI 中转地址强补 `/v1`（`#347`）、`v2.38.0` 紧凑输入框下雪顶脊双层露边（`#348`）与壁纸 Mica/最大化侧栏/首页顶距三项视觉问题（`#350`），合入 `@beihuNF` 两项 macOS 优质 PR（`#344`、`#346` / `#343`），并完成核心运行时、`Ch25`、归档、`Ch13` 与 `Ch14` 五路代码瘦身。`v1.0.8` 维持正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
+> **Pre-release Beta Train**: This stabilization and architecture-slimming beta release eliminates cursor-tracked prism rim translation drift when toggling sidebars in full-window subagent sessions, resolves Prism Dock `language="auto"` locale short-circuiting (`#349`), stops forcibly appending `/v1` to custom AI relay URLs (`#347`), aligns `v2.38.0` compact composer snow ridges (`#348`), fixes three Wallpaper Mica / maximized side-panel / Studio Home layout issues (`#350`), integrates `@beihuNF`'s macOS PRs (`#344`, `#346` / `#343`), and delivers major codebase slimming across core runtime, composer drafts, offline archival, telemetry capsule, and effort slider. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
 >
 > *3D Periodic Table Console attribution: integrated by the same author from [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### 中文更新日志
+
+#### 问题修复与跨平台稳定性
+- **子代理全屏窗口棱镜高光错位与同类缓存根治**：为输入区棱镜光效新增侧边栏/辅助栏/主内容区容器 `ResizeObserver` 联动失效与活跃指针轻量重校，并同步加固水晶棱镜条、平滑光标与冬季下雪装饰的容器位姿感知，彻底解决居中限宽输入框仅发生水平平移时高光整体偏移的问题。
+- **Prism Dock `language="auto"` 自动语言识别与切换热刷新（`#349`）**：修正 `language="auto"` 时被宿主固定 `<html lang="en">` 截胡导致界面始终显示英文的缺陷，改为优先读取插件覆盖语种与浏览器/系统语言；同时确保切换语种后 Home Studio 首页统计面板即时刷新（`auto` 兜底英文）。
+- **自定义 AI 中转地址不强拼 `/v1`（`#347`）**：移除思考翻译、统一 AI Profiles 与提示词增强在保存自定义地址时自动强塞 `/v1` 的逻辑，完整保留用户填写的根域名与自定义子路径（如 `/api/v3`），并保留协议与本地安全防线及 `/models` 404 只读回退探测。
+- **`v2.38.0` 紧凑输入框雪顶脊与壁纸/首页三项视觉精修（`#348`、`#350`）**：将紧凑排版下雪顶脊偏移从 `5.5px` 校准为精确整数 `4px`，贴合输入框顶边并消除双层顶角露边；解除 Studio Home 首页卡片对输入区动态毛玻璃变量的强绑定，避免宽屏裁剪拉伸；最大化右侧栏改为高不透明度背板（`0.92–0.96`）并移除切换渐变闪烁；Studio Home 首页顶部留白提升至 `68px`，防止内容被顶栏裁切。
+- **macOS 离线归档防误阻、POSIX 超时救援重启与固定侧栏避让（`#343`、PR `#344`、PR `#346`）**：离线归档退出检测自动豁免 `sidecar_sdk` 插件孤儿辅助进程（兼容引号路径与 `(Plugin)` 命名），超时或状态漂移中止后自动安全救援重启宿主，并在 Prism Dock 展示 9 语种上次归档失败原因；同时在 macOS 固定 Prism Dock 时让出右上角辅助栏开关位置，并消除全平台 Pin/Unpin 切换时的 `4px` 垂直跳动。
+
+#### 架构瘦身与工程稳态
+- **核心运行时与功能模块减负**：精简 `ui-runtime.js` 体积 `11.8 KB`（拆分复用原生图标与下雪光标逻辑）；草稿自动保存收敛为单串行写队列与完整退出排空屏障，消除清理竞态；还原遥测回退胶囊源码为清晰可读版本并去重样式常量；移除推理滑条冗余死包并修复压缩包装语法间隙；拆分离线归档控制与多语模块并合并存储守卫重复辅助函数；同步更新贡献指南、路线图与架构文档。
+- **Windows 安装器测试抗抖动加固**：放宽共享 CI 环境下 `.NET installer.exe --silent` 端到端测试等待超时至 `60s`，消除冷启动偶发超时抖动。
+
+---
 
 ### English Summary
 
 #### Bug Fixes & Cross-Platform Reliability
 - **Prism Rim & Layout-Translation Cache Invalidation**: Added layout-container `ResizeObserver` invalidation and lightweight active-pointer rect recalibration across `prism-rim-canvas.js`, `crystal-prism-core.js`, `smooth-caret.js`, and `src/runtime/holiday-snow-enhancer.js`, eliminating horizontal prism highlight offsets when toggling sidebars in full-window subagent sessions with centered `max-width` composers.
-- **Prism Dock `language="auto"` & Live Locale Refresh (`#349`)**: Prioritized `data-ag-cs-lang` and `navigator.language` over the host's fixed `<html lang="en">` in `vendor/prism-dock/dock-bridges.js`, and included `language` in `Ch12 homeStudio` config/hash signatures with an `en` fallback under `auto` so switching locales refreshes Home Studio immediately.
+- **Prism Dock `language="auto"` & Live Locale Refresh (`#349`)**: Prioritized `data-ag-cs-lang` and `navigator.language` over the host's fixed `<html lang="en">` in `vendor/prism-dock/dock-bridges.js`, and included `language` in Home Studio config/hash signatures with an `en` fallback under `auto` so switching locales refreshes Home Studio immediately.
 - **Custom AI Relay Base URL Preservation (`#347`)**: Removed forced `/v1` auto-appending when saving bare-domain or custom-path endpoints across `translator-service.mjs`, `llm-profiles-service.mjs`, and `prompt-enhancer`, keeping SSRF/protocol safety checks intact and falling back cleanly on `/models` 404 probes.
-- **v2.38.0 Holiday Snow Ridge & Wallpaper / Studio Home Polish (`#348`, `#350`)**: Calibrated `composer="on"` snow ridge offset from `5.5px` to exact integer `4px` to eliminate top/corner double-edge overshoot; decoupled `.ag-cs-home-panel` from `--ag-wp-mica-input` to prevent stretched crops; hardened `[data-side-panel-maximized] [data-side-panel-body]` backdrop opacity (`0.92–0.96`) and removed AUX transition flicker; and raised Studio Home top clearance to `68px`.
+- **v2.38.0 Holiday Snow Ridge & Wallpaper / Studio Home Polish (`#348`, `#350`)**: Calibrated `composer="on"` snow ridge offset from `5.5px` to exact integer `4px` to eliminate top/corner double-edge overshoot; decoupled `.ag-cs-home-panel` from `--ag-wp-mica-input` to prevent stretched crops; hardened maximized side-panel backdrop opacity (`0.92–0.96`) and removed transition flicker; and raised Studio Home top clearance to `68px`.
 - **macOS Offline Archive Gate, POSIX Rescue Relaunch & Pinned Dock Geometry (`#343`, PR `#344`, PR `#346`)**: Exempted macOS `sidecar_sdk` plugin helper orphans (including quoted paths and `(Plugin)` variants), added POSIX rescue relaunch after timeout/settle aborts, surfaced `.last-archive-result.json` failure summaries across all 9 locales in Prism Dock, shifted `toggle-aux-sidebar` cleanly when pinned on macOS, and eliminated the `4px` Pin/Unpin vertical jump across all platforms.
 
-#### Architecture Slimming & Governance Alignment
-- **Core Runtime & Channels (`ui-runtime.js`, `Ch13`, `Ch14`, `Ch25`)**: Trimmed `ui-runtime.js` by `11.8 KB` (migrating Host Animated Icons to `animated-icons.js`, snow-caret tracking to `smooth-caret.js`, Ch9 helpers to `settings-ext-beta4.js`, and Ch12-only i18n keys back to `Ch12`), simplified `composer-drafts-store.mjs` (`798 → 544` lines, `Ch25` `-4.3 KB`) onto a single serialized write queue with clean `clearAsync` / `shutdown` drain, unminified `inline-fallback.js` from 19 packed lines into 1,099 readable lines (`-2.0 KB`) while eliminating duplicate compiled `TIER_CSS`, dropped the dead compiled `effort-i18n.js` bundle from `Ch14` (`-7.0 KB`), and fixed Ch14 minified wrapper error spacing.
-- **Archive & Daemon Cleanup**: Split `archive-host-control.mjs` and `archive-workbench-i18n.mjs` out of `conversation-archive.mjs` (`2,909 → 2,081` lines), deduplicated `storage-guard-*` and daemon helpers, and aligned `.github/CONTRIBUTING.md`, `docs/ROADMAP.md`, `.github/ARCHITECTURE.md`, and `AGENTS.md` with the 26-channel registry and 41-anchor version SSOT.
+#### Architecture Slimming & CI Stability
+- **Core Runtime, Drafts & Archive Cleanup**: Trimmed `ui-runtime.js` by `11.8 KB`, consolidated `composer-drafts-store.mjs` onto a single serialized write queue with clean `clearAsync` / `shutdown` drain, unminified `inline-fallback.js` into readable source while deduplicating `TIER_CSS`, removed dead `effort-i18n.js` bundle artifacts, split `archive-host-control.mjs` and `archive-workbench-i18n.mjs` out of `conversation-archive.mjs`, aligned governance docs, and raised `.NET installer.exe` silent test timeouts to `60s` for shared Windows CI runners.
 
 ---
 
-### 中文更新摘要
-
-#### 问题修复与跨平台稳定性
-- **子代理 `full` 窗口棱镜平移错位与同类缓存根治**：为 `prism-rim-canvas.js` 新增侧边栏/辅助栏/主内容区容器 `ResizeObserver` 联动失效与活跃指针轻量兜底重校，并同步修补 `crystal-prism-core.js`、`smooth-caret.js` 与 `holiday-snow-enhancer.js`，彻底消除居中限宽输入框仅发生水平平移时棱镜高光整体错位。
-- **Prism Dock 自动语言短路与切换即时热刷新（`#349`）**：修复 `dock-bridges.js` 被宿主固定 `<html lang="en">` 截胡导致 `language="auto"` 始终显示全英文的问题，同步将 `language` 纳入 `Ch12 homeStudio` 变更指纹与哈希并补齐 `auto` 下 `en` 兜底。
-- **自定义 AI 中转地址不强补 `/v1`（`#347`）**：移除思考翻译、统一 AI Profiles 与提示词增强在保存自定义地址时强拼 `/v1` 的逻辑，原样保留用户路径，同时完整保留协议/SSRF 安全防线与 `/models` 404 只读回退。
-- **`v2.38.0` 紧凑输入框下雪顶脊与壁纸/首页三项视觉修复（`#348`、`#350`）**：将 `composer="on"` 下雪顶脊偏移从 `5.5px` 校准为精确整数 `4px` 消除顶角双层露边；解耦首页卡片脱离 `--ag-wp-mica-input` 消除拉伸压扁；解耦最大化右侧栏脱离 AUX Mica 并提升背板不透明度（`0.92–0.96`）防透底去闪烁；Studio Home 顶距提升至 `68px` 防裁切。
-- **macOS 归档豁免、POSIX 超时救援重启与固定侧栏让位（`#343`、收编 PR `#344`、PR `#346`）**：豁免 macOS `sidecar_sdk` 插件孤儿辅助进程（含引号路径与 `(Plugin)` 变体）、补齐 POSIX 超时/静置中止安全救援重启并在 Prism Dock 展示 9 语上次归档失败摘要；修复 macOS 固定 Prism Dock 遮挡右上角辅助栏开关并消除全平台 Pin/Unpin `4px` 垂直跳动。
-
-#### 架构瘦身与治理对齐
-- **核心运行时与紧缺通道减负**：`ui-runtime.js` 净减 `11.8 KB`（余量由 `36 B` 增至 `11.8 KB`）；`Ch25` 草稿存储收敛为单串行写队列与完整停机排空（`798 → 544` 行，通道 `-4.3 KB`）；`inline-fallback.js` 从 19 行压缩长行还原为 1,099 行可读源码且净减 `2.0 KB` 并消除编译期重复 `TIER_CSS`；`Ch14` 移除已裁空调用方的编译死包 `effort-i18n.js` 释放 `7.0 KB`。
-- **归档拆分、死代码清理与文档同步**：从 `conversation-archive.mjs` 拆出 `archive-host-control.mjs` 与 `archive-workbench-i18n.mjs`（`2,909 → 2,081` 行），合并存储守卫与守护重复辅助，并对齐 `.github/CONTRIBUTING.md`、`docs/ROADMAP.md`、`.github/ARCHITECTURE.md` 与 `AGENTS.md`。
+### Acknowledgements / 社区致谢（Community Credits）
+- `@beihuNF` — macOS 固定 Prism Dock 辅助栏按钮避让、全平台固定几何对齐，以及 macOS `sidecar_sdk` 归档豁免、POSIX 救援重启与 Dock 失败摘要（`PR #344`, `PR #346` / `#343`）
+- `@palering` — 在 macOS 上精准复现并逐层定位 `sidecar_sdk` 阻塞离线归档、超时不自动重启与界面缺少失败提示的根因（`#343`）
+- `@wysxxx` — 反馈 `v2.38.0` 紧凑输入框下雪顶脊双层露边，以及 Prism Dock `language="auto"` 被宿主 `<html lang="en">` 短路的问题（`#348`, `#349`）
+- `@JonathanLJH` — 反馈自定义 AI 中转地址被强制拼接 `/v1` 导致自定义路径无法使用的问题（`#347`）
+- `@minh282906` — 反馈壁纸毛玻璃首页卡片拉伸、最大化右侧栏透底闪烁与 Studio Home 顶距裁切三项视觉缺陷（`#350`）
 
 ## [1.0.9-beta.7] - 2026-12-07
 

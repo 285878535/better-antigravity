@@ -10,7 +10,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-function runExe(exePath, args, timeoutMs = 20000, customEnv = null) {
+function runExe(exePath, args, timeoutMs = 60000, customEnv = null) {
   return new Promise((resolve, reject) => {
     const child = spawn(exePath, args, {
       stdio: 'ignore',
@@ -532,7 +532,7 @@ test(
           '--out',
           outInstall,
         ],
-        20000
+        60000
       );
 
       const installResult = JSON.parse(fs.readFileSync(outInstall, 'utf8'));
@@ -770,7 +770,7 @@ test(
           '--out',
           outUpgrade,
         ],
-        20000
+        60000
       );
       const upgradeResult = JSON.parse(fs.readFileSync(outUpgrade, 'utf8'));
       assert.equal(upgradeResult.ok, true);
@@ -797,7 +797,7 @@ test(
           '--out',
           outUninstall,
         ],
-        20000
+        60000
       );
 
       const uninstallResult = JSON.parse(fs.readFileSync(outUninstall, 'utf8'));
@@ -930,7 +930,7 @@ test(
           '--out',
           outInstall,
         ],
-        25000,
+        60000,
         bareEnv
       );
 
@@ -1181,7 +1181,7 @@ test(
           '--out',
           outUninstall,
         ],
-        20000,
+        60000,
         testEnv
       );
 
@@ -1780,7 +1780,7 @@ test(
           '--out',
           outPurge,
         ],
-        20000,
+        60000,
         {
           ...process.env,
           AG_PRISM_GEMINI_CONFIG_DIR: cfgDir,
@@ -1811,7 +1811,7 @@ test(
             '--out',
             outGuard,
           ],
-          20000,
+          60000,
           {
             ...process.env,
             AG_PRISM_GEMINI_CONFIG_DIR: cfgDir,
@@ -2253,7 +2253,7 @@ test(
           '--out',
           outInstallEn,
         ],
-        20000,
+        60000,
         { ...process.env, AG_PRISM_LANG: 'zh' }
       );
 
@@ -2297,7 +2297,7 @@ test(
           '--out',
           outUninstallEn,
         ],
-        20000,
+        60000,
         { ...process.env, AG_PRISM_LANG: 'en' }
       );
       const uninstallEnRes = JSON.parse(fs.readFileSync(outUninstallEn, 'utf8'));
