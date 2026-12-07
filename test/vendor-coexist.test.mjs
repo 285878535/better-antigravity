@@ -2210,10 +2210,11 @@ test('PrismDaemon security hardening: fail-closed iframe/context revocation, dis
 
 test('inline-fallback & slider-coexist v2.34 perf: win-blur poll suspension + immediate focus resume, single findExtBars per batch, TIER_CSS subagent badge width & streaming ignore selectors', async () => {
   const fbSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'inline-fallback.js'), 'utf8');
-  assert.ok(fbSrc.includes('.bar>[data-card="cache"]{max-width:240px}'), 'TIER_CSS must give cache chip 240px max-width so multi-subagent badge never clips');
-  assert.ok(fbSrc.includes('max-width:132px'), 'TIER_CSS must widen default chip max-width to 132px');
-  assert.ok(fbSrc.includes('max-width:108px;flex-shrink:0'), 'TIER_CSS must prevent inner flex items from shrinking/clipping when expanded');
-  assert.ok(fbSrc.includes('max-width:0!important;flex-shrink:1!important'), 'Collapsed tiers must restore flex-shrink:1!important');
+  const tierCss = require(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'capsule-skin.js')).TIER_CSS;
+  assert.ok(tierCss.includes('.bar>[data-card="cache"]{max-width:240px}'), 'TIER_CSS must give cache chip 240px max-width so multi-subagent badge never clips');
+  assert.ok(tierCss.includes('max-width:132px'), 'TIER_CSS must widen default chip max-width to 132px');
+  assert.ok(tierCss.includes('max-width:108px;flex-shrink:0'), 'TIER_CSS must prevent inner flex items from shrinking/clipping when expanded');
+  assert.ok(tierCss.includes('max-width:0!important;flex-shrink:1!important'), 'Collapsed tiers must restore flex-shrink:1!important');
 
   const env = createLightweightDom();
   const winListeners = new Map();
@@ -2863,13 +2864,14 @@ test('Issue #81: inline-fallback TIER_CSS uses --pt-c instead of --c so external
   const fbPath = path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'inline-fallback.js');
   const bridgePath = path.join(ROOT_DIR, 'pulse-vial-bridge.js');
   const fbSrc = fs.readFileSync(fbPath, 'utf8');
+  const tierCss = require(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'capsule-skin.js')).TIER_CSS;
   const bridgeBytes = fs.statSync(bridgePath).size;
 
   assert.ok(bridgeBytes < 36864, `pulse-vial-bridge.js must stay < 36,864 B (got ${bridgeBytes})`);
-  assert.equal(/--c\s*:/.test(fbSrc), false, 'inline-fallback.js must not declare --c: CSS custom property');
-  assert.equal(/var\(\s*--c\s*[,)]/.test(fbSrc), false, 'inline-fallback.js must not reference var(--c)');
-  assert.ok(fbSrc.includes('--pt-c:var(--pv-tint,var(--pulse-ring,#3186ff))'), 'TIER_CSS must declare isolated --pt-c');
-  assert.ok(fbSrc.includes('color-mix(in srgb,var(--pt-c) '), 'TIER_CSS tier-5 highlight must reference var(--pt-c)');
+  assert.equal(/--c\s*:/.test(fbSrc) || /--c\s*:/.test(tierCss), false, 'inline-fallback.js and TIER_CSS must not declare --c: CSS custom property');
+  assert.equal(/var\(\s*--c\s*[,)]/.test(fbSrc) || /var\(\s*--c\s*[,)]/.test(tierCss), false, 'inline-fallback.js and TIER_CSS must not reference var(--c)');
+  assert.ok(tierCss.includes('--pt-c:var(--pv-tint,var(--pulse-ring,#3186ff))'), 'TIER_CSS must declare isolated --pt-c');
+  assert.ok(tierCss.includes('color-mix(in srgb,var(--pt-c) '), 'TIER_CSS tier-5 highlight must reference var(--pt-c)');
 
   // Runtime check: external #ag-pulse-status-bar receives style[data-pt="1"] without --c collision
   const telemetryMod = require(fbPath);

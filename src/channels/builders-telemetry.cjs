@@ -138,21 +138,6 @@ function preprocessTelemetryEntry(rel, rawSrc) {
       /\(function\(r,f\)\{typeof exports==='object'\?module\.exports=f\(r,require\([^)]+\)\):r\.__agCsPulseVialBridge=f\(r,r\.__agPrismCapsuleSkin\)\}\)/,
       '(function(r,f){r.__agCsPulseVialBridge=f(r,r.__agPrismCapsuleSkin)})'
     );
-  } else if (rel === 'vendor/pulse-dashboard/inline-fallback.js') {
-    const iExp = src.indexOf('let expCss=');
-    const iLang = src.indexOf(';let LANG_M=');
-    if (iExp >= 0 && iLang > iExp) {
-      try {
-        const ctx = {};
-        vm.runInNewContext(`${src.slice(iExp, iLang)};globalThis.__T=TIER_CSS;globalThis.__S=SHADOW_CSS;globalThis.__F=FB_ROWS;`, ctx, { timeout: 800 });
-        if (typeof ctx.__T === 'string' && typeof ctx.__S === 'string' && ctx.__F && typeof ctx.__F === 'object') {
-          const fbFlat = Object.entries(ctx.__F).map(([k, v]) => `${k}=${v}`).join('\n');
-          if (!fbFlat.includes('\x7f')) {
-            src = `${src.slice(0, iExp)}let TIER_CSS=${serializeJsonForEval(ctx.__T)},SHADOW_CSS=${serializeJsonForEval(ctx.__S)},FB_ROWS=Object.fromEntries(${serializeJsonForEval(fbFlat)}.split("\\n").map(r=>{let i=r.indexOf("=");return[r.slice(0,i),r.slice(i+1)]}))${src.slice(iLang)}`;
-          }
-        }
-      } catch {}
-    }
   }
 
   src = src
