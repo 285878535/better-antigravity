@@ -5,6 +5,57 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.7] - 2026-12-07
+
+> **Pre-release Beta Train**: This beta release delivers four root-cause main-thread/IO relief optimizations, revamps the opt-in `Ch18` vertical tabs (`sidePanelVerticalTabs`, factory default `off`) with Chrome-aligned single-toggle UX and semantic collapsed icons, restores right-rail panel icon symmetry (`panel-right` + React icon re-hide fix), hardens offline archival & Quotas refresh, and absorbs 8 community PRs (`#329`, `#330`, `#331`, `#333`, `#336`, `#339`, `#340`, `#341`). `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
+>
+> **预发布 Beta 班车**：本版本重点落地 4 项插件侧防卡顿治本优化，重构按需纵向标签栏（`Ch18`，出厂默认 `off` 按需开启）对齐 Chrome 单键与折叠态语义图标体验，补全右轨 `panel-right` 图标与宿主按钮 React 重绘防叠影修复，强化离线归档与配额手动刷新可靠性，并合入 8 项社区贡献 PR（`#329`、`#330`、`#331`、`#333`、`#336`、`#339`、`#340`、`#341`）。`v1.0.8` 维持正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
+>
+> *3D Periodic Table Console attribution: integrated by the same author from [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### English Summary
+
+#### Performance & Main-Thread Relief (`B7-11`)
+- **Async Daemon Persistence & Non-Blocking Archival Loop (`B7-8`, `B7-9`, `B7-11`)**: Moved `composer-drafts` persistence and `storage-guard` / catalog-index reads off the hot synchronous path onto serialized async queues with exit flush barriers; fixed self-induced `conversations/` directory `mtime` false-positives during offline archival/relaunch; and replaced per-file `tasklist /V` (1.5s) stalls with a two-layer lockfile + settle-baseline drift guard and 500ms-throttled fast process check.
+- **Zero-Reflow Composer Typing & Stream Throttling**: Replaced `ed.innerText` reads in `vendor/composer-drafts/` with layout-free `extractBlockPlainText`, decoupled `ui-runtime` route detection from throttled streaming mutations, coalesced `host-perf-accelerator` observers onto `rAF`, separated read/write phases in `ContextGuard` and `Pulse`, and added `window.blur` dormancy to the Star Tavern 3D WebGL stage with proper wake-redraw on focus restore.
+
+#### Vertical Tabs (`Ch18`), Context Display & UI Fixes
+- **Opt-In Chrome-Style Vertical Tabs (`#324`, PR `#331`, `B7-10` / `B7-14` / `B7-15`)**: Switched `sidePanelVerticalTabs` to opt-in factory default `'off'` across schema and Windows/macOS installers; unified the rail header to a single box-free double-chevron toggle (`»` / `«`) with right-click menu auto-expand option (`180ms` hover dwell / `260ms` frosted overlay collapse); fixed collapsed `42px` pinned tabs, active hover close (`:is(> svg)` overlap), and mouse-click `keyHold` / `pointermove` reflow; and added 4 semantic collapsed subagent icons, duplicate `#1/#2` badges, 6-tier tint bars, and breathing status dots with preemption-safe role matching.
+- **Right-Rail Icon Symmetry & React Reconcile Fix (PR `#341`, `B7-15`)**: Added a dedicated `panel-right` animated icon for `toggle-aux-sidebar` so it no longer collides with internal `[| ]` Artifact drawer toggles, and re-hid native `<svg>` elements when React reconciles inner wrappers inside injected host buttons.
+- **Instant Context Switch & Accurate Model Windows (`B7-4`)**: Added shared `Symbol.for('agPrism.historyHook')` route detection, `<150ms` neutral `'—'` reset on conversation switch, monotonic `reqSeq + cid` race cancellation, explicit `[200K]`/`[1M]` model tag priority (`Claude Sonnet 4.6 [200K]` → `200K`), same-step live `cwu` updates, un-truncated `>512` summary resolution in `TrajectoryReader`, and `cid`/`navEpoch` verification before auto-`/compact`.
+- **Light Inline-Code & Pulse KPI Strip (PR `#329`, PR `#330`)**: Switched light-mode inline `code` rules to inset `box-shadow` to prevent theme-switch reflow, and converted `.pvl-kpis` to flex layout so rightmost Cache percentages never clip.
+
+#### Quotas, Usage Scoping, Storage Guard & Mascot Fixes
+- **Quotas Tab Manual Refresh Fix (`#335`)**: Fixed pre-request 60s lockout on empty/failed quota responses, stale `60s` cooldown bypass on explicit manual refresh, unverified-scope `forceRefresh` stripping, and honest `degraded`/`stale` marking on fallback snapshots.
+- **Workspace-Less Usage Scope & OS Memory Probe (PR `#336`, PR `#333`)**: Verified workspace-less local usage scoping with subagent flood protection in Home Studio, and moved macOS `vm_stat` / Linux `/proc/meminfo` `MemAvailable` probing into `sidecars/daemon/os-memory-probe.mjs` to eliminate false-positive Storage Guard Level 3 alerts.
+- **Fresh-Install Mascot Activation (`#338`, PR `#339`, PR `#340`)**: Ensured enabling the desktop mascot from a fresh install (`features.mascot: false`) restores `features.mascot: true` alongside `mascot` and `hiddenDockTabs`.
+
+---
+
+### 中文更新摘要
+
+#### 性能与防卡顿治本优化（`B7-11`）
+- **守护进程热路径异步化与 30ms 极速归档守卫（`B7-8`、`B7-9`、`B7-11`）**：将输入框草稿箱落盘与存储守卫/目录索引读取迁至带退出排空屏障的异步串行队列；修复离线归档搬运第 1 个文件刷新目录 `mtime` 触发「自己误判自己」导致中止并跳过自动重启的漏洞；消灭归档循环每步 `1.5s` 的 `tasklist /V` 阻塞，改为 0 节流锁文件 + 静置基线漂移核验与 `500ms` 轻量进程检查。
+- **零重排输入监听与流式节流解耦**：`ComposerDrafts` 彻底移除会触发强制同步布局的 `ed.innerText` 改为 `extractBlockPlainText`；`ui-runtime` 将路由秒级响应与流式低优节流拆离；`host-perf-accelerator` 合并至 `rAF`；`ContextGuard` 与 `Pulse` 完成读写分离与脏检查；酒馆 3D 画布补齐 `window.blur` 休眠与回焦重绘唤醒。
+
+#### 纵向标签栏（`Ch18`）、上下文显示与界面精修
+- **按需纵向标签栏重构与默认关闭对齐（`#324`、收编 PR `#331`、`B7-10` / `B7-14` / `B7-15`）**：全端配置与安装器将 `sidePanelVerticalTabs` 出厂默认值设为 `'off'`（按需启用）；顶栏收敛为唯一无框双折箭（`»` / `«`），悬停自动展开收归窄栏右键菜单勾选（`180ms` 驻留浮出黑曜/瓷白磨砂层、`260ms` 离场收拢）；修复折叠态置顶冲突、悬停关闭按钮叠影、鼠标点击误锁展开及 `pointermove` 同步回流；新增折叠态 4 类语义图标、撞脸 `#1/#2` 微标、6 档低饱和色条与呼吸状态点并修复子代理标题正则抢占。
+- **右轨图标区分与 React 协调重绘防叠影（收编 PR `#341`、`B7-15`）**：为 `toggle-aux-sidebar` 补齐独立右竖线 `panel-right` 图标，彻底消除与产物文档内部 `[| ]` 按钮撞脸；修复宿主按钮 React 局部协调时重新露出原 `<svg>` 的叠影问题。
+- **上下文容量秒切与模型窗口精准识别（`B7-4`）**：统一四端共享 `Symbol.for('agPrism.historyHook')` 路由钩子，切会话 `<150ms` 先清占位 `'—'` 并以单调 `reqSeq + cid` 丢弃迟到回包；修复 `[200K]`/`[1M]` 显式窗口标签优先级（如 `Claude Sonnet 4.6 [200K]` 不再误算为 `1M`）、同 step 实时 `cwu` 更新与 `>512` 摘要截断串台。
+- **浅色内联代码防抖动与 Pulse KPI 自适应（收编 PR `#329`、PR `#330`）**：浅色内联 `code` 改用内阴影 `box-shadow: inset` 消除深浅切换重排；Pulse KPI 条改为 `flex` 自适应防止右侧 Cache 指标截断。
+
+#### 配额刷新、用量统计、存储守卫与桌宠修复
+- **Quotas 配额页手动刷新修复（`#335`）**：修复空包/失败回包抢锁 60 秒、手动刷新被冷却短路拦截、`unverified` 作用域误剥 `forceRefresh` 及降级快照冒充 `live` 的问题。
+- **无工作区本地用量校验与 OS 可用内存探针（收编 PR `#336`、PR `#333`）**：修复无工作区窗口与重度 Swarm 场景下 Home Studio 用量漏计；拆分 `os-memory-probe.mjs` 读取 macOS `vm_stat` 与 Linux `MemAvailable`，消除健康机型误报存储守卫 Level 3 告警。
+- **全新安装启用桌宠恢复（`#338`、收编 PR `#339`、PR `#340`）**：修复全新安装后在 Prism Dock 启用桌宠时遗漏同步开启 `features.mascot: true` 导致桌宠不渲染的问题。
+
+### Acknowledgements / 社区致谢（Community Credits）
+- `@beihuNF` — Light inline-code shadow, Pulse KPI flex layout, OS memory probe & React icon re-hide fix (`PR #329`, `PR #330`, `PR #333`, `PR #341`)
+- `@Chil1T` — Ch18 vertical tabs collapsed pinned tabs, active hover close, auto-expand & top-cluster fixes (`PR #331`, `#324`)
+- `@Zoe-spec-max`, `@Gruu6y` — Fresh-install mascot `features.mascot` activation fix (`#338`, `PR #339`, `PR #340`)
+- `@shenjack69-hue` — Workspace-less local usage scope & subagent flood protection (`PR #336`)
+- `@WILLELLIW`, `@octpeach`, `@18678815113` — Detailed diagnostics (`#335`), macOS `beta.6` verification (`#342`), and community feedback
+
 ## [1.0.9-beta.6] - 2026-12-06
 
 > **Pre-release Beta Train**: This beta release fixes critical regressions reported on `v1.0.9-beta.5` (Windows custom titlebar drag blocking, silent config export failure, and Lexical composer-drafts edge cases), integrates community UX parity for project partitions, and delivers targeted memory/GPU overhead reductions. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
