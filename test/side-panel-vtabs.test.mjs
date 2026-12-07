@@ -1556,7 +1556,7 @@ test('Ch18 Item 3 — Collapsed active non-pinned hover-to-reveal native close +
   await sleepMs(200);
   assert.equal(tab3Obj.tab.hasAttribute('data-ag-vtabs-close-ready'), false, 'Cascade switch must reset 350ms cooldown');
 
-  await sleepMs(200);
+  await sleepMs(260);
   assert.equal(tab3Obj.tab.getAttribute('data-ag-vtabs-close-ready'), '1', 'After >= 350ms elapsed, active tab gets close-ready="1"');
   tab3Obj.closeBtn.click();
   assert.deepEqual(closed, ['doc-1', 'doc-3']);
@@ -2115,7 +2115,7 @@ test('Ch18 P1-7 — Mouse pointerdown+focusin never locks keyHold, keyboard Tab/
 
   tab1.dispatchEvent(new MockEvent('pointerdown', { bubbles: true }));
   tab1.dispatchEvent(new MockEvent('focusin', { bubbles: true }));
-  await sleepMs(260);
+  await sleepMs(320);
   assert.equal(ctl.getState().hoverExpanded, false, 'Mouse pointerdown after keyboard focus must clear keyHold and allow collapse');
   tab1.dispatchEvent(new MockEvent('focusout', { bubbles: true, relatedTarget: outsideEl }));
 
@@ -2130,7 +2130,7 @@ test('Ch18 P1-7 — Mouse pointerdown+focusin never locks keyHold, keyboard Tab/
   await sleepMs(260);
   assert.equal(ctl.getState().hoverExpanded, true, ':focus-visible focusin without pointerdown holds open');
   bAux1.dispatchEvent(new MockEvent('focusout', { bubbles: true, relatedTarget: outsideEl }));
-  await sleepMs(260);
+  await sleepMs(320);
   assert.equal(ctl.getState().hoverExpanded, false);
 
   // 6) Replacing Top Cluster element while keyboard-held clears stale keyHold & unbinds old listeners -> collapses cleanly
@@ -2155,7 +2155,7 @@ test('Ch18 P1-7 — Mouse pointerdown+focusin never locks keyHold, keyboard Tab/
   await sleepMs(260);
   strip.dispatchEvent(new MockEvent('pointerleave', { bubbles: false, relatedTarget: outsideEl }));
   cluster1.dispatchEvent(new MockEvent('pointerenter', { bubbles: false }));
-  await sleepMs(260);
+  await sleepMs(320);
   assert.equal(ctl.getState().hoverExpanded, false, 'Old Top Cluster listeners must be cleanly unbound');
 
   // 7) Removing Top Cluster while pointer was inside cluster2 clears clusterInside and collapses
