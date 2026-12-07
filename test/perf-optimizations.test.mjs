@@ -1972,6 +1972,9 @@ test('perf guard 21: Issues #2/#3/#5/#7/#8 + PR #6 + #35 queued-message 3-gears 
   sb.globalThis = sb;
   sb.window.globalThis = sb;
 
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'animated-icons.js'), 'utf8'), sb);
+  sb.__agAnimatedIcons = { ...sb.__agAnimatedIcons, renderIcon: (name) => `<svg class="ag-anim-icon" data-icon="${name}"></svg>` };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'settings-ext-beta4.js'), 'utf8'), sb);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'settings-panel.js'), 'utf8'), sb);
   vm.runInNewContext(`(${uiMainFactory.toString()})(${JSON.stringify(cdp.DEFAULT_CONFIG)})`, sb);
   const api = sb.window.__agPrism;
@@ -2193,12 +2196,16 @@ test('perf guard 22: home-ripple-host coalesces burst ResizeObserver ticks via r
   assert.ok(draws2d >= 3);
   glow.dispose();
 
-  // 2) ui-runtime iconSigMap WeakMap fast-path presence, thought-isolation ordering & full signature guard
+  // 2) animated-icons iconSigMap WeakMap fast-path presence, thought-isolation ordering & full signature guard (delegated from ui-runtime)
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  const fnIdx = uiSrc.indexOf('function syncHostAnimatedIcons(');
-  assert.ok(fnIdx > 0);
-  const fnSlice = uiSrc.slice(fnIdx - 60, fnIdx + 1800);
-  assert.ok(fnSlice.includes('const iconSigMap = new WeakMap();'), 'ui-runtime must hold WeakMap iconSigMap for syncHostAnimatedIcons');
+  assert.ok(uiSrc.includes('syncHostAnimatedIcons') && uiSrc.includes('animatedIcons?.createHostIconController'), 'ui-runtime must wire createHostIconController from animated-icons.js');
+  const aiSrc = fs.readFileSync(path.join(ROOT, 'animated-icons.js'), 'utf8');
+  const ctlIdx = aiSrc.indexOf('function createHostIconController(');
+  const fnIdx = aiSrc.indexOf('function sync(');
+  assert.ok(ctlIdx > 0 && fnIdx > ctlIdx);
+  const ctlSlice = aiSrc.slice(ctlIdx, fnIdx + 2100);
+  const fnSlice = aiSrc.slice(fnIdx, fnIdx + 2100);
+  assert.ok(ctlSlice.includes('const iconSigMap = new WeakMap();'), 'animated-icons must hold WeakMap iconSigMap for syncHostAnimatedIcons');
   assert.ok(
     fnSlice.indexOf('if (isThoughtIsolatedNode(btn)) continue;') < fnSlice.indexOf('iconSigMap.get(btn)'),
     'isThoughtIsolatedNode(btn) must run before iconSigMap lookup so thought overlays are never cached as host targets'

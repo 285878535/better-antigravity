@@ -19,7 +19,6 @@ const { minifyCss } = require('../compiler/css-pack.cjs');
 const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
 const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
 const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
-const { desugarInterpolatedTemplateTokens, foldStaticCssConstTokens } = require('../compiler/part-preprocess.cjs');
 const {
   minifyJs,
   minifySingleSource,
@@ -554,7 +553,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       channelName: 'homeStudio',
       sig,
       fileEntries,
-      extraTag: 'hs-v3',
+      extraTag: 'hs-v4',
       opts,
       compileFn: () => {
         const stripNodeCjs = (src) =>
@@ -585,7 +584,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         const combinedParts = parts.join('\n;\n').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
         let packedParts = '';
         try {
-          const tokens = desugarInterpolatedTemplateTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(combinedParts))));
+          const tokens = mangleSafeLocals(tokenizeJs(combinedParts));
           const occurrences = scanModulePoolCandidates(tokens, true);
           const selected = [];
           for (const [strVal, list] of occurrences.entries()) {
@@ -619,9 +618,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href || ''))) return R(!1, 'skipped-non-host');
           const a = W.__agPrism || W.__agClaudeStyle, M = () => G[K] || W[K] || G[L] || W[L], S = (f) => T(() => (a?.syncHomeStudio || (f && a?.sync))?.call(a)), lc = a?.getState?.()?.cfg;
           if (lc && typeof lc === 'object' && (lc.homeLayout || lc.homeMode || 'studio') !== 'studio') {
-            T(() => { const p = '.ag-cs-home-'; a?.detachHomeStudio?.(); D.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); D.querySelectorAll?.(p + 'panel-seat,' + p + 'panel')?.forEach?.((n) => n.remove()); D.documentElement?.removeAttribute?.('data-ag-prism-scope'); for (const o of [W, G]) { delete o[K]; delete o[L]; delete o.__agPrismHomeStorage; delete o.__agPrismHomeExpand; } });
+            T(() => { const p = '.ag-cs-home-'; a?.detachHomeStudio?.(); D.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); D.querySelectorAll?.(p + 'panel-seat,' + p + 'panel')?.forEach?.((n) => n.remove()); D.documentElement?.removeAttribute?.('data-ag-prism-scope'); for (const o of [W, G]) { delete o[K]; delete o[L]; delete o.__agPrismHomeStorage; delete o.__agPrismHomeExpand; delete o.__agPrismHomeI18n; } });
             return R(!0, 'off', { skippedByLiveCfg: !0 });
           }
+          if (typeof targetI18n < 'u' && targetI18n) W.__agPrismHomeI18n = G.__agPrismHomeI18n = targetI18n;
           if (M()?.__prismCodeHash === targetHash) { S(); return { ok: !0, reused: !0, codeHash: targetHash }; }
           T(() => a?.detachHomeStudio?.());
           ${body};
@@ -649,6 +649,36 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
+  let _hsLocalesCache = { sig: '', mod: null };
+  const CH12_UI_KEYS = [
+    'cacheRead', 'cacheShort', 'fiveHourLabel', 'kpiCacheHit', 'kpiCalls', 'kpiDays', 'kpiFavModel', 'kpiSessions', 'kpiTokens',
+    'noModelUsage', 'quotaEmptyHint', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
+    'tabModels', 'tabOverview', 'tabQuotas', 'weeklyLabel', 'workspaceAll', 'workspaceFilterAria',
+    'homeLocalOnlyTag', 'homeLocalScopeNote', 'homeScopeActive', 'homeScopeActiveCount', 'homeScopeAll', 'homeScopeArchivedCount',
+  ];
+  function buildHomeStudioUiSliceJson(cfg) {
+    const locPath = path.join(rootDir, 'i18n-locales.js');
+    if (!fs.existsSync(locPath)) return 'null';
+    let loc = null;
+    try {
+      const sig = getFileSig(locPath);
+      if (_hsLocalesCache.sig === sig && _hsLocalesCache.mod) loc = _hsLocalesCache.mod;
+      else {
+        try { delete require.cache[require.resolve(locPath)]; } catch {}
+        loc = require(locPath);
+        _hsLocalesCache = { sig, mod: loc };
+      }
+    } catch { return 'null'; }
+    if (!loc || typeof loc.getUiStrings !== 'function') return 'null';
+    const lang = normalizeChannelLocale9(cfg?.language || cfg?.lang, detectSystemUiLocale);
+    const u = loc.getUiStrings(lang) || {};
+    const slice = {};
+    for (const k of CH12_UI_KEYS) if (typeof u[k] === 'string' && u[k]) slice[k] = u[k];
+    if (typeof u.swarmSplitSub === 'function') slice.swarmSplitFmt = u.swarmSplitSub('{0}', '{1}');
+    if (typeof u.showMoreN === 'function') slice.showMoreFmt = u.showMoreN('{0}');
+    return serializeJsonForEval({ [lang]: slice });
+  }
+
   // 第十二通道独立注入（Studio 首页用量仪表盘与分层缓存控制器）：完全独立于 Channel 1，接入磁盘缓存，支持幂等复用、热替换旧实例与零泄漏卸载
   function buildHomeStudioChannelExpression(config = null, opts = null) {
     let resolvedCfg = config;
@@ -673,7 +703,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       return '';
     }
     const hashJson = serializeJsonForEval(codeHash);
-    return tagChannelExpressionHash(`(()=>{try{const targetHash = ${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`, codeHash);
+    const i18nJson = buildHomeStudioUiSliceJson(cfg);
+    return tagChannelExpressionHash(`(()=>{try{const targetHash = ${hashJson}, targetI18n = ${i18nJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`, codeHash);
   }
 
   return {

@@ -495,6 +495,7 @@ test('2) ui-runtime: typing reads <=4 tail chars with 0 full ed.textContent read
     }),
   };
 
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'smooth-caret.js'), 'utf8'), env.win);
   vm.runInNewContext(uiSrc, env.win);
   env.win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', smoothCaret: true });
   env.flushRafs(16);

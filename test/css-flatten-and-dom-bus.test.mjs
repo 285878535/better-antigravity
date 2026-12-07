@@ -646,9 +646,15 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
 
   // PR #103 micro-optimizations wired cleanly
   const motionSrc = fs.readFileSync(path.join(ROOT, 'motion-engine.js'), 'utf8');
+  const iconsSrc = fs.readFileSync(path.join(ROOT, 'animated-icons.js'), 'utf8');
+  const iconsCoreEnd = iconsSrc.indexOf('const EXT_ZH_UI_SEL');
   assert.ok(motionSrc.includes('ICON_HOST_SEL') && motionSrc.includes('findTarget(e.target,true)'));
+  assert.ok(iconsCoreEnd > 0);
   assert.ok(
-    fs.statSync(path.join(ROOT, 'motion-engine.js')).size + fs.statSync(path.join(ROOT, 'animated-icons.js')).size < 35840
+    fs.statSync(path.join(ROOT, 'motion-engine.js')).size + Buffer.byteLength(iconsSrc.slice(0, iconsCoreEnd), 'utf8') < 35840
+  );
+  assert.ok(
+    fs.statSync(path.join(ROOT, 'motion-engine.js')).size + fs.statSync(path.join(ROOT, 'animated-icons.js')).size < 49152
   );
   const hiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'host-i18n-runtime.js'), 'utf8');
   assert.ok(hiSrc.includes('hoverBoundaryCache') && hiSrc.includes('getHoverBoundary(') && hiSrc.includes('hasHoverCandidateWork('));

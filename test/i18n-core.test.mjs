@@ -655,8 +655,9 @@ test('PR #50 & PR #41/#49: DEFAULT_CONFIG & config.example.json default to auto,
   }
   const ch1Expr = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG);
   assert.ok(Buffer.byteLength(ch1Expr, 'utf8') < 685000, 'Channel 1 bundle must stay < 685,000 B');
+  const ch12Expr = cdp.buildHomeStudioChannelExpression(cdp.DEFAULT_CONFIG);
   for (const k of homeKeys) {
-    assert.ok(ch1Expr.includes(`"${k}"`), `Channel 1 bootCfg __uiSlice must include ${k}`);
+    assert.ok(ch12Expr.includes(`"${k}"`), `Channel 12 homeStudio i18n slice must include ${k}`);
   }
 
   // Run Channel 1 + Channel 9 settings in VM to verify auto language resolution across 8 languages

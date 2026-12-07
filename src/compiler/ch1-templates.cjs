@@ -15,18 +15,11 @@ const {
 } = require('../config/schema.cjs');
 const { minifySingleSource } = require('./js-string-pool.cjs');
 
-// Channel 1 自身实际消费的最小运行时 key 集（Omni / InlineDiff 均在各自独立通道内自带完整 8 语表，无需重复打入 Channel 1 bootCfg）
+// Channel 1 自身实际消费的最小运行时 key 集（Home Studio / Omni / InlineDiff 各自通道内自带所需词条，无需打入 Ch1 bootCfg）
 const CH1_RUNTIME_UI_KEYS = Object.freeze([
-  'cacheRead', 'cacheShort', 'effortTitle', 'fiveHourLabel',
-  'homeLocalOnlyTag', 'homeLocalScopeNote', 'homeScopeActive', 'homeScopeActiveCount', 'homeScopeAll', 'homeScopeArchivedCount',
-  'kpiCacheHit', 'kpiCalls', 'kpiDays', 'kpiFavModel', 'kpiSessions', 'kpiTokens',
-  'noModelUsage',
   'optHost', 'optLightAlabaster', 'optLightCrystal', 'optMotionOff', 'optMotionStandard', 'optMotionSubtle',
   'optMotionUltra', 'optObsidian', 'optThoughtBilingual', 'optThoughtImmersive', 'optWarm',
-  'quotaEmptyHint', 'quotaJustNow', 'quotaLoading', 'quotaPoolsTitle', 'refreshBtnTitle', 'sessionsUnit',
-  'showLess', 'sidebarLessLabel', 'sidebarMoreLabel', 'studioPlaceholder', 'subagentsUnit', 'swarmBadge',
-  'tabModels', 'tabOverview', 'tabQuotas', 'thinkingEllipsis', 'tokenUnit', 'tokensInShort', 'tokensOutShort',
-  'weeklyLabel', 'workspaceAll', 'workspaceFilterAria',
+  'showLess', 'sidebarLessLabel', 'sidebarMoreLabel', 'studioPlaceholder', 'thinkingEllipsis',
 ]);
 
 function normalizeLangIdNode(rawLang, fallback = 'en') {

@@ -438,7 +438,110 @@
     return { teardown, bumpMetricsEpoch, invalidateSelection, invalidateLayout, measureSnapshot, applyMutations, sync, queue };
   }
 
-  const api = { createSmoothCaretController, snapDevicePx };
+  function createTypingShedBridge(deps = {}) {
+    let lastMascotTypeAt = 0, mascotTypeTm = 0, pendMascotTail = '', lastSnowImeCommitAt = 0, disposed = false;
+    const snowEdHas = new WeakMap();
+    const isDestroyed = () => !!(disposed || deps.isDestroyed?.());
+    const motionReduced = () => !!deps.motionReduced?.();
+    const ceSel = deps.ceSel || '[contenteditable="true"]';
+    const shellSel = deps.shellSel || '#antigravity\\.agentSidePanelInputBox,.surface-composer-card';
+
+    const readTypeTail = (ev, ed) => {
+      if (typeof ev?.data === 'string' && ev.data) return ev.data.slice(-4);
+      const d = getDoc();
+      const s = d?.getSelection?.(), r = s?.rangeCount ? s.getRangeAt?.(0) : null, n = r ? r.endContainer : s?.focusNode;
+      if (n?.nodeType === 3 && (!ed || ed.contains?.(n) !== false)) {
+        const o = r ? r.endOffset : s?.focusOffset || 0;
+        return txtOf(n).slice(M.max(0, o - 4), o);
+      }
+      for (let c = ed, i = 0; c && i < 8; i++) {
+        if (c.nodeType === 3) return txtOf(c).slice(-4);
+        c = c.lastChild || c.childNodes?.[c.childNodes.length - 1];
+      }
+      return '';
+    };
+
+    const estimateSnowCaretRatio = (ed, fallbackCount) => {
+      const sh = ed ? ed.closest?.(shellSel) || null : null;
+      const scEl = sh && sh.querySelector?.(S_CARET);
+      const tf = scEl?.style?.transform;
+      if (typeof tf === 'string') {
+        const m = /translate3d\(\s*([-\d.]+)px/.exec(tf) || /translateX\(\s*([-\d.]+)px/.exec(tf);
+        const sw = sh?.clientWidth || ed?.clientWidth || 0;
+        if (m && sw >= 80) {
+          const r = Number(m[1]) / sw;
+          if (Number.isFinite(r)) return M.max(0.06, M.min(0.94, r));
+        }
+      }
+      let off = -1;
+      const sel = getDoc()?.getSelection?.();
+      const fnNode = sel?.focusNode;
+      if (fnNode && (!ed || ed.contains?.(fnNode) !== false) && Number.isFinite(sel?.focusOffset)) off = sel.focusOffset;
+      const basis = off >= 0 ? off : M.max(0, Number(fallbackCount) || 0);
+      return M.max(0.06, M.min(0.94, 0.08 + ((basis % 44) / 44) * 0.8));
+    };
+
+    function queue(ev, tgt) {
+      const ed = tgt?.closest?.(ceSel) || tgt, fc = ed?.firstChild;
+      if (ed) {
+        const prevCnt = snowEdHas.get(ed) || 0;
+        const isEmptyEd = !fc || (!fc.nextSibling && !String(fc.data ?? fc.nodeValue ?? '').trim());
+        const inpType = String(ev?.inputType || '');
+        const isComposingStep = ev?.type === 'compositionupdate' || (ev?.type === 'input' && (ev?.isComposing === true || inpType === 'insertCompositionText'));
+        const isImeCommit = ev?.type === 'compositionend' && typeof ev?.data === 'string' && !!ev.data.trim();
+        const hasCharData = !isComposingStep && typeof ev?.data === 'string' && ev.data.length > 0;
+        const isEditDelta = !isComposingStep && (isImeCommit || hasCharData || /^(?:delete|insert|history)/i.test(inpType));
+        if (prevCnt >= 2 && isEmptyEd && !isComposingStep) {
+          snowEdHas.set(ed, 0);
+          !motionReduced() && T(() => deps.getSnowEnhancer?.()?.triggerShed?.(ed, { mode: 'burst' }));
+        } else if (isEditDelta) {
+          const nowT = pNow();
+          const isDupAfterIme = ev?.type === 'input' && nowT - lastSnowImeCommitAt < 40;
+          if (isImeCommit) lastSnowImeCommitAt = nowT;
+          const nextCnt = hasCharData ? prevCnt + ev.data.length : /^delete/i.test(inpType) ? M.max(0, prevCnt - 1) : prevCnt + 1;
+          snowEdHas.set(ed, nextCnt);
+          if (!isDupAfterIme && !motionReduced()) {
+            const caretRatio = estimateSnowCaretRatio(ed, nextCnt);
+            T(() => {
+              const sn = deps.getSnowEnhancer?.();
+              if (isFn(sn?.triggerTypingShed)) sn.triggerTypingShed(ed, { caretRatio });
+              else sn?.triggerShed?.(ed, { mode: 'type', caretRatio });
+            });
+          }
+        }
+      }
+      const onUserType = isFn(deps.onUserType) ? deps.onUserType : deps.getOnUserType?.();
+      if (!isFn(onUserType)) return;
+      const t = readTypeTail(ev, ed), now = pNow();
+      if (!t) return;
+      const fire = (v) => { lastMascotTypeAt = pNow(); T(() => (isFn(deps.onUserType) ? deps.onUserType : deps.getOnUserType?.())?.(v)); };
+      if (/[?!\uFF1F\uFF01]/.test(t) || now - lastMascotTypeAt >= 60) {
+        if (mascotTypeTm) { clearTimeout(mascotTypeTm); mascotTypeTm = 0; }
+        pendMascotTail = '';
+        fire(t);
+      } else {
+        pendMascotTail = t;
+        if (!mascotTypeTm) {
+          mascotTypeTm = setTimeout(() => {
+            mascotTypeTm = 0;
+            const p = pendMascotTail;
+            pendMascotTail = '';
+            if (p && !isDestroyed()) fire(p);
+          }, M.max(16, 60 - (now - lastMascotTypeAt)));
+        }
+      }
+    }
+
+    function dispose() {
+      disposed = true;
+      if (mascotTypeTm) { clearTimeout(mascotTypeTm); mascotTypeTm = 0; }
+      pendMascotTail = '';
+    }
+
+    return { queue, estimateSnowCaretRatio, dispose };
+  }
+
+  const api = { createSmoothCaretController, createTypingShedBridge, snapDevicePx };
   if (typeof module === 'object' && module.exports) module.exports = api;
   G.__agPrismSmoothCaret = api;
 })(typeof globalThis < 'u' ? globalThis : window);

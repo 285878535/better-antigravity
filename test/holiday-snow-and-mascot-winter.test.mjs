@@ -575,10 +575,12 @@ test('W1/W3: tightened isSnowRafCallback and overlay unmount / pane-isolation sa
 
 test('W1/W3: ui-runtime wires composer="off" & motion="off" SnowEnhancer, domBus busy signal, IME compositionend & interaction marks', () => {
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const scSrc = fs.readFileSync(path.join(ROOT, 'smooth-caret.js'), 'utf8');
   assert.ok(uiSrc.includes('if (destroyed) return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);'));
   assert.ok(uiSrc.includes('getDomBus: () => getDomBus()'));
   assert.ok(uiSrc.includes("if ((type === 'input' || type === 'compositionend') && cl(tg, S_IB)) queueMascotUserType(ev, tg);"));
-  assert.ok(uiSrc.includes('triggerTypingShed'));
+  assert.ok(uiSrc.includes('createTypingShedBridge'));
+  assert.ok(scSrc.includes('triggerTypingShed'));
   assert.ok(uiSrc.includes('markInteraction'));
 });
 

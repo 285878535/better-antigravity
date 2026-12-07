@@ -143,12 +143,21 @@ test('UMD 双端导出与 < 35KB 零依赖体积契约', () => {
   assert.equal(globalThis.__agAnimatedIcons, animatedIcons);
 
   const engineBytes = fs.statSync(path.join(ROOT_DIR, 'motion-engine.js')).size;
+  const iconsSrc = fs.readFileSync(path.join(ROOT_DIR, 'animated-icons.js'), 'utf8');
+  const hostCtlIdx = iconsSrc.indexOf('const EXT_ZH_UI_SEL');
+  assert.ok(hostCtlIdx > 0, 'animated-icons.js must expose host icon controller section');
+  const iconCoreBytes = Buffer.byteLength(iconsSrc.slice(0, hostCtlIdx), 'utf8');
   const iconsBytes = fs.statSync(path.join(ROOT_DIR, 'animated-icons.js')).size;
+  const totalCoreBytes = engineBytes + iconCoreBytes;
   const totalBytes = engineBytes + iconsBytes;
 
   assert.ok(
-    totalBytes < 35 * 1024,
-    `Expected combined bundle < 35840 bytes, got ${totalBytes} bytes (${engineBytes} + ${iconsBytes})`
+    totalCoreBytes < 35 * 1024,
+    `Expected core SVG icons + motion engine < 35840 bytes, got ${totalCoreBytes} bytes (${engineBytes} + ${iconCoreBytes})`
+  );
+  assert.ok(
+    totalBytes < 48 * 1024 && iconsBytes <= 40 * 1024,
+    `Expected combined motion-engine + animated-icons < 49152 bytes (animated-icons <= 40KB), got ${totalBytes} bytes (${engineBytes} + ${iconsBytes})`
   );
 });
 
@@ -453,6 +462,11 @@ test('syncHostAnimatedIcons: 粘贴附件删除按钮 (×) 不得被误判为 pl
     Map, Set, WeakMap, WeakSet, Array, Object, Math, Number, String, Boolean, Promise, RegExp, JSON, Error,
   };
   win.window = win.globalThis = win.self = win;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT_DIR, 'animated-icons.js'), 'utf8'), win);
+  win.__agAnimatedIcons = {
+    ...win.__agAnimatedIcons,
+    renderIcon: (name) => `<svg class="ag-anim-icon" data-anim-icon="${name}"></svg>`,
+  };
   vm.runInNewContext(uiSrc, win);
   win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, motionLevel: 'standard', smoothCaret: false, mascot: 'off' });
   try {

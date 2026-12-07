@@ -3059,7 +3059,9 @@ test('Usage & Speed Monitor coexistence: container & body-mounted #ag-usage-moni
   assert.ok(omniSrc.includes("id === 'ag-usage-monitor-capsule' || id === 'ag-usage-monitor-portal'"), 'omni-client mutation fast-path must exempt usage-monitor capsule/portal');
 
   const uiRtSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
-  assert.ok(uiRtSrc.includes('#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal'), 'ui-runtime EXT_ZH_UI_SEL must exempt usage-monitor capsule/portal');
+  const aiSrc = fs.readFileSync(path.join(ROOT_DIR, 'animated-icons.js'), 'utf8');
+  assert.ok(aiSrc.includes('#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal'), 'animated-icons EXT_ZH_UI_SEL must exempt usage-monitor capsule/portal');
+  assert.ok(uiRtSrc.includes('animatedIcons?.EXT_ZH_UI_SEL'), 'ui-runtime OWN_PLUGIN_SELECTOR must include EXT_ZH_UI_SEL from animated-icons');
 
   const fbSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'pulse-dashboard', 'inline-fallback.js'), 'utf8');
   assert.ok(fbSrc.includes(',#ag-usage-monitor-capsule,#ag-usage-monitor-portal'), 'inline-fallback IGN_S must exempt usage-monitor capsule/portal');

@@ -1188,6 +1188,16 @@ test('Home snow --ag-cs-snow-top sync (mascot-independent), targetFps native fal
   const advanceTimers = (ms) => { nowMs += ms; for (const [id, t] of [...timers.entries()]) { if (t.due <= nowMs) { timers.delete(id); t.fn(); } } };
 
   // 1) Verify --ag-cs-snow-top works even when mascot is OFF
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'smooth-caret.js'), 'utf8'), win);
+  win.__agPrismSmoothCaret = {
+    ...win.__agPrismSmoothCaret,
+    createSmoothCaretController: () => ({
+      queue(isTyping, force, focusIn, scroll) { caretQueueCalls.push({ isTyping, force, focusIn, scroll }); },
+      invalidateSelection() { caretInvalidateCalls += 1; },
+      measureSnapshot() { return null; },
+      applyMutations() {}, sync() {}, bumpMetricsEpoch() {}, teardown() {},
+    }),
+  };
   vm.runInNewContext(uiSrc, win);
   win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'off', composerRestyle: true, smoothCaret: true });
   flushRafs();
