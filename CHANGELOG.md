@@ -5,6 +5,57 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.10] - 2026-12-08
+
+> **Pre-release Beta Train**: This beta release eliminates the ~7.2s main-thread telemetry freeze caused by uncached `27.93 MB` `GetCascadeTrajectory` reloads and combines Windows memory polling into a single `tasklist.exe` call, resolves translation English flash-of-untranslated-content (FOUC) across thought blocks, tool calls, and session titles via pre-paint microtask hydration and three dedicated LRU pools, fixes Windows middle-mouse autoscroll lockups and composer Y-axis coordinate drift, adds bottom-edge ambient prism reflections and idle focused `conv-aura` breathing (`#213`), hardens UTF-8 BOM config parsing and `features.mascot` recovery (`#338`, `PR #211`), fixes light-mode `soft` menu double borders (`#356`), and integrates four community PRs (`PR #352` / `#351`, `PR #355`, `PR #357`, `PR #358`). `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.
+>
+> **预发布 Beta 班车**：本版本重点攻克两项深度卡顿与闪屏根因——消除本地遥测每 ~7.2 秒穿透缓存重拉 `27.93 MB` 大轨迹引发的 440–757 ms 主线程假死并合并为单次 `tasklist.exe` 采样，通过 Paint 前微任务 0ms 缓存直贴与思考/工具摘要/标题三池独立预热彻底消除翻译先闪英文后跳回中文的问题；同时新增聊天区 Windows 鼠标中键双模防卡死滚屏、根治输入框 Y 轴坐标漂移、为顶部通知卡与回底按钮接入偏弱底边借光棱镜并恢复聚焦空闲态底部氛围光微动（`#213`），加固 `config.json` 去 BOM 与桌宠升级自愈（`#338`、`PR #211`），修复浅色 `soft` 下拉菜单双层露边（`#356`），并合并 4 项社区贡献（`PR #352` / `#351`、`PR #355`、`PR #357`、`PR #358`）。`v1.0.8` 继续作为正式版 `latest`，AGY Dock 官方市场 `.zip` 包仅随正式版发布。
+>
+> *3D Periodic Table Console attribution: integrated by the same author from [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### English Summary
+
+#### Performance, Telemetry & Zero-Flash Translation
+- **Eliminated ~7.2s Telemetry Stall & Single-Spawn Memory Polling**: Aligned `telemetry-scope.mjs`, `telemetry-cache.mjs`, `client.mjs`, `store.mjs`, and `inline-fallback.js` so local windows reuse `PeekContextState` probes and 10s/20s/60s settled trajectory caches instead of bypassing them every ~7.2s; added explicit-baseline (`lastStepCount` + `lastStepSig` + `force` passthrough) zero-RPC preflight in `renderer-rpc-adapter.mjs` while keeping cold/full aggregation reads exact; and merged Windows LS + IDE memory probes into a single `tasklist.exe` spawn (`getCombinedMemoryStatsAsync`).
+- **Pre-Paint Microtask Translation & Three-Pool Cache Warmup**: Fixed `host-i18n-runtime.js` `textSnapshots` loop-guard comparison (`expected === raw`), connected `thought-client.js` and `tool-step-verbs.js` to incremental microtask `thought-fast-cache` hydration (`<=1.5ms` budget, zero layout reads) for viewport thought blocks, tool verbs, summaries, breadcrumbs, and `Ch18` vertical-tab labels, and split `translator-service.mjs` into three isolated LRU pools (thought `600`, tool summary `1500`, title `1000`) with cold-start short-translation warmup and normalized path/number template reuse.
+- **Targeted Two-Stage Windows Archive Gate (`#351`, PR `#352`)**: Added two-stage `tasklist` discovery (`sidecars/daemon/archive-win-tasklist.mjs`) querying targeted `Antigravity.exe /V` titles instead of unfiltered `/V` across 550+ processes, avoiding 7s offline-archive timeouts.
+
+#### Input Reliability, Optics & UI Fixes
+- **Windows Middle-Mouse Autoscroll & Click Guards**: Added `e.button !== 0` filtering across six click handlers, allowed middle-button cruise passthrough in `context-guard-shield.js`, and introduced a lightweight `Ch15` middle-autoscroll controller supporting both hold-drag and click-to-cruise with 1ms `(buttons & 4) === 0` / `Esc` / `blur` self-healing.
+- **Composer Y-Axis Invalidation & Ambient Optics (`#213`)**: Dispatched WAAPI settle invalidations without polluting `conversation-view` exit transforms, propagated vertical translation invalidation across prism rim, smooth caret, optics layout, mica sampler, and holiday snow, and tightened mascot shell avoidance. Added subtle bottom-edge ambient reflection (`data-ag-cs-prism-reflect="bottom"`) for hook/approval top cards and `.agy-scroll-bottom`, plus gentle dual-harmonic `conv-aura` breathing when the window is focused and idle (0fps sleep on blur or `performance`/`eco`/`subtle` modes).
+- **Light-Mode `soft` Menu Border & Pinned Dock Geometry (`#356`, PR `#357`, PR `#358`)**: Deduplicated `.agy-overlay [role="menu"]` borders/shadows under light mode and synchronized `13px` corner radius with `soft` (`--nux-radius-lg`) with `0 B` dark-CSS change; fixed Windows pinned `.agy-sheet` 30px duplicate top whitespace and right-slot `toggle-aux-sidebar` yielding; and stabilized `.group-head, .dock-card-head` height to eliminate reset-button vertical shift.
+
+#### Config Self-Healing, Multi-Remote Git Sync & CI Stability
+- **UTF-8 BOM Config Strip & Mascot Upgrade Recovery (`#338`, PR `#211`, PR `#357`)**: Stripped leading UTF-8 BOM in `store.cjs`, auto-healed legacy `features.mascot: false` upgrades via shared `syncMascotFeatureOnPatch` in `schema.cjs`, and restored `features.mascot` / `hiddenDockTabs` fallback bindings in `rpc-dispatcher.mjs`.
+- **Tracking-Remote Git Sync & CI Flake Fixes (PR `#355`)**: Respected `branch.<name>.remote/merge` in `repo-update-coordinator.mjs` with `origin` fallback and `--ff-only --no-recurse-submodules`, replaced fixed 95ms waits in `test/wallpaper-wgc-runner.test.mjs` with bounded polling, and added `1.0.9-beta.10 > 1.0.9-beta.9` semver verification.
+
+---
+
+### 中文更新摘要
+
+#### 性能治本、归档加固与翻译零闪屏
+- **彻底消除遥测约 7.2 秒周期性假死与合并进程采样**：拉平 `telemetry-scope.mjs`、`telemetry-cache.mjs`、`client.mjs`、`store.mjs` 与 `inline-fallback.js` 的本地窗口 `PeekContextState` 与 10s/20s/60s 长缓存策略，杜绝 4.5s 穿透重复全量拉取 `27.93 MB` `GetCascadeTrajectory`；在 `renderer-rpc-adapter.mjs` 新增带显式基线（`lastStepCount` + `lastStepSig` + `force` 透传）的 0ms 零 RPC 预检并守住冷启动/汇总全量读取精度；将存储守卫双次 `tasklist.exe` 合并为单次采集。
+- **全仓思考/工具/会话标题翻译 Paint 前 0ms 直贴与三池独立预热**：修正 `host-i18n-runtime.js` `textSnapshots` 防回环比较条件（`expected === raw`），为 `thought-client.js` 与 `tool-step-verbs.js` 接入 Paint 前 `<=1.5ms` 零布局读取微任务直贴通道（覆盖视口思考块、工具动词、工具摘要、面包屑及 `Ch18` 纵向标签），并在 `translator-service.mjs` 拆分思考（600）/工具摘要（1500）/标题（1000）三座独立 LRU 缓存池，支持冷启短译明文表预热与路径/数字模板归一化复用，消除闪回英文现象。
+- **Windows 两阶段定向 `tasklist` 归档防超时（`#351`、PR `#352`）**：新增 `archive-win-tasklist.mjs` 先无 `/V` 查 PID 再定向检查 `Antigravity.exe /V` 标题，解决 550+ 进程全量 `/V` 超 7 秒阻塞离线归档与重启的问题。
+
+#### 交互可靠性、光学细节与界面精修
+- **Windows 鼠标中键防卡死双模滚屏与点击守卫**：补全 6 处未过滤 `e.button !== 0` 的点击监听、`context-guard-shield.js` 放行中键巡航，并在 `Ch15` 新增轻量中键自动滚屏控制器（支持按住拖拽与点击巡航，松键/`Esc`/`blur` 1ms 自愈不卡死）。
+- **输入框 Y 轴坐标失效修复与氛围光细节（`#213`）**：修正入场动画结束与纯垂直平移场景下棱镜、平滑光标、几何布局、毛玻璃与下雪装饰的坐标缓存失效（退场不污染 `conversation-view`），并收紧桌宠避让壳层判定；为 Hook/权限通知顶卡及 `.agy-scroll-bottom` 回底按钮接入偏弱底边环境借光反射棱镜；恢复对话页聚焦且非运行期底部 `conv-aura` 轻柔双谐波呼吸微动（失焦与 `performance`/`eco`/`subtle` 档严格 0fps 休眠）。
+- **浅色 `soft` 菜单双层露边与 Windows 固定 Dock 几何对齐（`#356`、PR `#357`、PR `#358`）**：修复浅色模式下 `.agy-overlay [role="menu"]` 双层描边阴影并将硬编码 `13px` 圆角联动 `soft` 变量（深色 CSS `0 B` 改动）；消除 Windows 固定 Prism Dock `.agy-sheet` 顶部 30px 重复留白、对齐标题栏内边距并精准让位右上辅助栏开关；为 Dock 分组头补充 `min-height: 20px` 消除重置按钮显隐 3–4px 跳动。
+
+#### 配置自愈、多远端 Git 同步与测试稳态
+- **配置去 UTF-8 BOM 与桌宠升级兜底自愈（`#338`、PR `#211`、PR `#357`）**：读取 `config.json` 时自动剥离 UTF-8 BOM，`schema.cjs` 共享 `syncMascotFeatureOnPatch` 自动修复旧版升级残留的 `features.mascot: false` 死锁，并在 `rpc-dispatcher.mjs` 补齐无编排器时的切换兜底恢复。
+- **多 Remote Git 跟踪分支识别与 CI 抗抖动（PR `#355`）**：`repo-update-coordinator.mjs` 改为读取 `branch.<name>.remote/merge` 跟踪远端（缺省回退 `origin`，保留 `--ff-only --no-recurse-submodules` 与本地校验）；`test/wallpaper-wgc-runner.test.mjs` 改为有界轮询消除 95ms 定时微抖，并补齐 `1.0.9-beta.10 > 1.0.9-beta.9` 语义版本断言。
+
+### Acknowledgements / 社区致谢（Community Credits）
+- `@fjl-gj` — Windows 两阶段定向 `tasklist` 离线归档退出门禁防超时修复（`PR #352` / `#351`）
+- `@beihuNF` — Windows 固定 Prism Dock 顶部留白与右槽避让对齐、桌宠切换兜底恢复及 Dock 标题头防跳动（`PR #358`, `PR #357`）
+- `@OyatsuSuki` — 多 remote 仓库 Git 跟踪分支远端识别与在线热同步修复（`PR #355`）
+- `@PeterNiu7403` — `config.json` 读取自动剥离 UTF-8 BOM 修复（`PR #211`）
+- `@zengas7` — 反馈浅色模式 + `soft` 圆角下插件下拉菜单双层露边与圆角错位问题（`#356`）
+- `@Zoe-spec-max`、`@Boooil` — 反馈与在 `beta.9` 复测全新安装及升级后桌宠 `features.mascot` 不显示的问题（`#338`）
+- `@wmy5555` — 提出聚焦空闲状态下对话页底部环境氛围光保持细腻微流动的体验建议（`#213`）
+
 ## [1.0.9-beta.9] - 2026-12-07
 
 > **Pre-release Beta Train**: This stabilization and architecture-slimming beta release eliminates cursor-tracked prism rim translation drift when toggling sidebars in full-window subagent sessions, resolves Prism Dock `language="auto"` locale short-circuiting (`#349`), stops forcibly appending `/v1` to custom AI relay URLs (`#347`), aligns `v2.38.0` compact composer snow ridges (`#348`), fixes three Wallpaper Mica / maximized side-panel / Studio Home layout issues (`#350`), integrates `@beihuNF`'s macOS PRs (`#344`, `#346` / `#343`), and delivers major codebase slimming across core runtime, composer drafts, offline archival, telemetry capsule, and effort slider. `v1.0.8` remains the Stable `latest` release; AGY Dock `.zip` packages are published on Stable releases only.

@@ -46,7 +46,7 @@
     const qsa = (s) => getDoc()?.querySelectorAll?.(s) || [];
     const clrOffs = (m) => { for (const f of m.values()) T(f); m.clear(); };
     const edgeD = (x, y, w, h) => Math.hypot(x < 0 ? -x : x > w ? x - w : 0, y < 0 ? -y : y > h ? y - h : 0);
-    const addObs = (b, m, s, bus, ro, cb) => { if (bus?.observeSize) { if (!m.has(b)) T(() => m.set(b, bus.observeSize(b, cb))); } else if (ro && !s.has(b)) T(() => { ro.observe(b); s.add(b); }); };
+    const addObs = (box, m, s, bus, ro, cb) => { if (bus?.observeSize) { if (!m.has(box)) T(() => m.set(box, bus.observeSize(box, cb))); } else if (ro && !s.has(box)) T(() => { ro.observe(box); s.add(box); }); };
     const pruneObs = (m, s, ro, keep) => { dropMap(m, keep); if (ro) for (const o of [...s]) if (!keep(o)) { T(() => ro.unobserve?.(o)); s.delete(o); } };
     const zClr = (cv) => T(() => { const c = cv.getContext?.('2d'); if (c && cv.width > 0 && cv.height > 0) c.clearRect(0, 0, cv.width, cv.height); });
     const emitComp = (v) => {
