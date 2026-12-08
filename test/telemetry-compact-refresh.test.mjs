@@ -1021,3 +1021,926 @@ test('Telemetry { unchanged: true } broadcasts shared __agPrismMetricsLast snaps
     ctl.destroy();
   }
 });
+
+test('PR #217 store TTL guard: 0 GetUserStatus RPCs inside 60s TTL; quotaRefresh replaces quota on account switch and keeps replay timestamps', async (t) => {
+  let email = 'first@example.test', remaining = 0.2, userStatusCalls = 0, reads = 0;
+  const fetchedAt = Date.now() - 10_000;
+  const store = new MetricsStore({
+    async discover() { return { pid: 1 }; },
+    async call(method) {
+      if (method === 'GetUserStatus') {
+        userStatusCalls++;
+        return { userStatus: { email } };
+      }
+      assert.equal(method, 'RetrieveUserQuotaSummary');
+      reads++;
+      return { fetchedAt, response: { groups: [{ displayName: 'Gemini', buckets: [
+        { bucketId: 'weekly', window: 'weekly', remainingFraction: remaining },
+      ] }] } };
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => store.dispose());
+  const snapshot = (opts = {}) => store.snapshot({ selectLatest: false, ...opts });
+  const a = await snapshot();
+  assert.equal(userStatusCalls, 1);
+  assert.equal(reads, 1);
+  // Routine snapshot inside 60s TTL must hit TTL guard before GetUserStatus (0 RPCs)
+  assert.equal((await snapshot()).quotaContext, a.quotaContext);
+  assert.equal(userStatusCalls, 1, 'Routine snapshot inside 60s TTL must NOT call GetUserStatus');
+  assert.equal(reads, 1);
+  // Account switch with explicit quotaRefresh replaces quota & updates quotaContext while preserving fetchedAt
+  email = 'second@example.test';
+  remaining = 0.8;
+  const b = await snapshot({ quotaRefresh: true });
+  assert.equal(userStatusCalls, 2);
+  assert.equal(reads, 2);
+  assert.equal(b.groups[0].windows.weekly.remaining, 0.8);
+  assert.notEqual(a.quotaContext, b.quotaContext);
+  assert.match(b.quotaContext, /^[a-f0-9]{64}$/);
+  assert.equal(b.quotaUpdatedAt, new Date(fetchedAt).toISOString());
+});
+
+test('Issue #221: multimodal PDF 512K context calibrates non-compacted usage while preserving post-compaction drop and checkpoint isolation', () => {
+  const t0 = '2026-11-30T10:00:00.000Z';
+  const t1 = '2026-11-30T10:00:10.000Z';
+  const tCp = '2026-11-30T10:01:00.000Z';
+
+  // 1) Branch 3 (default chatStartMetadata): host under-reports 30.6K during 82-page PDF, usage = 3278 + 154065 + 0 + 5657 = 163000
+  const pdfChatGen = (stepIdx, estTokens, usageOverride = {}) => ({
+    stepIndices: [stepIdx],
+    chatModel: {
+      model: 1427,
+      modelDisplayName: 'Gemini 4 Carbon (High)',
+      responseModel: 'gemini-4-carbon',
+      usage: {
+        model: 1427,
+        inputTokens: '3278',
+        cacheReadTokens: '154065',
+        cacheWriteTokens: '0',
+        outputTokens: '6000',
+        responseOutputTokens: '5657',
+        thinkingOutputTokens: '343',
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        responseId: `pdf-${stepIdx}`,
+        ...usageOverride,
+      },
+      chatStartMetadata: {
+        createdAt: t0,
+        startStepIndex: Math.max(0, stepIdx - 1),
+        contextWindowMetadata: { estimatedTokensUsed: estTokens, maxContextTokens: 512000 },
+      },
+    },
+  });
+
+  const pdfBranch3 = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 2,
+    numTotalGeneratorMetadata: 1,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(pdfBranch3.context.usedTokens, 163000);
+  assert.equal(pdfBranch3.context.maxTokens, 512000);
+  assert.ok(Math.abs(pdfBranch3.context.usedFraction - 163000 / 512000) < 1e-6);
+
+  // 2) Branch 1 (non-compacted live cwu newer step): still calibrates upward via Math.max
+  const pdfBranch1 = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 1,
+    contextWindowUsage: { estimatedTokensUsed: 32000, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 2 },
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_READ_FILE', metadata: { createdAt: t1, completedAt: t1 } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(pdfBranch1.context.usedTokens, 163000);
+  assert.equal(pdfBranch1.context.compacted, undefined);
+
+  // 3) Cap at maxContextTokens (512000) if usage total exceeds 512000
+  const capped = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 2,
+    numTotalGeneratorMetadata: 1,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'x', toolCalls: [] } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 40000, { inputTokens: '500000', cacheReadTokens: '30000', responseOutputTokens: '5000', outputTokens: '5000' })],
+    },
+  });
+  assert.equal(capped.context.usedTokens, 512000);
+
+  // 4) Post-compaction pass-through: cwuAfterCompact=true keeps low 26K despite prior 163K PDF usage
+  const postCompact = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 1,
+    contextWindowUsage: { estimatedTokensUsed: 26000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 2 },
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 26000 } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(postCompact.context.usedTokens, 26000);
+  assert.equal(postCompact.context.compacted, true);
+
+  // 5) Non-main CHECKPOINT generator must NOT pollute main PLANNER_RESPONSE usage calibration
+  const intentCpOnly = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 2,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: true } },
+      ],
+      generatorMetadata: [
+        pdfChatGen(1, 30600),
+        {
+          stepIndices: [2],
+          chatModel: {
+            model: 1427,
+            usage: { inputTokens: '900000', cacheReadTokens: '0', cacheWriteTokens: '0', outputTokens: '500', responseOutputTokens: '500', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'cp-2' },
+            chatStartMetadata: { createdAt: tCp, startStepIndex: 2 },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(intentCpOnly.context.usedTokens, 163000, 'Checkpoint generator must not override main PLANNER_RESPONSE calibration');
+});
+
+test('fetchBackendTrajectorySummaries defers GetAllCascadeTrajectories during cold boot / unverified session heal unless force=true', async () => {
+  const { fetchBackendTrajectorySummaries } = await import('../src/daemon/telemetry-service.mjs');
+  let lsCalls = 0;
+  const fakeClient = {
+    async call(method) {
+      if (method === 'GetAllCascadeTrajectories') lsCalls += 1;
+      return {
+        trajectorySummaries: {
+          [CID_1]: { stepCount: 5, lastModifiedTime: { seconds: '1700000000' } },
+        },
+      };
+    },
+  };
+  const liveSession = { wsUrl: 'ws://127.0.0.1:8837/page/1', sidebarHostVerified: false, _coldBootUntilMs: Date.now() + 12000 };
+  const tel = {
+    _getSessions: () => new Map([[liveSession.wsUrl, liveSession]]),
+    _backendSummariesCache: new Map(),
+  };
+
+  const deferredPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, false, { scopeKey: 'local' });
+  assert.equal(lsCalls, 0, 'Background summary fetch must defer GetAllCascadeTrajectories while session is booting/unverified');
+  assert.equal(deferredPack.deferred, true);
+  assert.equal(deferredPack.list.length, 0);
+
+  const forcedPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, true, { scopeKey: 'local' });
+  assert.equal(lsCalls, 1, 'Explicit force=true summary fetch must still query GetAllCascadeTrajectories');
+  assert.equal(forcedPack.list.length, 1);
+
+  // Subsequent deferred call inside 120s must return stale cached forcedPack without calling LS again
+  const cachedPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, false, { scopeKey: 'local' });
+  assert.equal(lsCalls, 1);
+  assert.equal(cachedPack.list.length, 1);
+});
+
+test('B7-4: inline-fallback clears uncached switches to neutral dash, pulse-vial-bridge drops late/ambiguous replies, telemetry-cache binds multi-window entries & reader avoids double RPC', async () => {
+  const { releaseIdleTelemetry } = await import('../src/daemon/telemetry-cache.mjs');
+  const { RPC_ROUTE_STORAGE } = await import('../src/daemon/constants.mjs');
+  const bridgeMod = require(path.join(ROOT, 'pulse-vial-bridge.js'));
+
+  // 1) TrajectoryReader avoids double RPC on repeated subtrajectory read & fresh switch missing entry
+  let summaryRpcCount = 0;
+  let clock = 100000;
+  const reader = new TrajectoryReader({
+    now: () => clock,
+    discover: async () => ({ pid: 7, port: 5151, csrf: 'tok-7' }),
+    call: async (method, body) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        summaryRpcCount++;
+        return body.excludeSubtrajectories
+          ? { trajectorySummaries: { [CID_1]: { stepCount: 1, status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: 't1' } } }
+          : { trajectorySummaries: { [CID_1]: { stepCount: 1, status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: 't1' }, [CID_2]: { stepCount: 1, status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: 't2' } } };
+      }
+      return {
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        numTotalSteps: 1,
+        numTotalGeneratorMetadata: 0,
+        steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T00:00:00Z' } }],
+        trajectory: { cascadeId: body.cascadeId, steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T00:00:00Z' } }], generatorMetadata: [] },
+      };
+    },
+  });
+  await reader.read(CID_1);
+  assert.equal(summaryRpcCount, 1);
+  // First read of subtrajectory CID_2 falls back to sub bucket cleanly
+  await reader.read(CID_2);
+  assert.equal(summaryRpcCount, 2);
+  // Switching back to CID_1 then again to CID_2 within 6s hits cached sub bucket with 0 extra RPCs!
+  clock += 1500;
+  await reader.read(CID_1, { force: false });
+  await reader.read(CID_2, { force: false });
+  assert.equal(summaryRpcCount, 2, 'Repeat subtrajectory switch must hit sub cache without triggering double nosub+sub RPC');
+
+  // 2) telemetry-cache protects recently touched open window from 60s soft release AND propagates preferredEntry in RPC_ROUTE_STORAGE
+  const routeCalls = [];
+  const winA = { pageId: 'win-a', sidebarDocument: 1, _usageScopeVerified: true, session: { closed: false } };
+  const winB = { pageId: 'win-b', sidebarDocument: 2, _usageScopeVerified: true, session: { closed: false } };
+  const telMock = {
+    _entryStores: new Map(),
+    _lazyStore: null,
+    _lazyUsage: null,
+    _lazyLsClient: null,
+    _backendSummariesCache: null,
+    _backendSummariesAt: 0,
+    _scopedTrajCache: new Map(),
+    _scopedTrajInFlight: new Map(),
+    _usageDiskCache: null,
+    _telemetryInFlight: 0,
+    _lastTelemetryActivityAt: 0,
+    _getSessions: () => new Map([['a', winA], ['b', winB]]),
+    resolveEntryScopeKey: () => 'local',
+    invokeRendererLsRpc: async (_method, _body, routeOpts) => {
+      routeCalls.push(routeOpts?.preferredEntry?.pageId || RPC_ROUTE_STORAGE.getStore()?.preferredEntry?.pageId || null);
+      return {};
+    },
+    _getCdp: () => ({ readConfig: () => ({}) }),
+  };
+  const colA = await ensureMetricsCollector(telMock, winA);
+  const colB = await ensureMetricsCollector(telMock, winB);
+  assert.ok(telMock._lazyStore);
+  // Exercise rendererRpc inside _lazyStore to prove winB / winA preferredEntry propagates via RPC_ROUTE_STORAGE
+  telMock._lazyStore.client.discover = async () => ({ pid: 1, port: 0, csrf: '', mode: 'renderer-proxy' });
+  telMock._lazyStore.serverPid = 1;
+  telMock._lazyStore.quotaAt = Date.now();
+  telMock._lazyStore.quota = [];
+  await colB({ conversationId: CID_2, force: true, includeConversations: false }).catch(() => {});
+  await colA({ conversationId: CID_1, force: true, includeConversations: false }).catch(() => {});
+  assert.ok(routeCalls.includes('win-b') && routeCalls.includes('win-a'), `Expected multi-window preferredEntry routing (win-b, win-a), got ${JSON.stringify(routeCalls)}`);
+  // Wait > 65s while open winB was touched recently (< 300s): soft idle release keeps warm caches
+  telMock._lastTelemetryActivityAt = Date.now() - 65000;
+  winA._lastTelemetryTouchAt = Date.now() - 65000;
+  winB._lastTelemetryTouchAt = Date.now() - 65000;
+  assert.equal(releaseIdleTelemetry(telMock, false), false, 'Recently visited open windows must survive 60s soft idle check');
+  // Once > 5m (300s) idle, soft release disposes cleanly
+  winA._lastTelemetryTouchAt = Date.now() - 320000;
+  winB._lastTelemetryTouchAt = Date.now() - 320000;
+  assert.equal(releaseIdleTelemetry(telMock, false), true, 'Open windows past 5m grace must release cleanly');
+
+  // 3) inline-fallback & pulse-vial-bridge: uncached switch clears DOM to '—' (no 4% / 512K), passes selectLatest: false on cid=null, and rejects late out-of-order bridge replies
+  const listeners = new Map();
+  const makeNode = (tag = 'div', id = '') => {
+    const attrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id,
+      className: '',
+      children,
+      childNodes: children,
+      parentNode: null,
+      parentElement: null,
+      hidden: false,
+      isConnected: true,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      textContent: '',
+      shadowRoot: null,
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentNode = c.parentElement = el; children.push(c); return c; },
+      insertBefore(c) { c.parentNode = c.parentElement = el; children.unshift(c); return c; },
+      remove() { el.isConnected = false; },
+      contains(n) { return n === el || children.some((c) => c === n || c.contains?.(n)); },
+      attachShadow() {
+        const sr = makeNode('shadow-root');
+        sr.getElementById = (tid) => sr.querySelector(`#${tid}`);
+        el.shadowRoot = sr;
+        return sr;
+      },
+      matches(sel) {
+        return String(sel).split(',').map((s) => s.trim()).filter(Boolean).some((p) => {
+          if (p.startsWith('#')) return el.id === p.slice(1);
+          if (p.startsWith('.')) return el.className.split(/\s+/).includes(p.slice(1));
+          const m = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(p);
+          if (m) return m[2] !== undefined ? el.getAttribute(m[1]) === m[2] : el.hasAttribute(m[1]);
+          return el.tagName.toLowerCase() === p.toLowerCase();
+        });
+      },
+      closest(sel) {
+        for (let cur = el; cur; cur = cur.parentNode) if (cur.matches?.(sel)) return cur;
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => { for (const c of n.children || []) { if (c.matches?.(sel)) out.push(c); walk(c); } };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 32, right: 640, bottom: 32 }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    return el;
+  };
+  const html = makeNode('html');
+  const body = makeNode('body');
+  html.appendChild(body);
+  const conv = makeNode('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', CID_1);
+  const footer = makeNode('div');
+  footer.className = 'agy-composer-footer';
+  conv.appendChild(footer);
+  body.appendChild(conv);
+  const doc = {
+    hidden: false, documentElement: html, body,
+    createElement: (t) => makeNode(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const win = {
+    document: doc,
+    innerWidth: 1200,
+    location: { href: `https://127.0.0.1/c/${CID_1}`, pathname: `/c/${CID_1}`, hash: '' },
+    history: {
+      pushState(_s, _t, u) { if (u) { win.location.pathname = String(u); win.location.href = 'https://127.0.0.1' + String(u); } },
+      replaceState(_s, _t, u) { if (u) { win.location.pathname = String(u); win.location.href = 'https://127.0.0.1' + String(u); } },
+    },
+    addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); },
+    removeEventListener(ev, fn) { listeners.get(ev)?.delete(fn); },
+    MutationObserver: class { observe() {} disconnect() {} },
+  };
+  const pendingResolvers = [];
+  const sentInputs = [];
+  win.__agPrismMetricsCall = (raw) => {
+    const req = JSON.parse(raw);
+    sentInputs.push(req.input);
+    pendingResolvers.push({ id: req.id, cid: req.input.conversationId });
+  };
+  const ctl = inlineMod.createTelemetryController({ window: win, document: doc });
+  try {
+    ctl.sync({ telemetryModule: 'on' });
+    await sleep(15);
+    const bar = doc.getElementById('ag-prism-pulse-bar');
+    assert.ok(bar?.shadowRoot);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '—', 'Initial placeholder must not show fake 0% / 4%');
+    // Resolve CID_1 at 78%
+    const r1 = pendingResolvers.shift();
+    win.__agPrismMetricsResolve(r1.id, {
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_1, model: 'Gemini 4 Neon', context: { model: 'Gemini 4 Neon', usedTokens: 400000, maxTokens: 512000, usedFraction: 0.78125, sampledAt: Date.now() } },
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '78%');
+
+    // Switch to uncached empty new conversation (cid = null): clears DOM synchronously to '—' and sends selectLatest: false
+    conv.removeAttribute('data-cascade-id');
+    win.history.pushState({}, '', '/workspace');
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '—', 'Switch to uncached/null conv must clear stale 78% immediately');
+    assert.equal(bar.shadowRoot.getElementById('context-tokens').textContent, '—');
+    await sleep(50);
+    const lastInp = sentInputs.at(-1);
+    assert.equal(lastInp.conversationId, null);
+    assert.equal(lastInp.selectLatest, false, 'cid=null fetch must explicitly pass selectLatest: false');
+
+    // Bridge test: reqSeq + cid guard drops stale slow response for CID_1 after switching to CID_2
+    let resolveSlowCid1;
+    const bridgeCalls = [];
+    win.agPulseHost = {
+      getMetrics: (inp) => {
+        bridgeCalls.push(inp);
+        if (inp.conversationId === CID_1) {
+          return new Promise((r) => { resolveSlowCid1 = r; });
+        }
+        return Promise.resolve({
+          quotaContext: 'acct-1',
+          speed: { conversationId: CID_2, model: 'Claude Opus 5.5', context: { model: 'Claude Opus 5.5', usedTokens: 200000, maxTokens: 1000000, usedFraction: 0.2, sampledAt: Date.now() + 50 } },
+        });
+      },
+    };
+    conv.setAttribute('data-cascade-id', CID_1);
+    win.location.pathname = '/c/' + CID_1;
+    const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+    const pSlow = bridge.sync();
+    conv.setAttribute('data-cascade-id', CID_2);
+    win.history.pushState({}, '', '/c/' + CID_2);
+    await bridge.sync();
+    resolveSlowCid1?.({
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_1, context: { usedTokens: 490000, maxTokens: 512000, usedFraction: 0.96, sampledAt: Date.now() + 5000 } },
+    });
+    await pSlow;
+    const dbg = bridge.getDebugState();
+    assert.equal(dbg.usedTokens, 200000, 'Late CID_1 response must be discarded even with newer sampledAt timestamp');
+    assert.equal(dbg.maxTokens, 1000000);
+    bridge.destroy();
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('P1-2: inline-fallback guards single-pane URL navigation against lagging [data-cascade-id] DOM mutations and drops late rapid-switch replies', async () => {
+  const CID_3 = '33333333-4444-4555-8666-777777777777';
+  const listeners = new Map();
+  const mos = [];
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const kids = [];
+    let txt = '';
+    const el = {
+      tagName: tag.toUpperCase(), nodeType: 1, id: '', className: '', children: kids, childNodes: kids,
+      parentNode: null, get parentElement() { return el.parentNode; }, hidden: false,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      isConnected: true, shadowRoot: null,
+      get textContent() { return txt || kids.map((c) => c.textContent).join(''); },
+      set textContent(v) { txt = String(v ?? ''); },
+      setAttribute(k, v) { attrs.set(String(k), String(v)); if (k === 'id') el.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentNode = el; kids.push(c); return c; },
+      remove() { const i = el.parentNode?.children?.indexOf(el) ?? -1; if (i >= 0) el.parentNode.children.splice(i, 1); el.parentNode = null; },
+      contains(n) { return n === el || kids.some((c) => c === n || c.contains?.(n)); },
+      attachShadow() { const sr = makeNode('shadow-root'); sr.getElementById = (tid) => sr.querySelector(`#${tid}`); el.shadowRoot = sr; return sr; },
+      matches(sel) {
+        return String(sel).split(',').map((s) => s.trim()).filter(Boolean).some((p) => {
+          if (p.startsWith('#')) return el.id === p.slice(1);
+          if (p.startsWith('.')) return el.className.split(/\s+/).includes(p.slice(1));
+          const m = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(p);
+          if (m) return m[2] !== undefined ? el.getAttribute(m[1]) === m[2] : el.hasAttribute(m[1]);
+          return el.tagName.toLowerCase() === p.toLowerCase();
+        });
+      },
+      closest(sel) { for (let c = el; c; c = c.parentNode) if (c.matches?.(sel)) return c; return null; },
+      querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children || []) { if (c.matches?.(sel)) o.push(c); w(c); } }; w(el); return o; },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 32, right: 640, bottom: 32 }),
+      addEventListener() {}, removeEventListener() {},
+    };
+    return el;
+  };
+  const html = makeNode('html');
+  const body = makeNode('body');
+  html.appendChild(body);
+  const conv = makeNode('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', CID_1);
+  const footer = makeNode('div');
+  footer.className = 'agy-composer-footer';
+  conv.appendChild(footer);
+  body.appendChild(conv);
+  const doc = {
+    hidden: false, documentElement: html, body,
+    createElement: (t) => makeNode(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const win = {
+    document: doc, innerWidth: 1200,
+    location: { href: `https://127.0.0.1/c/${CID_1}`, pathname: `/c/${CID_1}`, hash: '' },
+    history: {
+      pushState(_s, _t, u) { if (u) { win.location.pathname = String(u); win.location.href = 'https://127.0.0.1' + String(u); } },
+      replaceState(_s, _t, u) { if (u) { win.location.pathname = String(u); win.location.href = 'https://127.0.0.1' + String(u); } },
+    },
+    addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); },
+    removeEventListener(ev, fn) { listeners.get(ev)?.delete(fn); },
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; mos.push(this); }
+      observe() {}
+      disconnect() {}
+    },
+  };
+  const pending = [];
+  win.__agPrismMetricsCall = (raw) => {
+    const req = JSON.parse(raw);
+    pending.push({ id: req.id, cid: req.input.conversationId });
+  };
+  const ctl = inlineMod.createTelemetryController({ window: win, document: doc });
+  try {
+    ctl.sync({ telemetryModule: 'on' });
+    await sleep(15);
+    const bar = doc.getElementById('ag-prism-pulse-bar');
+    assert.ok(bar?.shadowRoot);
+    const r1 = pending.shift();
+    assert.equal(r1.cid, CID_1);
+    win.__agPrismMetricsResolve(r1.id, {
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_1, model: 'Gemini 4 Neon', context: { model: 'Gemini 4 Neon', usedTokens: 390000, maxTokens: 500000, usedFraction: 0.78, sampledAt: 10000 } },
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '78%');
+
+    // Navigate to CID_2 via URL while [data-cascade-id] in DOM STILL lags on CID_1
+    win.history.pushState({}, '', `/c/${CID_2}`);
+    // Simulate intermediate DOM mutation scan firing before React commits data-cascade-id = CID_2
+    for (const mo of mos) mo.cb([{ type: 'attributes', attributeName: 'data-cascade-id', target: conv }]);
+    await sleep(50);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '—', 'Lagging CID_1 DOM attribute must not revert UI back to stale 78%');
+
+    const r2 = pending.filter((p) => p.cid === CID_2).pop();
+    assert.ok(r2, 'Controller must fetch metrics for pendingNavCid CID_2');
+    // Resolve CID_2 while DOM STILL lags on CID_1 -> must apply and hold 24%!
+    win.__agPrismMetricsResolve(r2.id, {
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_2, model: 'Claude Sonnet 4.6', context: { model: 'Claude Sonnet 4.6', usedTokens: 120000, maxTokens: 500000, usedFraction: 0.24, sampledAt: 20000 } },
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '24%', 'Valid CID_2 reply must be accepted and rendered despite lagging DOM CID_1');
+
+    // DOM catches up cleanly without flicker or reverted percentage
+    conv.setAttribute('data-cascade-id', CID_2);
+    for (const mo of mos) mo.cb([{ type: 'attributes', attributeName: 'data-cascade-id', target: conv }]);
+    await sleep(20);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '24%');
+
+    // Rapid switch CID_2 -> CID_3 while CID_2 re-fetch is in flight and DOM lags on CID_2
+    pending.length = 0;
+    void ctl.refresh({ force: true });
+    await sleep(10);
+    const r2Late = pending.shift();
+    assert.equal(r2Late?.cid, CID_2);
+    win.history.pushState({}, '', `/c/${CID_3}`);
+    await sleep(50);
+    const r3 = pending.find((p) => p.cid === CID_3);
+    assert.ok(r3, 'Rapid navigation must start request for CID_3');
+    // Late CID_2 reply arrives first -> must NOT overwrite UI for CID_3!
+    win.__agPrismMetricsResolve(r2Late.id, {
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_2, model: 'Claude Sonnet 4.6', context: { model: 'Claude Sonnet 4.6', usedTokens: 275000, maxTokens: 500000, usedFraction: 0.55, sampledAt: 30000 } },
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '—', 'Stale CID_2 reply after CID_3 navigation must not repaint UI');
+
+    win.__agPrismMetricsResolve(r3.id, {
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_3, model: 'Gemini 4 Neon', context: { model: 'Gemini 4 Neon', usedTokens: 60000, maxTokens: 500000, usedFraction: 0.12, sampledAt: 25000 } },
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '12%');
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('P1-3: non-local-estimate snapshot unconditionally supersedes newer local-estimate without resurrection in inline-fallback & pulse-vial-bridge', async () => {
+  const bridgeMod = require(path.join(ROOT, 'pulse-vial-bridge.js'));
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const kids = [];
+    let txt = '';
+    const el = {
+      tagName: tag.toUpperCase(), nodeType: 1, id: '', className: '', children: kids, childNodes: kids,
+      parentNode: null, get parentElement() { return el.parentNode; }, hidden: false,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      isConnected: true, shadowRoot: null,
+      get textContent() { return txt || kids.map((c) => c.textContent).join(''); },
+      set textContent(v) { txt = String(v ?? ''); },
+      setAttribute(k, v) { attrs.set(String(k), String(v)); if (k === 'id') el.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentNode = el; kids.push(c); return c; },
+      insertBefore(c, ref) { c.parentNode = el; const i = kids.indexOf(ref); if (i >= 0) kids.splice(i, 0, c); else kids.unshift(c); return c; },
+      remove() { const i = el.parentNode?.children?.indexOf(el) ?? -1; if (i >= 0) el.parentNode.children.splice(i, 1); el.parentNode = null; },
+      contains(n) { return n === el || kids.some((c) => c === n || c.contains?.(n)); },
+      attachShadow() { const sr = makeNode('shadow-root'); sr.getElementById = (tid) => sr.querySelector(`#${tid}`); el.shadowRoot = sr; return sr; },
+      matches(sel) {
+        return String(sel).split(',').map((s) => s.trim()).filter(Boolean).some((p) => {
+          if (p.startsWith('#')) return el.id === p.slice(1);
+          if (p.startsWith('.')) return el.className.split(/\s+/).includes(p.slice(1));
+          const m = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(p);
+          if (m) return m[2] !== undefined ? el.getAttribute(m[1]) === m[2] : el.hasAttribute(m[1]);
+          return el.tagName.toLowerCase() === p.toLowerCase();
+        });
+      },
+      closest(sel) { for (let c = el; c; c = c.parentNode) if (c.matches?.(sel)) return c; return null; },
+      querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children || []) { if (c.matches?.(sel)) o.push(c); w(c); } }; w(el); return o; },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 32, right: 640, bottom: 32 }),
+      addEventListener() {}, removeEventListener() {},
+    };
+    return el;
+  };
+  const html = makeNode('html');
+  const body = makeNode('body');
+  html.appendChild(body);
+  const conv = makeNode('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', CID_1);
+  const footer = makeNode('div');
+  footer.className = 'agy-composer-footer';
+  conv.appendChild(footer);
+  body.appendChild(conv);
+  const doc = {
+    hidden: false, documentElement: html, body,
+    createElement: (t) => makeNode(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const win = {
+    document: doc, innerWidth: 1200,
+    location: { href: `https://127.0.0.1/c/${CID_1}`, pathname: `/c/${CID_1}`, hash: '' },
+    history: { pushState() {}, replaceState() {} },
+    addEventListener() {}, removeEventListener() {},
+    MutationObserver: class { observe() {} disconnect() {} },
+  };
+  const now = Date.now();
+  const pending = [];
+  win.__agPrismMetricsCall = (raw) => {
+    const req = JSON.parse(raw);
+    pending.push({ id: req.id, cid: req.input.conversationId });
+  };
+  const ctl = inlineMod.createTelemetryController({ window: win, document: doc });
+  try {
+    ctl.sync({ telemetryModule: 'on' });
+    await sleep(15);
+    const bar = doc.getElementById('ag-prism-pulse-bar');
+    assert.ok(bar?.shadowRoot);
+
+    // 1) local-estimate arrives with future sampledAt (now + 60s)
+    const rEst = pending.shift();
+    win.__agPrismMetricsResolve(rEst.id, {
+      connection: 'local-estimate',
+      speed: { conversationId: CID_1, model: 'Gemini 4', context: { model: 'Gemini 4', usedTokens: 9000, maxTokens: null, usedFraction: null, sampledAt: now + 60000 } },
+      groups: [],
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '—');
+
+    // 2) Real renderer-proxy snapshot arrives with OLDER sampledAt (now - 120s) -> must still supersede local-estimate!
+    void ctl.refresh({ force: true });
+    await sleep(10);
+    const rReal = pending.shift();
+    win.__agPrismMetricsResolve(rReal.id, {
+      connection: 'live',
+      quotaContext: 'acct-1',
+      speed: { conversationId: CID_1, model: 'Gemini 4 Neon', context: { model: 'Gemini 4 Neon', usedTokens: 150000, maxTokens: 500000, usedFraction: 0.3, sampledAt: now - 120000 } },
+      groups: [],
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '30%');
+    assert.equal(bar.shadowRoot.getElementById('context-tokens').textContent, '150K / 500K tok');
+
+    // 3) Even newer local-estimate (now + 180s) must NEVER resurrect or overwrite real snapshot!
+    void ctl.refresh({ force: true });
+    await sleep(10);
+    const rEstLate = pending.shift();
+    win.__agPrismMetricsResolve(rEstLate.id, {
+      connection: 'local-estimate',
+      source: 'local-estimate',
+      speed: { conversationId: CID_1, model: 'Gemini 4', context: { model: 'Gemini 4', usedTokens: 9000, maxTokens: null, usedFraction: null, sampledAt: now + 180000 } },
+      groups: [],
+    });
+    await sleep(15);
+    assert.equal(bar.shadowRoot.getElementById('context-percent').textContent, '30%');
+    assert.notEqual(ctl.getSnapshotForBar(bar)?.connection, 'local-estimate');
+
+    // 4) pulse-vial-bridge also enforces authority ordering regardless of sampledAt
+    let step = 0;
+    win.agPulseHost = {
+      getMetrics: async () => {
+        step += 1;
+        if (step === 1) return { connection: 'local-estimate', speed: { conversationId: CID_1, context: { usedTokens: 8000, maxTokens: null, usedFraction: null, sampledAt: now + 60000 } } };
+        if (step === 2) return { connection: 'renderer-proxy', quotaContext: 'acct-1', speed: { conversationId: CID_1, context: { usedTokens: 210000, maxTokens: 500000, usedFraction: 0.42, sampledAt: now - 60000 } } };
+        return { source: 'local-estimate', connection: 'local-estimate', speed: { conversationId: CID_1, context: { usedTokens: 8000, maxTokens: null, usedFraction: null, sampledAt: now + 90000 } } };
+      },
+    };
+    const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+    try {
+      await bridge.sync();
+      await bridge.sync();
+      assert.equal(bridge.getDebugState().usedFraction, 0.42, 'Real snapshot with older timestamp must replace newer local-estimate in bridge');
+      await bridge.sync();
+      assert.equal(bridge.getDebugState().usedFraction, 0.42, 'Newer local-estimate must never overwrite real snapshot in bridge');
+    } finally {
+      bridge.destroy();
+    }
+  } finally {
+    ctl.destroy();
+  }
+});
+
+test('P1-6: TrajectoryReader resolves parallel callers >512 from raw un-truncated RPC map and avoids false subOnlyIds', async () => {
+  const nosubMap = {};
+  const subMap = {};
+  for (let i = 0; i < 520; i++) {
+    const id = `cid-${String(i).padStart(4, '0')}`;
+    const entry = { summary: { stepCount: 1, status: 'IDLE', lastModifiedTime: new Date(1700000000000 + i * 1000).toISOString() } };
+    nosubMap[id] = entry;
+    subMap[id] = entry;
+  }
+  const trueSubId = 'cid-true-subagent-only';
+  subMap[trueSubId] = { summary: { stepCount: 1, status: 'IDLE', lastModifiedTime: new Date(1700000600000).toISOString() } };
+
+  let clock = 1700000600000;
+  const fakeRpc = {
+    now: () => clock,
+    async discover() { return { pid: 1, port: 5151, csrf: 'tok-p1-6', mode: 'http' }; },
+    async call(method, body) {
+      if (method === 'GetAllCascadeTrajectories') {
+        await sleep(5);
+        return { trajectorySummaries: body?.excludeSubtrajectories ? nosubMap : subMap };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        const steps = [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-03T00:00:00.000Z' } }];
+        return {
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          numTotalSteps: 1,
+          numTotalGeneratorMetadata: 0,
+          steps,
+          trajectory: { cascadeId: body.cascadeId, steps, generatorMetadata: [] },
+        };
+      }
+      return {};
+    },
+  };
+  const reader = new TrajectoryReader(fakeRpc, { maxSummaryEntries: 512 });
+
+  // Fire parallel reads including entries past index 512 + entry 0
+  const [r0, r518, r519] = await Promise.all([
+    reader.read('cid-0000'),
+    reader.read('cid-0518'),
+    reader.read('cid-0519'),
+  ]);
+  assert.equal(r0.trajectory.cascadeId, 'cid-0000');
+  assert.equal(r518.trajectory.cascadeId, 'cid-0518');
+  assert.equal(r519.trajectory.cascadeId, 'cid-0519');
+  assert.equal(Boolean(reader.subOnlyIds?.has('cid-0518')), false, 'Trajectory >512 present in raw nosub response must not be misclassified as subOnly');
+  assert.equal(Boolean(reader.subOnlyIds?.has('cid-0519')), false);
+
+  // Reading cid-0517 (evicted/truncated out of 512 cache) and trueSubId (absent from raw nosub)
+  const r517 = await reader.read('cid-0517');
+  assert.equal(r517.trajectory.cascadeId, 'cid-0517');
+  const rSub = await reader.read(trueSubId);
+  assert.equal(rSub.trajectory.cascadeId, trueSubId);
+  assert.equal(reader.subOnlyIds.has(trueSubId), true);
+  assert.equal(reader.subOnlyIds.has('cid-0517'), false);
+  assert.equal(reader.subOnlyIds.has('cid-0518'), false);
+  assert.equal(reader.subOnlyIds.has('cid-0519'), false);
+});
+
+test('Ch13 telemetry reuse checks __agPrismCapsuleSkin (GK[2]), builder requires capsule-skin.js, and inline-fallback refuses empty shell without skin', () => {
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const { createTelemetryChannelBuilders } = require(path.join(ROOT, 'src', 'channels', 'builders-telemetry.cjs'));
+
+  // 1) Missing capsule-skin.js returns empty assets
+  const tmpMissing = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-tel-noskin-'));
+  try {
+    fs.copyFileSync(path.join(ROOT, 'vial-core.js'), path.join(tmpMissing, 'vial-core.js'));
+    fs.copyFileSync(path.join(ROOT, 'pulse-vial-bridge.js'), path.join(tmpMissing, 'pulse-vial-bridge.js'));
+    fs.mkdirSync(path.join(tmpMissing, 'vendor', 'pulse-dashboard'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'vendor', 'pulse-dashboard', 'inline-fallback.js'), path.join(tmpMissing, 'vendor', 'pulse-dashboard', 'inline-fallback.js'));
+    const b = createTelemetryChannelBuilders({
+      rootDir: tmpMissing,
+      readConfig: () => ({ ...cdp.DEFAULT_CONFIG }),
+      bundleCache: null,
+    });
+    assert.equal(b.readCompiledTelemetryAssets().codeHash, '', 'Missing capsule-skin.js must invalidate telemetry assets');
+  } finally {
+    fs.rmSync(tmpMissing, { recursive: true, force: true });
+  }
+
+  // 2) Ch13 mR reuse guard checks GK[2] (__agPrismCapsuleSkin)
+  const ch13Expr = cdp.buildTelemetryChannelExpression({ ...cdp.DEFAULT_CONFIG, telemetryModule: 'auto' }, { noDiskCache: true });
+  const hashMatch = /\/\*#h:([A-Za-z0-9._-]+)\*\//.exec(ch13Expr);
+  assert.ok(hashMatch && hashMatch[1]);
+  const vm = require('node:vm');
+  const sb = {
+    location: { href: 'vscode-file://vscode-app/index.html' },
+    navigator: { language: 'en-US', languages: ['en-US'] },
+    document: {
+      title: 'Antigravity',
+      documentElement: { getAttribute: () => null, setAttribute() {}, removeAttribute() {}, style: { removeProperty() {} } },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    performance: { now: () => 0 },
+    console,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  sb.self = sb;
+  sb.top = sb;
+  sb.__agPrismTelemetry = { __prismCodeHash: hashMatch[1], sync() {}, destroy() {} };
+  sb.__agVialCore = { ok: true };
+  sb.__agCsPulseVialBridge = { ok: true };
+  // Deliberately omit __agPrismCapsuleSkin -> must NOT reuse; must remount skin!
+  const remountRes = vm.runInNewContext(ch13Expr, sb);
+  assert.equal(remountRes.ok, true);
+  assert.equal(remountRes.reused, undefined, 'Missing __agPrismCapsuleSkin must bypass reuse guard');
+  assert.equal(typeof sb.__agPrismCapsuleSkin?.createFallbackDom, 'function');
+  sb.__agPrismTelemetry?.destroy?.();
+
+  // 3) inline-fallback with missing or incomplete skin never mounts empty #ag-prism-pulse-bar
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const n = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      parentNode: null,
+      isConnected: false,
+      style: { setProperty() {}, removeProperty() {} },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') n.id = String(v); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); if (k === 'id') n.id = ''; },
+      appendChild(c) { c.parentElement = c.parentNode = n; c.isConnected = n.isConnected; n.children.push(c); n.childNodes.push(c); return c; },
+      insertBefore(c, r) { return n.appendChild(c); },
+      remove() {},
+      contains(x) { return x === n || n.children.some((c) => c.contains?.(x)); },
+      matches(s) {
+        return String(s).split(',').some((p) => {
+          const t = p.trim();
+          if (t.startsWith('.')) return String(n.className || '').split(/\s+/).includes(t.slice(1));
+          if (t.startsWith('#')) return n.id === t.slice(1);
+          const am = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(t);
+          if (am) return am[2] === undefined ? n.hasAttribute(am[1]) : n.getAttribute(am[1]) === am[2];
+          return false;
+        });
+      },
+      closest(s) { let cur = n; while (cur) { if (cur.matches?.(s)) return cur; cur = cur.parentElement; } return null; },
+      querySelectorAll(s) { const o = []; const w = (x) => { for (const c of x.children) { if (c.matches?.(s)) o.push(c); w(c); } }; w(n); return o; },
+      querySelector(s) { return n.querySelectorAll(s)[0] || null; },
+      attachShadow() { const sr = makeNode('shadow-root'); n.shadowRoot = sr; return sr; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 40, right: 640, bottom: 40 }),
+    };
+    return n;
+  };
+  for (const badSkin of [null, {}, { createFallbackDom: (d) => ({ host: d.createElement('div'), sr: d.createElement('div').attachShadow() }) }]) {
+    const html = makeNode('html');
+    html.isConnected = true;
+    const body = makeNode('body');
+    const cv = makeNode('div');
+    cv.setAttribute('data-testid', 'conversation-view');
+    const ft = makeNode('div');
+    ft.className = 'agy-composer-footer';
+    cv.appendChild(ft);
+    body.appendChild(cv);
+    html.appendChild(body);
+    const d = {
+      documentElement: html,
+      body,
+      createElement: (t) => makeNode(t),
+      querySelectorAll: (s) => html.querySelectorAll(s),
+      querySelector: (s) => html.querySelector(s),
+      getElementById: (id) => html.querySelector(`#${id}`),
+    };
+    const w = {
+      document: d,
+      location: { pathname: '/c/11111111-2222-4333-8444-555555555555' },
+      __agPrismCapsuleSkin: badSkin,
+    };
+    const ctl = inlineMod.createTelemetryController({ window: w, document: d });
+    const st = ctl.sync({ telemetryModule: 'on' });
+    assert.equal(st.mountedFallback, false, 'Missing/incomplete skin must keep mountedFallback=false');
+    assert.equal(st.mountedCount, 0);
+    assert.equal(d.querySelectorAll('[data-ag-prism-fallback="1"]').length, 0, 'Must never mount empty #ag-prism-pulse-bar shell');
+    ctl.destroy();
+  }
+});

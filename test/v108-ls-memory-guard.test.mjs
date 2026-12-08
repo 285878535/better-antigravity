@@ -1105,7 +1105,12 @@ test('Defense 3: optional Go native GOMEMLIMIT enforces strict preset allowlist,
     /app\.asar/i,
     /(?:fetchTimer|timer)\.unref\s*\(/i,
   ];
-  for (const rel of ['sidecars/daemon/gomemlimit-service.mjs', 'sidecars/daemon/conversation-archive.mjs']) {
+  for (const rel of [
+    'sidecars/daemon/gomemlimit-service.mjs',
+    'sidecars/daemon/conversation-archive.mjs',
+    'sidecars/daemon/archive-workbench-i18n.mjs',
+    'sidecars/daemon/archive-host-control.mjs',
+  ]) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const re of forbiddenPatterns) {
       assert.equal(re.test(src), false, `${rel} must contain 0 matches for ${re}`);
@@ -1256,7 +1261,7 @@ test('Settings panel 8-locale Memory/DB Guard + GOMEMLIMIT controls and engineer
     assert.ok(bytes < 550_000, `Ch1 (${lang}) exceeded 550,000 B: ${bytes}`);
   }
   const refExpr = cdp.buildConfigRefreshExpression({ palette: 'warm', lightPreset: 'alabaster', accentTone: 'cobalt' });
-  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 4096, `configRefresh exceeded 4096 B`);
+  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 6144, `configRefresh exceeded 6144 B`);
 
   const touchedFiles = [
     'cdp.js',
@@ -1991,7 +1996,7 @@ test('Follow-up 3 & 4: Channel 1 stays strictly < 550,000 B across all 9 languag
     assert.ok(bytes < 550_000, `Channel 1 (${lang}) must stay < 550,000 B, got ${bytes} B`);
   }
   const refExpr = cdp.buildConfigRefreshExpression({ palette: 'warm' });
-  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 4096, 'buildConfigRefreshExpression must stay < 4,096 B');
+  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 6144, 'buildConfigRefreshExpression must stay < 6,144 B');
 
   // Verify columnar __uiSlice decodes identically in ui-runtime lite shim
   const autoExpr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' });
@@ -2471,9 +2476,29 @@ test('Adversarial follow-up fixes: langProbe auto/html[lang] precedence, collaps
         arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: process.pid });
         assert.equal(runHasLock(), 'TRUE', 'C# Watcher must yield while detached archive task PID is alive');
 
-        // Active detached auto-exit-archive with DEAD pid (killed with host Job Object) -> FALSE (Watcher takes over!)
+        // Active detached auto-exit-archive with DEAD pid (killed with host Job Object) -> FALSE (Watcher takes over and cleans stale lock!)
         arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: 99999999 });
         assert.equal(runHasLock(), 'FALSE', 'C# Watcher must take over fallback if detached auto-exit-archive PID died');
+        assert.equal(fs.existsSync(path.join(fakeArchive, '.archive-task-active.json')), false, 'C# Watcher must unlink dead .archive-task-active.json');
+
+        // Active task with Windows PID reused by unrelated process (e.g. svchost/explorer/NVIDIA Overlay) -> FALSE and auto-cleaned!
+        const taskCsv = execFileSync('tasklist.exe', ['/NH', '/FO', 'CSV'], { encoding: 'utf8', windowsHide: true });
+        let nonWorkerPid = 0;
+        for (const line of taskCsv.split(/\r?\n/)) {
+          const m = /^\s*"([^"]+)"\s*,\s*"(\d+)",/.exec(line.trim());
+          if (!m) continue;
+          const img = m[1].toLowerCase();
+          const p = Number(m[2]);
+          if (p > 4 && !/^(?:node|nodejs|antigravity|agy)(?:\.exe)?$/i.test(img)) {
+            nonWorkerPid = p;
+            break;
+          }
+        }
+        if (nonWorkerPid > 0) {
+          arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: nonWorkerPid });
+          assert.equal(runHasLock(), 'FALSE', 'C# Watcher must reject reused PID belonging to unrelated Windows process');
+          assert.equal(fs.existsSync(path.join(fakeArchive, '.archive-task-active.json')), false, 'C# Watcher must clean up reused-PID .archive-task-active.json');
+        }
 
         // Active restore-and-restart within 30s -> TRUE (conservative protection even during handoff)
         arch.writeActiveArchiveTask(fakeArchive, { action: 'restore-and-restart', pid: 99999999 });

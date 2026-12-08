@@ -303,6 +303,12 @@ test('bindMicroInteractions explicitly skips .ag-prism-thought-raw-toggle and .a
     root.dispatch('pointerdown', { target: normalBtn });
     assert.equal(normalBtn.animateCalls.length, 1);
     assert.deepEqual(normalBtn.animateCalls[0].keyframes[1], { transform: 'scale(0.965)' });
+    for (const attrs of [{ 'data-testid': 'model-selector-trigger' }, { 'data-testid': 'input-send-button' }, { 'data-testid': 'stop-button' }, { 'data-testid': 'conversation-row-sidebar' }, { class: 'ag-pp2d-cell is-avail' }]) {
+      const owned = createTestElement('button', attrs);
+      owned.getBoundingClientRect = () => assert.fail('CSS-owned controls must skip press layout measurement');
+      root.appendChild(owned); root.dispatch('pointerdown', { target: owned });
+      assert.equal(owned.animateCalls.length, 0, 'Do not layer a second button animation over the existing one');
+    }
 
     root.dispatch('pointerdown', { target: roleBtn });
     assert.equal(roleBtn.animateCalls.length, 1);
@@ -2039,6 +2045,49 @@ test('smooth-caret hardens inline chip guards: inside-chip closest alignment, pr
     ctl.sync(false, false);
     assert.equal(caret.hasAttribute('data-ag-cs-caret-visible'), false, 'Guard 4b-iii: empty span on paragraph 2 must never cross block boundary to paragraph 1 text');
     assert.equal(ed.hasAttribute('data-ag-cs-smooth-caret'), false);
+
+    // Issue #210 regressions:
+    // 1) <div> Lexical decorator quote chip (e.g. inline-flex div with contenteditable="false" / data-lexical-decorator)
+    ed.childNodes = [];
+    const pQuoteDiv = makeEl('p');
+    const divChip = makeEl('div');
+    divChip.setAttribute('contenteditable', 'false');
+    divChip.setAttribute('data-lexical-decorator', 'true');
+    divChip.getBoundingClientRect = () => ({ left: 612, right: 788, top: 912, bottom: 932, width: 176, height: 20 });
+    const divChipZwsp = makeTxt('\u200b');
+    pQuoteDiv.appendChild(divChip);
+    pQuoteDiv.appendChild(divChipZwsp);
+    ed.appendChild(pQuoteDiv);
+    // 1a) Element-level caret immediately after <div> decorator chip
+    setCollapsedSel(pQuoteDiv, 1, [{ left: 612, top: 913, height: 18 }]);
+    ctl.invalidateSelection();
+    ctl.sync(false, false);
+    assert.equal(caret.style.transform, 'translate3d(188px, 13px, 0)', 'Issue #210 (1a): element caret after <div> decorator chip must align to chip.right (788 - 600 = 188px)');
+    // 1b) Element-level caret at so=2 after [<div> chip, ZWSP] with bogus paragraph-left rect
+    setCollapsedSel(pQuoteDiv, 2, [{ left: 612, top: 913, height: 18 }]);
+    ctl.invalidateSelection();
+    ctl.sync(false, false);
+    assert.equal(caret.style.transform, 'translate3d(189px, 13px, 0)', 'Issue #210 (1b): element caret after [<div> chip, ZWSP] must cross-check bogus left rect to chip.right + 1');
+    // 1c) ZWSP text node after <div> decorator chip with empty clientRects
+    setCollapsedSel(divChipZwsp, 1, []);
+    ctl.invalidateSelection();
+    ctl.sync(false, false);
+    assert.equal(caret.style.transform, 'translate3d(188px, 13px, 0)', 'Issue #210 (1c): ZWSP text node after <div> decorator chip must align to chip.right');
+
+    // 2) <span> decorator wrapping an inner <div> where getClientRects() returns a 0-width leading phantom rect at left=612
+    const spanWrapDivChip = makeEl('span');
+    spanWrapDivChip.setAttribute('contenteditable', 'false');
+    spanWrapDivChip.setAttribute('data-lexical-decorator', 'true');
+    spanWrapDivChip.getClientRects = () => [{ left: 612, right: 612, top: 912, bottom: 932, width: 0, height: 20 }];
+    spanWrapDivChip.getBoundingClientRect = () => ({ left: 612, right: 772, top: 912, bottom: 932, width: 160, height: 20 });
+    const afterWrapChip = makeTxt('\u200b');
+    pQuoteDiv.childNodes = [];
+    pQuoteDiv.appendChild(spanWrapDivChip);
+    pQuoteDiv.appendChild(afterWrapChip);
+    setCollapsedSel(afterWrapChip, 1, []);
+    ctl.invalidateSelection();
+    ctl.sync(false, false);
+    assert.equal(caret.style.transform, 'translate3d(172px, 13px, 0)', 'Issue #210 (2): 0-width phantom getClientRects() on <span> decorator must fall back to bounding rect right edge (772 - 600 = 172px)');
 
     // Performance & anti-regression invariants
     assert.equal(fullEdTextReads, 0, 'Must perform strictly 0 full ed.textContent reads across all 4 guards');

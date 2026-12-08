@@ -8,7 +8,7 @@ import { platformPaths } from '../../compat/platform.mjs';
 import { discoverProcesses, httpLogPorts, extractHubPort } from './discovery.mjs';
 import { TrajectoryJson } from './trajectory-json.mjs';
 import { TrajectoryReader } from './trajectory-reader.mjs';
-import { QuotaForceRefreshGuard } from '../../../../src/daemon/quota-guard.mjs';
+import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, withoutQuotaForce } from '../../../../src/daemon/quota-guard.mjs';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
 const MAX_PROXY_BYTES = 8 * 1024 * 1024;
@@ -84,7 +84,7 @@ export function serverFromDiscovery(log, processes) {
 }
 
 export class AntigravityClient {
-  constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null } = {}) {
+  constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null, quotaGuard = null } = {}) {
     this.paths = paths;
     this.readLog = readLog;
     this.logStat = logStat;
@@ -99,7 +99,8 @@ export class AntigravityClient {
     this._proxyTrajInFlight = new Map();
     this.agent = new HttpAgent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 2, maxFreeSockets: 2, timeout: 25000 });
     this.reader = new TrajectoryReader(this);
-    this._quotaForceRefreshGuard = new QuotaForceRefreshGuard({ now: this.now });
+    this._rendererOwnsQuotaGuard = !!quotaGuard;
+    this._quotaForceRefreshGuard = quotaGuard || new QuotaForceRefreshGuard({ now: this.now });
   }
   server = null;
   discoveredAt = 0;
@@ -368,34 +369,37 @@ export class AntigravityClient {
     return { steps, cwu, compact, used, afterCompact: Boolean(cwuObj && cwuObj.estimatedAfterCompaction === true) };
   }
 
-  _resolveProxyTrajectoryTtl(cached, sumStamp) {
-    if (this._isProxySettled(cached.data)) return sumStamp && cached.sumStamp && sumStamp === cached.sumStamp ? 60000 : 20000;
-    // 运行中对话按轨迹体量动态拉长全量 GetCascadeTrajectory TTL（12s~20s），避免长对话每 4s 触发 LS 整树反序列化
-    const steps = Number(cached.ctxSig?.steps ?? cached.data?.numTotalSteps ?? 0) || 0;
+  _resolveProxyTrajectoryTtl(cached, sumStamp, isRemote = false) {
+    const ref = cached.data || cached;
+    if (this._isProxySettled(ref)) return sumStamp && cached.sumStamp && sumStamp === cached.sumStamp ? 60000 : (isRemote ? 30000 : 20000);
+    // 运行中对话按轨迹体量动态拉长全量 GetCascadeTrajectory TTL（12s~20s；远端 15s~30s），避免长对话每 4s 触发 LS 整树反序列化
+    const steps = Number(cached.ctxSig?.steps ?? ref?.numTotalSteps ?? cached.lastStepCount ?? 0) || 0;
     const bytes = Number(cached.bytes || 0) || 0;
-    if (steps >= 200 || bytes >= 768 * 1024) return 20000;
-    if (steps >= 80 || bytes >= 256 * 1024) return 12000;
-    return 4000;
+    if (steps >= 200 || bytes >= 768 * 1024) return isRemote ? 30000 : 20000;
+    if (steps >= 80 || bytes >= 256 * 1024) return isRemote ? 20000 : 12000;
+    return isRemote ? 15000 : 4000;
   }
 
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
-    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts));
+    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts || 'requireFull' in summaryOrOpts));
     const scope = this._resolveScopeKey(isOptsObj && typeof summaryOrOpts.scopeKey === 'string' ? summaryOrOpts.scopeKey : '');
     const freshContext = Boolean(isOptsObj && summaryOrOpts.freshContext);
+    const requireFull = Boolean(isOptsObj && summaryOrOpts.requireFull);
     const key = `${scope}::${String(cascadeId || '').toLowerCase()}`;
     const now = this.now();
     const sumStamp = this._proxySummaryStamp(isOptsObj ? summaryOrOpts.summary || null : summaryOrOpts);
     const cached = !force ? this._proxyTrajCache.get(key) : null;
     let peekChanged = false;
-    if (cached) {
+    if (cached && (cached.data || (cached.oversize && !requireFull))) {
       const age = now - cached.at;
       const stampChanged = Boolean(sumStamp && cached.sumStamp && sumStamp !== cached.sumStamp);
       if (!stampChanged) {
-        const settled = this._isProxySettled(cached.data);
-        const ttl = this._resolveProxyTrajectoryTtl(cached, sumStamp);
+        const settled = this._isProxySettled(cached.data || cached);
+        const isRemote = /^(?:ssh|remote|wsl|dev-container):/i.test(scope);
+        const ttl = this._resolveProxyTrajectoryTtl(cached, sumStamp, isRemote);
         if (age < ttl) {
-          const canSettledPeek = settled && !sumStamp && (freshContext || (age >= 3500 && (!cached.peekAt || now - cached.peekAt >= 3500)));
-          const canActivePeek = !settled && (freshContext || (ttl >= 12000 && age >= 3500 && (!cached.peekAt || now - cached.peekAt >= 3000)));
+          const canSettledPeek = settled && !sumStamp && (freshContext || (age >= (isRemote ? 12000 : 3500) && (!cached.peekAt || now - cached.peekAt >= (isRemote ? 12000 : 3500))));
+          const canActivePeek = !settled && (freshContext || (ttl >= 12000 && age >= (isRemote ? 12000 : 3500) && (!cached.peekAt || now - cached.peekAt >= (isRemote ? 12000 : 3000))));
           if (canSettledPeek || canActivePeek) {
             cached.peekAt = now;
             try {
@@ -441,7 +445,7 @@ export class AntigravityClient {
               if (freshContext && age >= 800) peekChanged = true;
             }
           }
-          if (!peekChanged) return cached.data;
+          if (!peekChanged) return cached.data || { unchanged: true, status: cached.status, numTotalSteps: cached.lastStepCount, numTotalGeneratorMetadata: cached.lastGmCount, lastStepSig: cached.lastStepSig, ...(cached.cwu ? { contextWindowUsage: cached.cwu } : {}), ...(cached.cmp ? { compactedAtStepIndices: cached.cmp } : {}) };
         }
       }
     }
@@ -449,40 +453,50 @@ export class AntigravityClient {
     if (existing) return existing;
 
     const req = (async () => {
-      const allowDelta = !force && !peekChanged && !freshContext;
-      const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : null);
-      const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : '');
-      const rpcBody = reqSteps !== null && reqSig ? { cascadeId, lastStepCount: reqSteps, lastStepSig: reqSig } : { cascadeId };
+      const allowDelta = !force && !peekChanged && !freshContext && !requireFull;
+      const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : (allowDelta && Number.isInteger(cached?.lastStepCount) ? cached.lastStepCount : null));
+      const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : (allowDelta && cached?.lastStepSig ? cached.lastStepSig : ''));
+      const rpcBody = { cascadeId, ...(force ? { force: true } : {}), ...(reqSteps !== null && reqSig ? { lastStepCount: reqSteps, lastStepSig: reqSig } : {}) };
       const data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
-        if (cached?.data) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; return cached.data; }
-        return data;
+        if (cached) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; }
+        return cached?.data || data;
       }
       let bytes = estimateJsonBytes(data || {}, MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN);
       if (bytes >= MAX_PROXY_BYTES - PROXY_BYTES_EXACT_MARGIN && bytes <= MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN) {
         bytes = Buffer.byteLength(JSON.stringify(data || {}));
       }
-      if (bytes > MAX_PROXY_BYTES) {
+      const oversize = bytes > MAX_PROXY_BYTES;
+      if (oversize && !(isOptsObj && summaryOrOpts.allowOversize)) {
         throw Object.assign(new Error('接口响应超过采集上限'), { nonTransport: true, code: 'PROXY_PAYLOAD_LIMIT' });
       }
       const fetchedAt = this.now();
       const ctxSig = this._proxyContextSig(data);
       const lastStepMs = this._proxyLastStepMs(data);
       this._proxyTrajCache.delete(key);
-      this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
+      this._proxyTrajCache.set(key, oversize
+        ? { at: fetchedAt, peekAt: fetchedAt, oversize: true, bytes, ctxSig, sumStamp, lastStepMs, status: data?.status, lastStepCount: data?.numTotalSteps, lastGmCount: data?.numTotalGeneratorMetadata, lastStepSig: data?.lastStepSig, cwu: data?.contextWindowUsage, cmp: data?.compactedAtStepIndices }
+        : { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
       while (this._proxyTrajCache.size > 32) this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
       return data;
-    })().finally(() => {
-      if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key);
-    });
+    })().finally(() => { if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key); });
     this._proxyTrajInFlight.set(key, req);
     return req;
   }
 
-  async _callRendererProxy(method, body = {}) {
+  async _callRendererProxy(method, body = {}, scope = 'local') {
     if (typeof this.rendererRpc !== 'function') {
       throw new Error('当前版本未提供可用的本地检测凭据');
+    }
+    if (method === 'GetAllCascadeTrajectories' && /^(?:ssh|remote|wsl|dev-container):/i.test(scope)) {
+      const c = (this._proxySumsCache ||= new Map()), inf = (this._proxySumsInFlight ||= new Map()), reqBody = { ...body, excludeSubtrajectories: true, remote: true };
+      const hit = !reqBody.force && c.get(scope);
+      if (hit && this.now() - hit.at < 30000) return hit.data;
+      if (!reqBody.force && inf.has(scope)) return inf.get(scope);
+      const p = Promise.resolve(this.rendererRpc(method, reqBody)).then((d) => (c.set(scope, { at: this.now(), data: d }), d)).finally(() => { if (inf.get(scope) === p) inf.delete(scope); });
+      inf.set(scope, p);
+      return p;
     }
     if (method === 'GetCascadeTrajectory') {
       return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force));
@@ -511,35 +525,25 @@ export class AntigravityClient {
   }
 
   async call(method, body = {}, retry = true) {
-    let effectiveBody = body;
-    if (method === 'RetrieveUserQuotaSummary' && this._quotaForceRefreshGuard && retry) {
-      const decision = this._quotaForceRefreshGuard.prepare(body);
-      if (decision.action === 'cached') return decision.result;
-      effectiveBody = decision.body;
-    }
     const scope = this._resolveScopeKey();
     const slot = this._discoverySlot(scope);
     const server = await this.discover(false, scope);
-    if (server && server.mode === 'renderer-proxy') {
-      try {
-        const res = await this._callRendererProxy(method, effectiveBody);
-        if (method === 'RetrieveUserQuotaSummary') this._quotaForceRefreshGuard?.recordSuccess(res);
-        return res;
-      } catch (error) {
-        if (error?.nonTransport === true || NON_TRANSPORT_PROXY_ERR_RE.test(String(error?.message || ''))) throw error;
-        if (slot.server === server) {
-          slot.server = null;
-          slot.discoveryError = error;
-          slot.retryAt = Math.max(slot.retryAt, slot.lastScanAt + 3000);
-        }
-        if (retry) {
-          await this.discover(true, scope);
-          return this.call(method, effectiveBody, false);
-        }
-        throw error;
-      }
+    const proxy = server.mode === 'renderer-proxy';
+    const quota = method === 'RetrieveUserQuotaSummary';
+    const guard = quota && !(proxy && this._rendererOwnsQuotaGuard) && this._quotaForceRefreshGuard;
+    const context = quota && quotaContextKey(scope, slot.accountHash ?? null);
+    let effectiveBody = quota && !retry ? withoutQuotaForce(body) : body;
+    if (guard) {
+      const decision = guard.prepare(effectiveBody, context);
+      if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };
+      effectiveBody = decision.body;
     }
+    const received = result => {
+      if (method === 'GetUserStatus') slot.accountHash = quotaAccountHash(result?.userStatus?.email);
+      return guard && result ? { ...result, fetchedAt: guard.recordSuccess(result, context) } : result;
+    };
     try {
+      if (proxy) return received(await this._callRendererProxy(method, effectiveBody, scope));
       const result = await new Promise((resolve, reject) => {
         const reqBody =
           method === 'GetCascadeTrajectoryGeneratorMetadata' && effectiveBody && typeof effectiveBody === 'object' && effectiveBody.includeMessages === undefined
@@ -607,19 +611,18 @@ export class AntigravityClient {
         req.once('close', () => clearTimeout(deadline));
         req.end(data);
       });
-      if (method === 'RetrieveUserQuotaSummary') this._quotaForceRefreshGuard?.recordSuccess(result);
-      return result;
+      return received(result);
     } catch (error) {
       const endpointLost = [401, 403].includes(error.status) || ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ENOTCONN'].includes(error.code);
-      if (!endpointLost) throw error;
+      if (proxy ? error?.nonTransport || NON_TRANSPORT_PROXY_ERR_RE.test(String(error?.message || '')) : !endpointLost) throw error;
       if (slot.server === server) {
         slot.server = null;
         slot.discoveryError = error;
         slot.retryAt = Math.max(slot.retryAt, slot.lastScanAt + 3000);
       }
       if (retry) {
-        await this.discover(false, scope);
-        return this.call(method, body, false);
+        await this.discover(proxy, scope);
+        return this.call(method, effectiveBody, false);
       }
       throw error;
     }
@@ -775,7 +778,7 @@ export class AntigravityClient {
         throw new Error('后台已重新连接，请等待刷新');
       }
       const data = await this._getProxyTrajectory(id, Boolean(options?.force), {
-        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext),
+        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext), allowOversize: true, requireFull: Boolean(options?.requireFull),
         ...(Number.isInteger(options?.lastStepCount) && typeof options?.lastStepSig === 'string' && options.lastStepSig ? { lastStepCount: options.lastStepCount, lastStepSig: options.lastStepSig } : {}),
       });
       if (options?.isCurrent && options.isCurrent() !== true) {

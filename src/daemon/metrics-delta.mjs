@@ -37,8 +37,13 @@ function pickSpeedSig(speed) {
     cid: speed.conversationId ?? '',
     m: speed.model ?? '',
     tps: speed.tps ?? null,
+    wtps: speed.windowTps ?? null,
+    stps: speed.sessionTps ?? null,
+    rtps: speed.responseTps ?? null,
     ltps: speed.latestTps ?? null,
     ttft: speed.ttftSeconds ?? null,
+    sttft: speed.sessionTtftSeconds ?? null,
+    lttft: speed.latestTtftSeconds ?? null,
     r: speed.rounds ?? null,
     chr: speed.cacheHitRate ?? null,
     tot: speed.totalTokens ?? null,
@@ -46,7 +51,15 @@ function pickSpeedSig(speed) {
     ts: speed.toolSeconds ?? null,
     sa: speed.savedAt ?? null,
     rfh: speed.restoredFromHistory === true ? 1 : 0,
-    cache: cache ? [cache.hitRate ?? null, cache.totalTokens ?? null, cache.readTokens ?? null, cache.writeTokens ?? null] : null,
+    cache: cache ? [
+      cache.hitRate ?? null,
+      cache.latestHitRate ?? null,
+      cache.breakCount ?? null,
+      cache.latestBreak === true ? 1 : 0,
+      cache.totalTokens ?? null,
+      cache.cachedTokens ?? cache.readTokens ?? null,
+      cache.cacheWriteTokens ?? cache.writeTokens ?? null,
+    ] : null,
     tok: tokens ? [tokens.totalTokens ?? null, tokens.inputTokens ?? null, tokens.outputTokens ?? null] : null,
     tu: tu
       ? [
@@ -99,6 +112,7 @@ export function computeMetricsSnapshotSig(snap, { includeConversations = true } 
     e: snap.error ?? null,
     se: snap.sessionError ?? null,
     pe: snap.persistenceError ?? null,
+    ...(snap.quotaContext ? { quotaContext: snap.quotaContext } : {}),
     qAt: snap.quotaUpdatedAt ?? null,
     col: col ? [col.state ?? '', col.freshness ?? '', col.kind ?? '', col.lastSuccessAt ?? ''] : null,
     g: pickGroupsSig(snap.groups),
@@ -145,9 +159,10 @@ export function buildMetricsBindingReply(result, input = null) {
   const sig = computeMetricsSnapshotSig(out, { includeConversations });
   if (!sig) return out;
   const bypassDelta = Boolean(safeInput.force || safeInput.freshContext || safeInput.quotaRefresh);
-  if (reqSig && !bypassDelta && reqSig === sig) {
+  if (reqSig && !bypassDelta && reqSig === sig && safeInput.quotaContext === out.quotaContext) {
     return {
       unchanged: true,
+      ...(out.quotaContext ? { quotaContext: out.quotaContext } : {}),
       sig,
       ...(typeof out.transport === 'string' && out.transport ? { transport: out.transport } : {}),
     };

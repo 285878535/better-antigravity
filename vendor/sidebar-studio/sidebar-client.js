@@ -58,8 +58,8 @@
   };
 
   const DEFAULT_CHAT_POLICY = {
-    pure: { webSearch: true, imageAndFiles: true, keepUserRules: true, zeroTools: false, allowedPlugins: [], allowedMcps: [] },
-    spark: { fileAccess: true, schedule: true, webSearch: true, imageAndFiles: true, keepUserRules: true, sandbox: true, allowedPlugins: [], allowedMcps: [] },
+    pure: { webSearch: true, imageAndFiles: true, keepUserRules: true, zeroTools: false, instructionsEnabled: false, instructions: '' },
+    spark: { fileAccess: true, schedule: true, webSearch: true, imageAndFiles: true, keepUserRules: true, sandbox: true, instructionsEnabled: false, instructions: '' },
     showTelemetryAboveComposer: true, showStarterChips: true,
   };
 
@@ -72,6 +72,7 @@
     workFolder: 'Workspace folder', dirFiles: 'Files', safetyGuard: 'Protected', sharedProtected: 'Shared · Protected',
     chipsPure: [], chipsSpark: [], sysJoinSep: '; ', sysCapTpl: 'Available capabilities: {0}.',
     sysPureCapEnd: '', sysSparkSandbox: '', sysPureId: '', sysSparkId: '',
+    sysCustomHdr: 'Persona and tone within the limits below:',
     modelDescFallback: 'Google Gemini conversational model', attDefaultPrompt: 'Analyze the attached content.',
   };
   const SB_I18N_ZH_FB = { switchedTo: '已切换为 {0}' };
@@ -338,8 +339,8 @@
     'html[data-ag-cs-style][data-ag-prism-mode="chat"][data-ag-prism-chat-kind="pure"] [data-testid="conversation-view"] button.tabular-nums:hover{opacity:1!important;color:var(--ag-sb-fg)!important;background:var(--ag-sb-hover)!important}',
     'html[data-ag-cs-style][data-ag-prism-mode="chat"][data-ag-prism-chat-kind="pure"] .ag-prism-thought-overlay{border-color:var(--ag-sb-hairline)!important;background:color-mix(in srgb,var(--ag-sb-container) 56%,transparent)!important;border-radius:14px!important}',
     'html[data-ag-cs-style][data-ag-prism-mode="chat"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer{position:static!important;padding:6px 2px 2px!important;gap:8px!important;min-height:34px!important}',
-    'html[data-ag-cs-style][data-ag-prism-mode="chat"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-prism-mode="chat"]:not([data-ag-cs-telemetry="off"]) #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]){position:absolute!important;bottom:calc(100% + 7px)!important;left:50%!important;transform:translateX(-50%)!important;margin:0!important;display:inline-flex!important;align-items:center!important;height:22px!important;padding:0 10px!important;border-radius:999px!important;background:var(--ag-sb-container)!important;border:1px solid var(--ag-sb-hairline)!important;backdrop-filter:none!important;opacity:1!important;font-size:11px!important;white-space:nowrap!important;z-index:45!important}',
-    'html[data-ag-cs-style][data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]){display:none!important}',
+    'html[data-ag-cs-style][data-ag-prism-mode="chat"]:not([data-ag-cs-telemetry="off"]) #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-prism-mode="chat"]:not([data-ag-cs-telemetry="off"]) #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([hidden]):not([data-ag-prism-hidden="1"]){position:absolute!important;bottom:calc(100% + 7px)!important;left:50%!important;transform:translateX(-50%)!important;margin:0!important;display:inline-flex!important;align-items:center!important;height:22px!important;padding:0 10px!important;border-radius:999px!important;background:var(--ag-sb-container)!important;border:1px solid var(--ag-sb-hairline)!important;backdrop-filter:none!important;opacity:1!important;font-size:11px!important;white-space:nowrap!important;z-index:45!important}',
+    'html[data-ag-cs-style][data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar]):not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style][data-ag-cs-composer="on"][data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>:is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar]):not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style]:not([data-ag-cs-telemetry="off"])[data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>#ag-pulse-status-bar:not([hidden]):not([data-ag-prism-hidden="1"]),html[data-ag-cs-style][data-ag-cs-composer="on"]:not([data-ag-cs-telemetry="off"])[data-ag-prism-mode="chat"][data-ag-prism-chat-telemetry="off"] #antigravity\\.agentSidePanelInputBox .agy-composer-footer>#ag-pulse-status-bar:not([hidden]):not([data-ag-prism-hidden="1"]){display:none!important}',
     '.ag-prism-chat-topbar-acts{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding-right:4px;font-family:var(--ag-sb-font-display)}',
     '.ag-prism-chat-topbar-btn{appearance:none;border:none;background:transparent;color:var(--ag-sb-dim);width:28px;height:28px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background-color 140ms ease,color 140ms ease,transform 140ms var(--ag-sb-spring-spatial)}',
     '.ag-prism-chat-topbar-btn:hover{background:var(--ag-sb-hover);color:var(--ag-sb-fg)}',
@@ -402,6 +403,8 @@
     '.ag-prism-policy-sec{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border-radius:16px;background:var(--ag-sb-container);border:1px solid var(--ag-sb-hairline)}',
     '.ag-prism-policy-sec-title{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;color:var(--ag-sb-fg);margin-bottom:2px}',
     '.ag-prism-policy-sec-cnt{font-size:11px;font-weight:450;color:var(--ag-sb-dim)}',
+    'textarea.ag-prism-modal-input{height:auto;padding:8px 12px;resize:vertical}',
+    '.ag-prism-policy-instr-off{opacity:.46}',
     '.ag-prism-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 4px;border-radius:10px;cursor:pointer;transition:background-color 140ms ease}',
     '.ag-prism-switch-row:hover{background:var(--ag-sb-hover)}',
     '.ag-prism-switch-row[data-disabled="1"]{opacity:.46;pointer-events:none}',
@@ -1026,28 +1029,20 @@
     }
 
     function getEffectiveChatPolicy() {
-      const raw = snapshot && snapshot.prefs && snapshot.prefs.chatPolicy ? snapshot.prefs.chatPolicy : null;
-      const rawPure = raw && raw.pure && typeof raw.pure === 'object' ? raw.pure : {};
-      const rawSpark = raw && raw.spark && typeof raw.spark === 'object' ? raw.spark : {};
+      const raw = snapshot?.prefs?.chatPolicy;
+      const readMode = (kind) => {
+        const mode = { ...DEFAULT_CHAT_POLICY[kind] };
+        const input = raw?.[kind];
+        for (const key of Object.keys(mode)) {
+          if (typeof input?.[key] === typeof mode[key]) mode[key] = input[key];
+        }
+        mode.allowedPlugins = Array.isArray(input?.allowedPlugins) ? input.allowedPlugins.slice() : [];
+        mode.allowedMcps = Array.isArray(input?.allowedMcps) ? input.allowedMcps.slice() : [];
+        return mode;
+      };
       return {
-        pure: {
-          webSearch: typeof rawPure.webSearch === 'boolean' ? rawPure.webSearch : DEFAULT_CHAT_POLICY.pure.webSearch,
-          imageAndFiles: typeof rawPure.imageAndFiles === 'boolean' ? rawPure.imageAndFiles : DEFAULT_CHAT_POLICY.pure.imageAndFiles,
-          keepUserRules: typeof rawPure.keepUserRules === 'boolean' ? rawPure.keepUserRules : DEFAULT_CHAT_POLICY.pure.keepUserRules,
-          zeroTools: typeof rawPure.zeroTools === 'boolean' ? rawPure.zeroTools : DEFAULT_CHAT_POLICY.pure.zeroTools,
-          allowedPlugins: Array.isArray(rawPure.allowedPlugins) ? rawPure.allowedPlugins.slice() : [],
-          allowedMcps: Array.isArray(rawPure.allowedMcps) ? rawPure.allowedMcps.slice() : [],
-        },
-        spark: {
-          fileAccess: typeof rawSpark.fileAccess === 'boolean' ? rawSpark.fileAccess : DEFAULT_CHAT_POLICY.spark.fileAccess,
-          schedule: typeof rawSpark.schedule === 'boolean' ? rawSpark.schedule : DEFAULT_CHAT_POLICY.spark.schedule,
-          webSearch: typeof rawSpark.webSearch === 'boolean' ? rawSpark.webSearch : DEFAULT_CHAT_POLICY.spark.webSearch,
-          imageAndFiles: typeof rawSpark.imageAndFiles === 'boolean' ? rawSpark.imageAndFiles : DEFAULT_CHAT_POLICY.spark.imageAndFiles,
-          keepUserRules: typeof rawSpark.keepUserRules === 'boolean' ? rawSpark.keepUserRules : DEFAULT_CHAT_POLICY.spark.keepUserRules,
-          sandbox: typeof rawSpark.sandbox === 'boolean' ? rawSpark.sandbox : DEFAULT_CHAT_POLICY.spark.sandbox,
-          allowedPlugins: Array.isArray(rawSpark.allowedPlugins) ? rawSpark.allowedPlugins.slice() : [],
-          allowedMcps: Array.isArray(rawSpark.allowedMcps) ? rawSpark.allowedMcps.slice() : [],
-        },
+        pure: readMode('pure'),
+        spark: readMode('spark'),
         showTelemetryAboveComposer:
           typeof raw?.showTelemetryAboveComposer === 'boolean'
             ? raw.showTelemetryAboveComposer
@@ -1057,6 +1052,12 @@
             ? raw.showStarterChips
             : DEFAULT_CHAT_POLICY.showStarterChips,
       };
+    }
+
+    function getNewChatInstructions(kind) {
+      const mode = getEffectiveChatPolicy()[kind === 'spark' ? 'spark' : 'pure'];
+      const customInstructions = mode.instructions;
+      return mode.instructionsEnabled && customInstructions.trim() ? { customInstructions } : {};
     }
 
     async function refreshHostCapabilities(force) {
@@ -1189,16 +1190,11 @@
       }
 
       const allowedMcpSpecs = [];
-      const allowedMcpToolNames = [];
       for (let i = 0; i < hostCapabilities.mcps.length; i++) {
         const m = hostCapabilities.mcps[i];
         if (!allowedMcpSet.has(m.serverName.toLowerCase())) continue;
         if (m.spec) {
-          allowedMcpSpecs.push(stripProtoMeta(m.spec));
-          for (let j = 0; j < m.toolNames.length; j++) {
-            allowedMcpToolNames.push(`mcp_${m.serverName}_${m.toolNames[j]}`);
-            allowedMcpToolNames.push(m.toolNames[j]);
-          }
+          allowedMcpSpecs.push({ ...stripProtoMeta(m.spec), forceAllToolsEager: true });
         }
       }
       const allowMcp = !zeroTools && allowedMcpSpecs.length > 0;
@@ -1266,28 +1262,13 @@
         if (capSummary.length === 0) capSummary.push(T('sysNoTools'));
       }
 
-      const capJoin = capSummary.join(T('sysJoinSep'));
-      const systemPromptSections = isPure
-        ? [
-            {
-              title: 'identity',
-              content: T('sysPureId'),
-            },
-            {
-              title: 'capabilities',
-              content: T('sysCapTpl', capJoin) + T('sysPureCapEnd'),
-            },
-          ]
-        : [
-            {
-              title: 'identity',
-              content: T('sysSparkId'),
-            },
-            {
-              title: 'capabilities',
-              content: T('sysCapTpl', capJoin) + (allowSandbox ? T('sysSparkSandbox') : ''),
-            },
-          ];
+      const baseId = T(isPure ? 'sysPureId' : 'sysSparkId');
+      const customInstr = opts?.customInstructions;
+      const capEnd = isPure ? T('sysPureCapEnd') : allowSandbox ? T('sysSparkSandbox') : '';
+      const systemPromptSections = [
+        { title: 'identity', content: customInstr ? T('sysCustomHdr') + '\n' + customInstr + '\n\n' + baseId : baseId },
+        { title: 'capabilities', content: T('sysCapTpl', capSummary.join(T('sysJoinSep'))) + capEnd },
+      ];
 
       const customAgentConfig = {
         systemPromptSections,
@@ -1414,7 +1395,9 @@
       const basePlanner = baseCfg.plannerConfig && typeof baseCfg.plannerConfig === 'object' ? baseCfg.plannerConfig : {};
       const override = sessionModelOverrides.get(cid);
       const effectiveModel = override && typeof override.modelEnum === 'number' ? override.modelEnum : basePlanner.planModel;
-      const bundle = buildChatIsolationBundle(kind, effectiveModel, basePlanner, null);
+      const bundle = buildChatIsolationBundle(kind, effectiveModel, basePlanner, {
+        customInstructions: typeof assign.instructionSnapshot === 'string' ? assign.instructionSnapshot : '',
+      });
       cleanReq.cascadeConfig = {
         ...baseCfg,
         ...bundle.cascadeConfig,
@@ -1897,13 +1880,14 @@
           if (host.reservedMap.has(idempotencyKey)) {
             return { ok: true, ...host.reservedMap.get(idempotencyKey), replayed: true };
           }
+          const instructionArgs = getNewChatInstructions(kind);
           const convSvc = getHostConversationService();
           const reserveFn =
             convSvc &&
             (convSvc.reserveConversation || convSvc.createConversation || convSvc.reserveSession);
           if (typeof reserveFn === 'function') {
             try {
-              const out = await reserveFn.call(convSvc, { idempotencyKey, scopeRef, kind, title, dirPath, modelId, effort });
+              const out = await reserveFn.call(convSvc, { idempotencyKey, scopeRef, kind, title, dirPath, modelId, effort, ...instructionArgs });
               const cid = typeof out?.cascadeId === 'string' ? out.cascadeId.trim() : '';
               if (!cid) return { ok: false, error: 'empty-reserved-cascade-id' };
               const knownIds = new Set(catalogItems.map((x) => x.cascadeId));
@@ -1926,7 +1910,7 @@
             if (!hostCapabilities.loaded) {
               await refreshHostCapabilities(false);
             }
-            const iso = buildChatIsolationBundle(kind, requestedModel, null, { dirPath });
+            const iso = buildChatIsolationBundle(kind, requestedModel, null, { dirPath, ...instructionArgs });
             const basePayload = {
               source: 1,
               cascadeId: draftCid,
@@ -2003,6 +1987,7 @@
           if (host.deliveredMap.has(idempotencyKey)) {
             return { status: 'delivered', cascadeId, replayed: true };
           }
+          const instructionArgs = getNewChatInstructions(kind);
           const convSvc = getHostConversationService();
           const sendFn = convSvc && (convSvc.deliverFirstMessage || convSvc.sendMessage);
           if (typeof sendFn === 'function') {
@@ -2016,6 +2001,7 @@
                 dirPath,
                 modelId,
                 effort,
+                ...instructionArgs,
               });
               if (out && out.status === 'delivered' && out.cascadeId === cascadeId) {
                 setBoundedMapEntry(host.deliveredMap, idempotencyKey, { cascadeId });
@@ -2041,7 +2027,7 @@
                   });
                 } catch {}
               }
-              const iso = buildChatIsolationBundle(kind, modelEnum, null, { dirPath });
+              const iso = buildChatIsolationBundle(kind, modelEnum, null, { dirPath, ...instructionArgs });
               const stagedAtts = Array.isArray(host.pendingFirstAttachments) ? host.pendingFirstAttachments.slice() : [];
               const textParts = [String(message)];
               const mediaList = [];
@@ -2650,8 +2636,30 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
       return set.size;
     }
 
+    function isGlobalTelemetryOff() {
+      return (
+        document.documentElement?.getAttribute?.('data-ag-cs-telemetry') === 'off' ||
+        window.__agPrism?.getState?.()?.cfg?.telemetryModule === 'off'
+      );
+    }
+
     function syncChatPulseMinimalStyle(active) {
-      const pulse = document.getElementById('ag-prism-pulse-bar') || document.getElementById('ag-pulse-status-bar');
+      const telOff = isGlobalTelemetryOff();
+      const prismPulse = document.getElementById('ag-prism-pulse-bar');
+      const extPulse = !prismPulse ? document.getElementById('ag-pulse-status-bar') : null;
+      if (telOff && extPulse) {
+        extPulse.removeAttribute('data-ag-chat-minimal');
+        try {
+          extPulse.style.removeProperty('--ag-chat-pulse-bg');
+          extPulse.style.removeProperty('--ag-chat-pulse-fg');
+          extPulse.style.removeProperty('--ag-chat-pulse-bd');
+        } catch {}
+        if (extPulse.shadowRoot) {
+          const st = extPulse.shadowRoot.getElementById(CHAT_PULSE_MINIMAL_STYLE_ID);
+          if (st) st.remove();
+        }
+      }
+      const pulse = prismPulse || (telOff ? null : extPulse);
       if (!pulse) return;
       if (!active) {
         pulse.removeAttribute('data-ag-chat-minimal');
@@ -2837,7 +2845,8 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
         }
 
         const box = document.getElementById('antigravity.agentSidePanelInputBox');
-        const pulseReady = Boolean(document.getElementById('ag-prism-pulse-bar') || document.getElementById('ag-pulse-status-bar'));
+        const telOff = isGlobalTelemetryOff();
+        const pulseReady = Boolean(document.getElementById('ag-prism-pulse-bar') || (!telOff && document.getElementById('ag-pulse-status-bar')));
         const topbarReady = Boolean(host.topbarActsEl && host.topbarActsEl.isConnected);
         if ((!box || !pulseReady || !topbarReady) && scheduleRetry && !composerChipTimer) {
           composerChipTimer = setTimeout(() => {
@@ -2883,21 +2892,7 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
     }
 
     function openChatPolicyModal(initialTab) {
-      const initPolicy = getEffectiveChatPolicy();
-      const draft = {
-        pure: {
-          ...initPolicy.pure,
-          allowedPlugins: initPolicy.pure.allowedPlugins.slice(),
-          allowedMcps: initPolicy.pure.allowedMcps.slice(),
-        },
-        spark: {
-          ...initPolicy.spark,
-          allowedPlugins: initPolicy.spark.allowedPlugins.slice(),
-          allowedMcps: initPolicy.spark.allowedMcps.slice(),
-        },
-        showTelemetryAboveComposer: initPolicy.showTelemetryAboveComposer,
-        showStarterChips: initPolicy.showStarterChips,
-      };
+      const draft = getEffectiveChatPolicy();
       let activeTab = initialTab === 'spark' ? 'spark' : 'pure';
       let catalogLoading = !hostCapabilities.loaded;
 
@@ -2923,7 +2918,9 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
         row.appendChild(sw);
         row.addEventListener('click', () => {
           if (disabled) return;
-          onToggle(!checked);
+          checked = !checked;
+          sw.setAttribute('data-checked', checked ? '1' : '0');
+          onToggle(checked);
         });
         return row;
       };
@@ -2964,6 +2961,8 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
 
         const scrollBody = el('div', 'ag-prism-policy-scroll');
         box.appendChild(scrollBody);
+        const secPlugins = el('div', 'ag-prism-policy-sec');
+        const secMcp = el('div', 'ag-prism-policy-sec');
 
         const renderBody = () => {
           pureTabBtn.setAttribute('data-active', activeTab === 'pure' ? '1' : '0');
@@ -3068,7 +3067,63 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
           }
           scrollBody.appendChild(secCore);
 
-          const secPlugins = el('div', 'ag-prism-policy-sec');
+          const secInstr = el('div', 'ag-prism-policy-sec');
+          const title = T('polInstrTitle');
+          const head = el('div', 'ag-prism-policy-sec-title', title);
+          const count = el('span', 'ag-prism-policy-sec-cnt');
+          head.appendChild(count);
+          const input = el('textarea', 'ag-prism-modal-input');
+          input.rows = 4;
+          input.maxLength = 8000;
+          input.placeholder = T('polInstrPh');
+          input.setAttribute('aria-label', title);
+          input.value = cur.instructions;
+          const syncCount = () => { count.textContent = `${input.value.length} / 8000`; };
+          const syncEnabled = (enabled) => {
+            input.disabled = !enabled;
+            if (enabled) input.classList.remove('ag-prism-policy-instr-off');
+            else input.classList.add('ag-prism-policy-instr-off');
+          };
+          syncCount();
+          syncEnabled(cur.instructionsEnabled);
+          input.addEventListener('input', () => { cur.instructions = input.value; syncCount(); });
+          secInstr.appendChild(head);
+          secInstr.appendChild(makeSwitchRow(T('polInstrEnable'), '', cur.instructionsEnabled, (enabled) => {
+            cur.instructionsEnabled = enabled;
+            syncEnabled(enabled);
+          }));
+          secInstr.appendChild(input);
+          scrollBody.appendChild(secInstr);
+          scrollBody.appendChild(secPlugins);
+          scrollBody.appendChild(secMcp);
+
+          const secUi = el('div', 'ag-prism-policy-sec');
+          secUi.appendChild(el('div', 'ag-prism-policy-sec-title', T('polUiSec')));
+          secUi.appendChild(
+            makeSwitchRow(
+              T('polTelLbl'),
+              T('polTelDesc'),
+              draft.showTelemetryAboveComposer,
+              (v) => { draft.showTelemetryAboveComposer = v; renderBody(); }
+            )
+          );
+          secUi.appendChild(
+            makeSwitchRow(
+              T('polChipsLbl'),
+              T('polChipsDesc'),
+              draft.showStarterChips,
+              (v) => { draft.showStarterChips = v; renderBody(); }
+            )
+          );
+          scrollBody.appendChild(secUi);
+          renderCatalog();
+        };
+
+        const renderCatalog = () => {
+          const cur = draft[activeTab];
+          const zeroLocked = activeTab === 'pure' && cur.zeroTools;
+          clearNode(secPlugins);
+          clearNode(secMcp);
           const pHead = el('div', 'ag-prism-policy-sec-title');
           pHead.appendChild(el('span', '', T('polPluginsHdr')));
           pHead.appendChild(
@@ -3097,7 +3152,7 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
                   pSet.has(p.name.toLowerCase()),
                   (v) => {
                     cur.allowedPlugins = toggleInList(cur.allowedPlugins, p.name, v);
-                    renderBody();
+                    renderCatalog();
                   },
                   tags,
                   zeroLocked || p.disabled
@@ -3105,9 +3160,6 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
               );
             }
           }
-          scrollBody.appendChild(secPlugins);
-
-          const secMcp = el('div', 'ag-prism-policy-sec');
           const mHead = el('div', 'ag-prism-policy-sec-title');
           mHead.appendChild(el('span', '', T('polMcpHdr')));
           mHead.appendChild(
@@ -3131,7 +3183,7 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
                   mSet.has(m.serverName.toLowerCase()),
                   (v) => {
                     cur.allowedMcps = toggleInList(cur.allowedMcps, m.serverName, v);
-                    renderBody();
+                    renderCatalog();
                   },
                   tags,
                   zeroLocked
@@ -3139,27 +3191,6 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
               );
             }
           }
-          scrollBody.appendChild(secMcp);
-
-          const secUi = el('div', 'ag-prism-policy-sec');
-          secUi.appendChild(el('div', 'ag-prism-policy-sec-title', T('polUiSec')));
-          secUi.appendChild(
-            makeSwitchRow(
-              T('polTelLbl'),
-              T('polTelDesc'),
-              draft.showTelemetryAboveComposer,
-              (v) => { draft.showTelemetryAboveComposer = v; renderBody(); }
-            )
-          );
-          secUi.appendChild(
-            makeSwitchRow(
-              T('polChipsLbl'),
-              T('polChipsDesc'),
-              draft.showStarterChips,
-              (v) => { draft.showStarterChips = v; renderBody(); }
-            )
-          );
-          scrollBody.appendChild(secUi);
         };
 
         pureTabBtn.addEventListener('click', () => { activeTab = 'pure'; renderBody(); });
@@ -3185,11 +3216,16 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
         saveBtn.setAttribute('data-variant', 'primary');
         saveBtn.addEventListener('click', async () => {
           saveBtn.disabled = true;
-          const r = await callDaemonRpc('set-prefs', { patch: { chatPolicy: draft } });
-          close();
-          if (r && r.ok) {
+          try {
+            const r = await callDaemonRpc('set-prefs', { patch: { chatPolicy: draft } });
+            if (!r?.ok || box.parentElement !== activeModal) return;
+            close();
             syncChatComposerChrome(false);
             showToast(T('savedToast'));
+          } catch {
+            // Keep the draft available after a transport failure.
+          } finally {
+            saveBtn.disabled = false;
           }
         });
         foot.appendChild(resetBtn);
@@ -3200,7 +3236,7 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
         renderBody();
         void refreshHostCapabilities(true).then(() => {
           catalogLoading = false;
-          if (activeModal && activeModal.isConnected) renderBody();
+          if (box.parentElement === activeModal) renderCatalog();
         });
       });
     }
@@ -3514,6 +3550,7 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
         host.chatHomeEl._refs.sendBtn.disabled = true;
       }
       try {
+        if (!(await callDaemonRpc('get-state', {}))?.ok) return;
         if (doesDaemonNeedSync(getLiveCapabilities())) {
           await syncCatalogNow();
         }
@@ -5286,12 +5323,14 @@ return { nav: cachedSidebarSlots.nav, nativeList: cachedSidebarSlots.nativeList,
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
     };
     const onDocModelPointerCapture = (e) => {
+      if (!e || (e.button !== undefined && e.button !== 0)) return;
       const hit = matchChatRunningModelTrigger(e);
       if (!hit) return;
       // Radix DropdownMenu 在 pointerdown/mousedown 阶段就会打开原生菜单，必须在捕获阶段直接拦截
       stopHostEvt(e);
     };
     const onDocModelTriggerCapture = (e) => {
+      if (!e || (e.button !== undefined && e.button !== 0)) return;
       const hit = matchChatRunningModelTrigger(e);
       if (!hit) return;
       stopHostEvt(e);

@@ -12,6 +12,7 @@ import {
 import {
   isTelemetryDisabled,
   releaseIdleTelemetry,
+  disposeEntryMetrics,
   resolveTelemetryDataDir,
   syncClientCdpPort,
   ensureLazyDesktopUsage,
@@ -57,6 +58,7 @@ export class TelemetrySubsystem {
     this._getDiscoverLocalHook = getDiscoverLocalHook;
     this._getRendererCandidatesHook = getRendererCandidatesHook;
 
+    this._entryStores = new Map();
     this._lazyStore = null;
     this._lazyUsage = null;
     this._lazyLsClient = null;
@@ -111,7 +113,8 @@ export class TelemetrySubsystem {
   resolveDataDir() { return resolveTelemetryDataDir(this); }
   syncClientCdpPort(clientOrStore) { return syncClientCdpPort(this, clientOrStore); }
   ensureLazyDesktopUsage() { return ensureLazyDesktopUsage(this); }
-  ensureMetricsCollector() { return ensureMetricsCollector(this); }
+  ensureMetricsCollector(entry = null) { return ensureMetricsCollector(this, entry); }
+  disposeEntryMetrics(entry) { return disposeEntryMetrics(this, entry); }
   async ensureLsClient() {
     if (typeof this._getEnsureLsClientHook === 'function') {
       const hook = this._getEnsureLsClientHook();
@@ -174,6 +177,7 @@ export class TelemetrySubsystem {
   fetchUsageRollupBatch(rawItems, opts = {}) { return fetchUsageRollupBatch(this, rawItems, opts); }
 
   async disposeAll() {
+    await Promise.all(Array.from(this._entryStores.keys(), entry => this.disposeEntryMetrics(entry)));
     this.flushUsageDiskCache();
     const standaloneLsClient = this._lazyLsClient && this._lazyLsClient !== this._lazyStore?.client ? this._lazyLsClient : null;
     for (const svc of [this._lazyUsage, this._lazyStore, standaloneLsClient]) {
