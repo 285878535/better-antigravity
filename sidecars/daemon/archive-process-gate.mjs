@@ -725,18 +725,22 @@ function defaultExecFileAsync(file, args, options) {
   });
 }
 
-async function queryMemoryStatsInternal({ platform = process.platform, execAsync = defaultExecFileAsync, selfPid = process.pid, selfPpid = process.ppid, family = false } = {}) {
+async function queryMemoryStatsInternal({ platform = process.platform, execAsync = defaultExecFileAsync, selfPid = process.pid, selfPpid = process.ppid, family = false, combined = false } = {}) {
+  const empty = { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
   try {
     if (platform === 'win32') {
       const out = await execAsync('tasklist.exe', ['/NH', '/FO', 'CSV'], { encoding: 'buffer', windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-      return family ? parseWindowsAgyFamilyMemoryCsv(out) : parseWindowsTasklistMemoryCsv(out);
+      return combined ? { ls: parseWindowsTasklistMemoryCsv(out), agyFamily: parseWindowsAgyFamilyMemoryCsv(out) } : (family ? parseWindowsAgyFamilyMemoryCsv(out) : parseWindowsTasklistMemoryCsv(out));
     }
     const out = await execAsync('ps', ['-ww', '-eo', 'pid=,rss=,args='], { encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-    return parsePosixPsRss(out, { selfPid, selfPpid, family });
+    return combined
+      ? { ls: parsePosixPsRss(out, { selfPid, selfPpid, family: false }), agyFamily: parsePosixPsRss(out, { selfPid, selfPpid, family: true }) }
+      : parsePosixPsRss(out, { selfPid, selfPpid, family });
   } catch {
-    return { ok: false, totalMb: 0, processCount: 0, pids: [], processes: [] };
+    return combined ? { ls: empty, agyFamily: empty } : empty;
   }
 }
 
 export async function getLanguageServerMemoryStatsAsync(opts = {}) { return queryMemoryStatsInternal({ ...opts, family: false }); }
 export async function getAgyFamilyMemoryStatsAsync(opts = {}) { return queryMemoryStatsInternal({ ...opts, family: true }); }
+export async function getCombinedMemoryStatsAsync(opts = {}) { return queryMemoryStatsInternal({ ...opts, combined: true }); }

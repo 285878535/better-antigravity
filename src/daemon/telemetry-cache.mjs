@@ -1,5 +1,6 @@
 // Obsidian Prism 遥测服务懒加载、闲置释放与 4MB LRU 磁盘缓存引擎（无原型 Mixin，供 TelemetrySubsystem 组合调用）
 import fs from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -18,7 +19,7 @@ import {
   writeFileAtomicSync,
   writeFileAtomicAsync,
 } from './fs-atomic.mjs';
-import { normalizeUsageScopeKey, sanitizeUsageRecord, hasRealUsageRecord } from './telemetry-scope.mjs';
+import { normalizeUsageScopeKey, resolveUsageScopeKey, sanitizeUsageRecord, hasRealUsageRecord } from './telemetry-scope.mjs';
 
 export function isTelemetryDisabled(tel, cfgOverride = null) {
   try {
@@ -250,6 +251,19 @@ export async function ensureMetricsCollector(tel, entry = null) {
       ? await RPC_ROUTE_STORAGE.run({ owner: tel, preferredEntry: entry, scopeKey: 'local' }, () => store.snapshot(snapParams))
       : await store.snapshot(snapParams);
     if (isolated && !store.owned()) throw new Error('renderer_document_replaced');
+    if (isolated && scopeKey === 'local' && entry && entry._usageScopeVerified !== true && base?.connection === 'live' && resolveUsageScopeKey({ entry }) === 'local') {
+      const ids = [safeId, ...(Array.isArray(base?.conversations) ? base.conversations.slice(0, 8).map((c) => c?.id) : [])]
+        .filter((x) => typeof x === 'string' && GUID_RE.test(x))
+        .map((x) => x.toLowerCase());
+      const convDir = path.join(tel._localConversationHomeDir || os.homedir(), '.gemini', 'antigravity', 'conversations');
+      const localMatch = ids.length > 0 && (await Promise.all(
+        ids.flatMap((cid) => [lstat(path.join(convDir, `${cid}.pb`)).then((s) => !s.isSymbolicLink() && s.isFile(), () => false), lstat(path.join(convDir, `${cid}.db`)).then((s) => !s.isSymbolicLink() && s.isFile(), () => false)])
+      )).some(Boolean);
+      if (localMatch) {
+        entry._usageScopeVerified = true;
+        disposeEntryMetrics(tel, entry);
+      }
+    }
     let usageSnap = null;
     if (!isolated && input?.includeUsage === true) {
       if (!tel._lazyUsage) {

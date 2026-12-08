@@ -77,6 +77,7 @@ import {
   parsePosixPsRss,
   getLanguageServerMemoryStatsAsync,
   getAgyFamilyMemoryStatsAsync,
+  getCombinedMemoryStatsAsync,
 } from './archive-process-gate.mjs';
 import { sampleStorageSettleSnapshot, checkDesktopHostAbsentAfterFailure } from './archive-storage-probe.mjs';
 import {
@@ -128,6 +129,7 @@ export {
   parsePosixPsRss,
   getLanguageServerMemoryStatsAsync,
   getAgyFamilyMemoryStatsAsync,
+  getCombinedMemoryStatsAsync,
   getDefaultBrainDir,
   scanBrainStorageSync,
   scanBrainStorageAsync,

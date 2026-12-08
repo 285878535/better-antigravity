@@ -558,7 +558,8 @@ export class MetricsStore {
       entry = this.sessions.get(id);
       if (entry?.pending) return entry.pending;
     }
-    if (!force && !freshContext && entry?.data && ((!this._isRemoteScope() && Date.now() - entry.updatedAt < 4500) || (this._isRemoteScope() && Date.now() - entry.updatedAt < 15000))) return entry.data;
+    const isSettledProxy = this.client?.server?.mode === 'renderer-proxy' && Boolean(this.client?._isProxySettled?.(entry?.data));
+    if (!force && !freshContext && entry?.data && ((!this._isRemoteScope() && (Date.now() - entry.updatedAt < 4500 || (isSettledProxy && Date.now() - entry.updatedAt < 10000))) || (this._isRemoteScope() && Date.now() - entry.updatedAt < 15000))) return entry.data;
     entry ||= {};
     this.sessions.delete(id);
     this.sessions.set(id, entry);
@@ -592,13 +593,17 @@ export class MetricsStore {
         return entry.data || null;
       }
       const useIncremental = !force && Boolean(entry.data && entry.lastStepSig && Number.isInteger(entry.lastStepCount));
-      const raw = await this.client.trajectory(id, {
+      let raw = await this.client.trajectory(id, {
         force,
         freshContext,
         isCurrent: current,
         ...(useIncremental ? { lastStepCount: entry.lastStepCount, lastStepSig: entry.lastStepSig } : {}),
       });
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      if (raw && raw.unchanged === true && !entry.data) {
+        raw = await this.client.trajectory(id, { force: true, freshContext: true, isCurrent: current });
+        if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      }
       if (raw && raw.unchanged === true && entry.data) {
         entry.collection = null;
         entry.updatedAt = Date.now();

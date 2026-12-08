@@ -370,9 +370,10 @@ export class AntigravityClient {
   }
 
   _resolveProxyTrajectoryTtl(cached, sumStamp, isRemote = false) {
-    if (this._isProxySettled(cached.data)) return sumStamp && cached.sumStamp && sumStamp === cached.sumStamp ? 60000 : (isRemote ? 30000 : 20000);
+    const ref = cached.data || cached;
+    if (this._isProxySettled(ref)) return sumStamp && cached.sumStamp && sumStamp === cached.sumStamp ? 60000 : (isRemote ? 30000 : 20000);
     // 运行中对话按轨迹体量动态拉长全量 GetCascadeTrajectory TTL（12s~20s；远端 15s~30s），避免长对话每 4s 触发 LS 整树反序列化
-    const steps = Number(cached.ctxSig?.steps ?? cached.data?.numTotalSteps ?? 0) || 0;
+    const steps = Number(cached.ctxSig?.steps ?? ref?.numTotalSteps ?? cached.lastStepCount ?? 0) || 0;
     const bytes = Number(cached.bytes || 0) || 0;
     if (steps >= 200 || bytes >= 768 * 1024) return isRemote ? 30000 : 20000;
     if (steps >= 80 || bytes >= 256 * 1024) return isRemote ? 20000 : 12000;
@@ -380,7 +381,7 @@ export class AntigravityClient {
   }
 
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
-    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts));
+    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts));
     const scope = this._resolveScopeKey(isOptsObj && typeof summaryOrOpts.scopeKey === 'string' ? summaryOrOpts.scopeKey : '');
     const freshContext = Boolean(isOptsObj && summaryOrOpts.freshContext);
     const key = `${scope}::${String(cascadeId || '').toLowerCase()}`;
@@ -388,11 +389,11 @@ export class AntigravityClient {
     const sumStamp = this._proxySummaryStamp(isOptsObj ? summaryOrOpts.summary || null : summaryOrOpts);
     const cached = !force ? this._proxyTrajCache.get(key) : null;
     let peekChanged = false;
-    if (cached) {
+    if (cached && (cached.data || cached.oversize)) {
       const age = now - cached.at;
       const stampChanged = Boolean(sumStamp && cached.sumStamp && sumStamp !== cached.sumStamp);
       if (!stampChanged) {
-        const settled = this._isProxySettled(cached.data);
+        const settled = this._isProxySettled(cached.data || cached);
         const isRemote = /^(?:ssh|remote|wsl|dev-container):/i.test(scope);
         const ttl = this._resolveProxyTrajectoryTtl(cached, sumStamp, isRemote);
         if (age < ttl) {
@@ -443,7 +444,7 @@ export class AntigravityClient {
               if (freshContext && age >= 800) peekChanged = true;
             }
           }
-          if (!peekChanged) return cached.data;
+          if (!peekChanged) return cached.data || { unchanged: true, status: cached.status, numTotalSteps: cached.lastStepCount, numTotalGeneratorMetadata: cached.lastGmCount, lastStepSig: cached.lastStepSig, ...(cached.cwu ? { contextWindowUsage: cached.cwu } : {}), ...(cached.cmp ? { compactedAtStepIndices: cached.cmp } : {}) };
         }
       }
     }
@@ -452,32 +453,33 @@ export class AntigravityClient {
 
     const req = (async () => {
       const allowDelta = !force && !peekChanged && !freshContext;
-      const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : null);
-      const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : '');
+      const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : (allowDelta && Number.isInteger(cached?.lastStepCount) ? cached.lastStepCount : null));
+      const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : (allowDelta && cached?.lastStepSig ? cached.lastStepSig : ''));
       const rpcBody = reqSteps !== null && reqSig ? { cascadeId, lastStepCount: reqSteps, lastStepSig: reqSig } : { cascadeId };
       const data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
-        if (cached?.data) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; return cached.data; }
-        return data;
+        if (cached) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; }
+        return cached?.data || data;
       }
       let bytes = estimateJsonBytes(data || {}, MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN);
       if (bytes >= MAX_PROXY_BYTES - PROXY_BYTES_EXACT_MARGIN && bytes <= MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN) {
         bytes = Buffer.byteLength(JSON.stringify(data || {}));
       }
-      if (bytes > MAX_PROXY_BYTES) {
+      const oversize = bytes > MAX_PROXY_BYTES;
+      if (oversize && !(isOptsObj && summaryOrOpts.allowOversize)) {
         throw Object.assign(new Error('接口响应超过采集上限'), { nonTransport: true, code: 'PROXY_PAYLOAD_LIMIT' });
       }
       const fetchedAt = this.now();
       const ctxSig = this._proxyContextSig(data);
       const lastStepMs = this._proxyLastStepMs(data);
       this._proxyTrajCache.delete(key);
-      this._proxyTrajCache.set(key, { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
+      this._proxyTrajCache.set(key, oversize
+        ? { at: fetchedAt, peekAt: fetchedAt, oversize: true, bytes, ctxSig, sumStamp, lastStepMs, status: data?.status, lastStepCount: data?.numTotalSteps, lastGmCount: data?.numTotalGeneratorMetadata, lastStepSig: data?.lastStepSig, cwu: data?.contextWindowUsage, cmp: data?.compactedAtStepIndices }
+        : { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
       while (this._proxyTrajCache.size > 32) this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
       return data;
-    })().finally(() => {
-      if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key);
-    });
+    })().finally(() => { if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key); });
     this._proxyTrajInFlight.set(key, req);
     return req;
   }
@@ -775,7 +777,7 @@ export class AntigravityClient {
         throw new Error('后台已重新连接，请等待刷新');
       }
       const data = await this._getProxyTrajectory(id, Boolean(options?.force), {
-        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext),
+        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext), allowOversize: true,
         ...(Number.isInteger(options?.lastStepCount) && typeof options?.lastStepSig === 'string' && options.lastStepSig ? { lastStepCount: options.lastStepCount, lastStepSig: options.lastStepSig } : {}),
       });
       if (options?.isCurrent && options.isCurrent() !== true) {

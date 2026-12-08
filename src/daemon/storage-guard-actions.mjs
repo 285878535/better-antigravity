@@ -589,14 +589,21 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     }
 
     let lsMemoryMb = null;
+    let prefetchedAgyFamilyStats = null;
     if (Number.isFinite(_testOverrides?.lsMemoryMb)) {
       lsMemoryMb = Number(_testOverrides.lsMemoryMb);
     } else if (typeof _testOverrides?.getMemoryStats === 'function') {
       const mem = await _testOverrides.getMemoryStats();
       if (mem?.ok && Number.isFinite(mem.totalMb)) lsMemoryMb = mem.totalMb;
     } else if (!_testOverrides?.convDir) {
-      const mem = await arch.getLanguageServerMemoryStatsAsync();
-      if (mem?.ok && Number.isFinite(mem.totalMb) && mem.totalMb > 0) lsMemoryMb = mem.totalMb;
+      if (!Number.isFinite(Number(_testOverrides?.agyFamilyMb)) && typeof _testOverrides?.getAgyFamilyMemoryStats !== 'function' && typeof arch.getCombinedMemoryStatsAsync === 'function') {
+        const combined = await arch.getCombinedMemoryStatsAsync();
+        if (combined?.ls?.ok && Number.isFinite(combined.ls.totalMb) && combined.ls.totalMb > 0) lsMemoryMb = combined.ls.totalMb;
+        if (combined?.agyFamily) prefetchedAgyFamilyStats = combined.agyFamily;
+      } else {
+        const mem = await arch.getLanguageServerMemoryStatsAsync();
+        if (mem?.ok && Number.isFinite(mem.totalMb) && mem.totalMb > 0) lsMemoryMb = mem.totalMb;
+      }
     }
 
     const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours)) ? Number(rawInput.subagentMaxAgeHours) : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
@@ -612,7 +619,8 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
         : null;
     const extras = await collectStorageHealthExtrasAsync({
       convDir, scanTotalMb: scan.totalMb, lsMemoryMb: scan.lsMemoryMb, _testOverrides, cachedBrain,
-      getAgyFamilyMemoryStats: arch.getAgyFamilyMemoryStatsAsync, getGoMemLimitStatusFn: getGoMemLimitStatus,
+      getAgyFamilyMemoryStats: prefetchedAgyFamilyStats ? async () => prefetchedAgyFamilyStats : arch.getAgyFamilyMemoryStatsAsync,
+      getGoMemLimitStatusFn: getGoMemLimitStatus,
     });
     const base = buildStorageHealthBase({
       action, scan, extras, batches, recentBatches,

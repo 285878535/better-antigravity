@@ -953,7 +953,7 @@
         if (!rBK.has(key)) {
           rBK.set(key, rSF(key, {
             [CK]: it.cid, force: fc0, [IK]: op, ...(fc ? { freshContext: !0 } : {}),
-            ...(iP && !fc0 && !fc ? { maxAgeMs: iRm() ? ((op || wBsy) ? 14000 : 18000) : ((op || wBsy) ? 2400 : 4500) } : {}),
+            ...(iP && !fc0 && !fc ? { maxAgeMs: iRm() ? ((op || wBsy) ? 14000 : 18000) : ((op || wBsy) ? 2400 : (pxM ? 5500 : 4500)) } : {}),
           }, it.host));
         }
       }
