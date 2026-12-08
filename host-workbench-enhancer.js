@@ -2289,7 +2289,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           closeStandaloneModal();
           return;
         }
-        const zh = isZhUi();
+        const zh = /^zh/i.test(document.documentElement?.getAttribute?.('data-ag-cs-lang') || '') || isZhUi();
         let mode = readPref(MODE_STORE_KEY, 'dock') === 'center' ? 'center' : 'dock';
         let dockWidth = Math.min(680, Math.max(360, Number(readPref(WIDTH_STORE_KEY, '460')) || 460));
 
@@ -5638,6 +5638,141 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       ensureSidebarSash();
       ensureSidebarBrandHeader();
 
+      // 5c) Projects section header: Expand/Collapse All projects toggle button
+      const PROJ_FOLD_BTN_ID = 'ag-ba-projects-fold-btn';
+      function getProjectsSectionFiber(projSec) {
+        if (!projSec) return null;
+        const fk = Object.keys(projSec).find((k) => k.startsWith('__reactFiber'));
+        let cur = fk ? projSec[fk] : null;
+        for (let i = 0; i < 14 && cur; i++, cur = cur.return) {
+          const p = cur.memoizedProps;
+          if (p && Array.isArray(p.items) && typeof p.onToggleCollapseSection === 'function') {
+            return { items: p.items, onToggle: p.onToggleCollapseSection };
+          }
+        }
+        return null;
+      }
+
+      function readProjectsFoldState(projSec) {
+        const fiber = getProjectsSectionFiber(projSec);
+        if (fiber) {
+          const hdrs = fiber.items.filter((it) => it && it.type === 'header');
+          if (hdrs.length > 0) {
+            const collapsed = hdrs.filter((it) => it.isCollapsed !== false).length;
+            return { total: hdrs.length, collapsed, anyCollapsed: collapsed > 0, fiber, hdrs };
+          }
+        }
+        const domHdrs = Array.from(document.querySelectorAll('[data-testid="project-header"]'));
+        const collapsed = domHdrs.filter((b) => b.getAttribute('aria-expanded') === 'false').length;
+        return { total: domHdrs.length, collapsed, anyCollapsed: collapsed > 0, fiber: null, hdrs: [] };
+      }
+
+      function buildFoldChevronsSvg(expandMode) {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('width', '13');
+        svg.setAttribute('height', '13');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.6');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const paths = expandMode
+          ? ['M4.5 6.2 8 2.8l3.5 3.4', 'M4.5 9.8 8 13.2l3.5-3.4']
+          : ['M4.5 3.2 8 6.6l3.5-3.4', 'M4.5 12.8 8 9.4l3.5 3.4'];
+        for (const d of paths) {
+          const p = document.createElementNS(NS, 'path');
+          p.setAttribute('d', d);
+          svg.appendChild(p);
+        }
+        return svg;
+      }
+
+      function syncProjectsFoldBtn(btn, projSec) {
+        if (!btn || !projSec) return;
+        const st = readProjectsFoldState(projSec);
+        const expandMode = st.anyCollapsed || projSec.getAttribute('data-collapsed') === 'true';
+        const modeStr = expandMode ? 'expand' : 'collapse';
+        const zh = /^zh/i.test(document.documentElement?.getAttribute?.('data-ag-cs-lang') || '') || isZhUi();
+        const tip = expandMode
+          ? (zh ? `展开全部项目 (${st.total})` : `Expand all projects (${st.total})`)
+          : (zh ? `折叠全部项目 (${st.total})` : `Collapse all projects (${st.total})`);
+        if (btn.getAttribute('data-mode') !== modeStr) {
+          btn.setAttribute('data-mode', modeStr);
+          btn.replaceChildren(buildFoldChevronsSvg(expandMode));
+        }
+        if (btn.getAttribute('data-ag-tip') !== tip) {
+          btn.setAttribute('data-ag-tip', tip);
+          btn.setAttribute('aria-label', tip);
+        }
+      }
+
+      function toggleAllProjects(projSec) {
+        if (!projSec) return;
+        if (projSec.getAttribute('data-collapsed') === 'true') {
+          const secBtn = projSec.querySelector('h2 button');
+          if (secBtn) secBtn.click();
+        }
+        const st = readProjectsFoldState(projSec);
+        const wantExpanded = st.anyCollapsed;
+        const domHdrs = Array.from(document.querySelectorAll('[data-testid="project-header"]'));
+        const toggledDomIds = new Set();
+        for (const b of domHdrs) {
+          const isExp = b.getAttribute('aria-expanded') === 'true';
+          if (isExp !== wantExpanded) {
+            const rowId = b.closest?.('[data-sidebar-section-id]')?.getAttribute?.('data-sidebar-section-id') || '';
+            if (rowId) toggledDomIds.add(rowId);
+            b.click();
+          }
+        }
+        if (st.fiber && st.hdrs.length > domHdrs.length) {
+          for (const it of st.hdrs) {
+            const isExp = it.isCollapsed === false;
+            const rawId = String(it.id || '').replace(/^header-/, '');
+            if (rawId && !toggledDomIds.has(rawId) && isExp !== wantExpanded) {
+              try { st.fiber.onToggle(rawId); } catch {}
+            }
+          }
+        }
+        setTimeout(() => {
+          const curSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
+            || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
+          const curBtn = document.getElementById(PROJ_FOLD_BTN_ID);
+          if (curBtn && curSec) syncProjectsFoldBtn(curBtn, curSec);
+        }, 90);
+      }
+
+      function ensureProjectsFoldToggle() {
+        const projSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
+          || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
+        if (!projSec) return;
+        const row = projSec.firstElementChild;
+        if (!row) return;
+        let btn = document.getElementById(PROJ_FOLD_BTN_ID);
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.id = PROJ_FOLD_BTN_ID;
+          btn.type = 'button';
+          btn.className = 'ag-ba-projects-fold-btn';
+          btn.setAttribute('data-ag-owned', '1');
+          btn.setAttribute('data-ag-no-i18n', '');
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
+              || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
+            toggleAllProjects(curSec);
+          });
+        }
+        if (btn.parentElement !== row) {
+          const reveal = row.querySelector('[data-testid="section-hover-reveal"]');
+          if (reveal && reveal.parentElement === row) row.insertBefore(btn, reveal);
+          else row.appendChild(btn);
+        }
+        syncProjectsFoldBtn(btn, projSec);
+      }
+
       let footerAttrMo = null;
       if (document.documentElement) {
         footerAttrMo = new MutationObserver(() => applySidebarUserFooter(cachedUserProfile));
@@ -5657,12 +5792,14 @@ cachedThemeSig: cachedThemeSample?.sig || null,
             ensureCreateDialogDropHint();
             ensureSidebarSash();
             ensureSidebarBrandHeader();
+            ensureProjectsFoldToggle();
             if (cachedUserProfile) applySidebarUserFooter(cachedUserProfile);
           });
         });
         dlgHintMo.observe(document.body, { childList: true, subtree: true });
       }
       ensureCreateDialogDropHint();
+      ensureProjectsFoldToggle();
       fetchAndApplyUserFooter(8, { force: true });
       const onUserFooterFocus = () => refreshUserFooterIfStale();
       const onUserFooterVisibility = () => { if (!document.hidden) refreshUserFooterIfStale(); };
@@ -5743,6 +5880,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         document.getElementById('ag-ba-topbar-tip')?.remove();
         document.getElementById('ag-ba-sidebar-sash')?.remove();
         document.getElementById('ag-ba-sidebar-brand')?.remove();
+        document.getElementById(PROJ_FOLD_BTN_ID)?.remove();
         document.removeEventListener('paste', onComposerPaste, true);
         document.removeEventListener('click', onAddProjectBtnClick, true);
         document.removeEventListener('dragenter', onDragEnter, true);

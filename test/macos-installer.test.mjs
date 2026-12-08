@@ -332,7 +332,7 @@ test('buildIcns generates a valid Apple ICNS container with PNG icon chunks', ()
 test('generateInfoPlist generates valid bundle metadata and escapes special XML characters', () => {
   const plist = generateInfoPlist('1.2.3-beta&1<test>');
   assert.ok(plist.includes('<key>CFBundleExecutable</key>'));
-  assert.ok(plist.includes('<string>Obsidian Prism</string>'));
+  assert.ok(plist.includes('<string>Better Antigravity</string>'));
   assert.ok(plist.includes('<string>io.github.rmvdesi.obsidian-prism</string>'));
   assert.ok(plist.includes('<key>NSAllowsLocalNetworking</key>'));
   assert.ok(plist.includes('<string>1.2.3-beta&amp;1&lt;test&gt;</string>'));
@@ -417,7 +417,7 @@ test('macOS Swift installer & LaunchAgent contracts enforce KeepAlive <true/>, n
   const buildMacosSrc = fs.readFileSync(path.join(ROOT_DIR, 'scripts', 'build-macos.mjs'), 'utf8');
   assert.ok(buildMacosSrc.includes('collectNativePluginEntries'), 'macOS app payload must bundle native-plugin Sidecar directory');
   assert.ok(buildMacosSrc.includes('collectOptionalOmniTopEntries'), 'macOS app payload must bundle top-level omni-client.js');
-  assert.ok(buildMacosSrc.includes("'-volname', 'Obsidian Prism'"), 'macOS DMG volume name must be Obsidian Prism');
+  assert.ok(buildMacosSrc.includes("'-volname', 'Better Antigravity'"), 'macOS DMG volume name must be Better Antigravity');
 
   // SetFix #5 & #7b: Swift reconcileConfigAliases parity & buildConfigRefreshExpression thoughtView off removal
   const reconcileMatch = cdpSwift.match(/static func reconcileConfigAliases\([\s\S]*?\n    \}/);
@@ -564,7 +564,7 @@ test(
   { skip: process.platform !== 'darwin' ? 'macOS-only .app E2E test' : false },
   async () => {
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-prism-macos-e2e-'));
-    const appPath = path.join(workDir, 'Obsidian Prism.app');
+    const appPath = path.join(workDir, 'Better Antigravity.app');
     const installDir = path.join(workDir, 'installed');
     const outInstall = path.join(workDir, 'install.json');
     const outUpgrade = path.join(workDir, 'upgrade.json');
@@ -577,8 +577,8 @@ test(
       assert.ok(fs.existsSync(appPath));
       assert.ok(buildRes.appSizeBytes > 100 * 1024);
 
-      const installerBin = path.join(appPath, 'Contents', 'MacOS', 'Obsidian Prism');
-      const watcherBundleBin = path.join(appPath, 'Contents', 'MacOS', 'obsidian-prism-watcher');
+      const installerBin = path.join(appPath, 'Contents', 'MacOS', 'Better Antigravity');
+      const watcherBundleBin = path.join(appPath, 'Contents', 'MacOS', 'better-antigravity-watcher');
       assert.ok(fs.existsSync(installerBin));
       assert.ok(fs.existsSync(watcherBundleBin));
 
@@ -631,7 +631,7 @@ test(
       assert.equal(installResult.ok, true);
       assert.equal(installResult.preservedExistingConfig, false);
       assert.deepEqual(installResult.injectedPages, ['Antigravity']);
-      assert.ok(fs.existsSync(path.join(installDir, 'obsidian-prism-watcher')));
+      assert.ok(fs.existsSync(path.join(installDir, 'better-antigravity-watcher')));
       assert.ok(fs.existsSync(path.join(installDir, 'obsidian-prism-installer')));
       assert.ok(fs.existsSync(path.join(installDir, 'manifest.json')));
       assert.ok(fs.existsSync(path.join(installDir, '.watch.pid')));
@@ -666,7 +666,7 @@ test(
       assert.ok(injectedExpr.includes(`"omniModule":"${expectedCfgObj.omniModule}"`));
 
       // Verify watcher --once CLI mode works standalone against CDP
-      const watcherBin = path.join(installDir, 'obsidian-prism-watcher');
+      const watcherBin = path.join(installDir, 'better-antigravity-watcher');
       const onceOut = path.join(workDir, 'once.json');
       await runBin(
         watcherBin,

@@ -795,7 +795,13 @@ enum CdpHelper {
         let comm = runPsQuery(pid: pid, format: "comm=").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if comm.isEmpty { return false }
         let commBase = (comm as NSString).lastPathComponent
-        if commBase == "obsidian-prism-watcher" || comm.contains("obsidian-prism") || comm.contains("agy-claude-style") { return true }
+        if commBase == "better-antigravity-watcher" ||
+           commBase == "obsidian-prism-watcher" ||
+           comm.contains("better-antigravity") ||
+           comm.contains("obsidian-prism") ||
+           comm.contains("agy-claude-style") {
+            return true
+        }
         if comm.contains("node") || comm.contains("watcher") {
             let cmd = runPsQuery(pid: pid, format: "command=").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/").lowercased()
             if cmd.isEmpty { return false }
@@ -1363,6 +1369,7 @@ enum CdpHelper {
         return lowerCmd.contains("sidecars/daemon/main.mjs") ||
             lowerCmd.contains("/daemon/main.mjs") ||
             lowerCmd.contains("sidecar_sdk") ||
+            lowerCmd.contains("better-antigravity-watcher") ||
             lowerCmd.contains("obsidian-prism-watcher") ||
             lowerCmd.contains("obsidian-prism") ||
             lowerCmd.contains("antigravity-prism") ||

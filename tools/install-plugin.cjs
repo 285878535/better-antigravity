@@ -913,6 +913,7 @@ function createMacosLosslessLauncher(opts = {}) {
 
   const iconCandidates = [
     opts.iconPath || null,
+    path.join(opts.sourceDir || ROOT_DIR, "Better Antigravity.app", "Contents", "Resources", "AppIcon.icns"),
     path.join(opts.sourceDir || ROOT_DIR, "Obsidian Prism.app", "Contents", "Resources", "AppIcon.icns"),
   ].filter(Boolean);
   let iconCopied = false;
@@ -2094,7 +2095,10 @@ function isStandaloneWatcherInstalled(opts = {}) {
     const base =
       customDir ||
       path.join(os.homedir(), "Library", "Application Support", "obsidian-prism");
-    return fs.existsSync(path.join(base, "obsidian-prism-watcher"));
+    return (
+      fs.existsSync(path.join(base, "better-antigravity-watcher")) ||
+      fs.existsSync(path.join(base, "obsidian-prism-watcher"))
+    );
   }
   if (plat === "linux") {
     const home = opts.homeDir ? path.resolve(opts.homeDir) : os.homedir();

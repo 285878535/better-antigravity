@@ -56,7 +56,8 @@ final class OperationResult {
 enum InstallerCore {
     static let launchAgentLabel = "io.github.rmvdesi.obsidian-prism"
     static let launchAgentFileName = "io.github.rmvdesi.obsidian-prism.plist"
-    static let watcherExeName = "obsidian-prism-watcher"
+    static let watcherExeName = "better-antigravity-watcher"
+    static let legacyWatcherExeName = "obsidian-prism-watcher"
     static let selfInstalledExeName = "obsidian-prism-installer"
     static let launcherBundleName = "Better Antigravity.app"
     static let launcherBundleId = "io.github.rmvdesi.obsidian-prism.launcher"
@@ -440,7 +441,7 @@ enum InstallerCore {
         if !sysNormLower.isEmpty && !dirCandidates.contains(sysNormLower) {
             dirCandidates.append(sysNormLower)
         }
-        let watcherNameLower = watcherExeName.lowercased()
+        let watcherNamesLower = [watcherExeName.lowercased(), legacyWatcherExeName.lowercased()]
         let ps = runProcessSync(executable: "/bin/ps", arguments: ["-ax", "-o", "pid=,command="])
         for rawLine in ps.stdout.components(separatedBy: CharacterSet.newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -449,9 +450,11 @@ enum InstallerCore {
             guard parts.count == 2, let pid = Int32(parts[0]) else { continue }
             let cmd = String(parts[1]).replacingOccurrences(of: "\\", with: "/").lowercased()
             let matchesWatcher = dirCandidates.contains { base in
-                let expectedExe = (base == "/" ? "" : base) + "/" + watcherNameLower
-                return matchesExactCommandPath(cmd, exactPath: expectedExe) ||
-                    (cmd.contains(watcherNameLower) && cmd.contains("--dir") && matchesExactCommandPath(cmd, exactPath: base))
+                watcherNamesLower.contains { wName in
+                    let expectedExe = (base == "/" ? "" : base) + "/" + wName
+                    return matchesExactCommandPath(cmd, exactPath: expectedExe) ||
+                        (cmd.contains(wName) && cmd.contains("--dir") && matchesExactCommandPath(cmd, exactPath: base))
+                }
             }
             if matchesWatcher {
                 _ = terminatePid(pid)
@@ -1096,13 +1099,13 @@ enum InstallerCore {
             "      PROMPT_BTN=\"立即重启并开启\"",
             "      KEEP_BTN=\"保持现状\"",
             "      PROMPT_TITLE=\"Better Antigravity\"",
-            "      PROMPT_MSG=\"$(printf '检测到 Antigravity 当前正在运行，但未开启光学桥接端口（--remote-debugging-port=0）。\\n\\n是否温和重启 Antigravity 以激活 Obsidian Prism？')\"",
+            "      PROMPT_MSG=\"$(printf '检测到 Antigravity 当前正在运行，但未开启光学桥接端口（--remote-debugging-port=0）。\\n\\n是否温和重启 Antigravity 以激活 Better Antigravity？')\"",
             "      ;;",
             "    *)",
             "      PROMPT_BTN=\"Relaunch with Prism\"",
             "      KEEP_BTN=\"Keep Running\"",
             "      PROMPT_TITLE=\"Better Antigravity\"",
-            "      PROMPT_MSG=\"$(printf 'Antigravity is currently running without --remote-debugging-port=0.\\n\\nGracefully relaunch Antigravity now to enable Obsidian Prism?')\"",
+            "      PROMPT_MSG=\"$(printf 'Antigravity is currently running without --remote-debugging-port=0.\\n\\nGracefully relaunch Antigravity now to enable Better Antigravity?')\"",
             "      ;;",
             "  esac",
             "  USER_CHOICE=\"$(/usr/bin/osascript - \"$PROMPT_MSG\" \"$PROMPT_TITLE\" \"$KEEP_BTN\" \"$PROMPT_BTN\" <<'APPLESCRIPT' 2>/dev/null || true",
@@ -1473,6 +1476,10 @@ enum InstallerCore {
             currentTargetPath = watcherDest
             try copyItemSafelyWithRetry(from: watcherSrc, to: watcherDest)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: watcherDest)
+            let legacyWatcherDest = (installDir as NSString).appendingPathComponent(legacyWatcherExeName)
+            if fm.fileExists(atPath: legacyWatcherDest) {
+                try? fm.removeItem(atPath: legacyWatcherDest)
+            }
 
             let selfSrc = resolvedSelfExecutablePath()
             let selfDest = (installDir as NSString).appendingPathComponent(selfInstalledExeName)
@@ -1615,8 +1622,8 @@ enum InstallerCore {
                     if result.nativeDaemonStarted {
                         let errDesc = spawnErr?.localizedDescription ?? InstallerI18n.tr("未知错误", "Unknown error")
                         let warn = InstallerI18n.tr(
-                            "[!] 启动独立守护 obsidian-prism-watcher 失败（非致命，本地守护服务已运行）: \(errDesc)",
-                            "[!] Failed to launch standalone obsidian-prism-watcher (non-fatal; local background daemon is running): \(errDesc)"
+                            "[!] 启动独立守护 \(watcherExeName) 失败（非致命，本地守护服务已运行）: \(errDesc)",
+                            "[!] Failed to launch standalone \(watcherExeName) (non-fatal; local background daemon is running): \(errDesc)"
                         )
                         result.warnings.append(warn)
                         report(84, warn)
@@ -1704,7 +1711,7 @@ enum InstallerCore {
                 result.bareHostDetected = true
                 result.headline = InstallerI18n.tr(
                     "安装完成！重新打开一次 Antigravity 即可激活界面",
-                    "Installed! Relaunch Antigravity once to activate Obsidian Prism"
+                    "Installed! Relaunch Antigravity once to activate Better Antigravity"
                 )
                 result.detail = InstallerI18n.tr(
                     "检测到当前 Antigravity (v2.33.0+) 未开启本地光学桥接端口（--remote-debugging-port=0），带参重新打开即可立即生效。",
@@ -2382,7 +2389,7 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenu.addItem(NSMenuItem(
-            title: InstallerI18n.tr("退出 Obsidian Prism", "Quit Obsidian Prism"),
+            title: InstallerI18n.tr("退出 Better Antigravity", "Quit Better Antigravity"),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         ))
@@ -2420,8 +2427,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             defer: false
         )
         win.title = InstallerI18n.tr(
-            "Obsidian Prism 安装与配置工具",
-            "Obsidian Prism Installer"
+            "Better Antigravity 安装与配置工具",
+            "Better Antigravity Installer"
         )
         win.appearance = NSAppearance(named: .aqua)
         win.backgroundColor = Self.srgb(248, 246, 243)
@@ -2443,8 +2450,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         header.addSubview(iconView)
 
         let titleLabel = NSTextField(labelWithString: InstallerI18n.tr(
-            "Obsidian Prism · 安装与配置工具",
-            "Obsidian Prism Installer"
+            "Better Antigravity · 安装与配置工具",
+            "Better Antigravity Installer"
         ))
         titleLabel.frame = NSRect(x: 76, y: 15, width: 492, height: 24)
         titleLabel.textColor = Self.srgb(250, 248, 245)
@@ -2480,8 +2487,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
         statusDetail = NSTextField(wrappingLabelWithString: opts.uninstall
             ? InstallerI18n.tr(
-                "请确认是否卸载 Obsidian Prism、停止后台守护并恢复原生界面。",
-                "Please confirm uninstalling Obsidian Prism, stopping background processes, and restoring the native UI."
+                "请确认是否卸载 Better Antigravity、停止后台守护并恢复原生界面。",
+                "Please confirm uninstalling Better Antigravity, stopping background processes, and restoring the native UI."
             )
             : InstallerI18n.tr(
                 "正在只读检测 Antigravity Desktop 与安装状态，等待你确认后再开始安装...",
@@ -2659,8 +2666,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             let alert = NSAlert()
             alert.messageText = InstallerI18n.tr("卸载确认", "Confirm Uninstall")
             alert.informativeText = InstallerI18n.tr(
-                "确认要卸载 Obsidian Prism 并恢复 Antigravity Desktop 原生界面吗？",
-                "Are you sure you want to uninstall Obsidian Prism and restore the native Antigravity Desktop UI?"
+                "确认要卸载 Better Antigravity 并恢复 Antigravity Desktop 原生界面吗？",
+                "Are you sure you want to uninstall Better Antigravity and restore the native Antigravity Desktop UI?"
             )
             alert.alertStyle = .informational
             alert.addButton(withTitle: InstallerI18n.tr("确认卸载", "Uninstall"))
@@ -2684,7 +2691,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             let fm = FileManager.default
             let ag = InstallerCore.detectAntigravityDesktop()
             let hasNative = !pluginDir.isEmpty && fm.fileExists(atPath: (pluginDir as NSString).appendingPathComponent("plugin.json"))
-            let hasWatcher = fm.fileExists(atPath: (installDir as NSString).appendingPathComponent("obsidian-prism-watcher"))
+            let hasWatcher = fm.fileExists(atPath: (installDir as NSString).appendingPathComponent(InstallerCore.watcherExeName)) ||
+                fm.fileExists(atPath: (installDir as NSString).appendingPathComponent(InstallerCore.legacyWatcherExeName))
             let alreadyInstalled = hasNative || hasWatcher
             let hasDir = (!pluginDir.isEmpty && fm.fileExists(atPath: pluginDir)) || fm.fileExists(atPath: installDir)
             let port = CdpHelper.readPort(overridePort: self.opts.cdpPort)
@@ -2693,8 +2701,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 self.antigravityApp = ag.appPath
                 if alreadyInstalled {
                     self.statusHeadline.stringValue = InstallerI18n.tr(
-                        "已检测到本地 Obsidian Prism · 请选择操作",
-                        "Existing Obsidian Prism Installation Found"
+                        "已检测到本地 Better Antigravity · 请选择操作",
+                        "Existing Better Antigravity Installation Found"
                     )
                     self.statusHeadline.textColor = Self.srgb(28, 25, 23)
                     self.statusDetail.stringValue = InstallerI18n.tr(
@@ -2704,8 +2712,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     self.installBtn.title = InstallerI18n.tr("重新安装 / 升级", "Reinstall / Upgrade")
                 } else {
                     self.statusHeadline.stringValue = InstallerI18n.tr(
-                        "是否安装 Obsidian Prism · 黑曜棱镜？",
-                        "Install Obsidian Prism?"
+                        "是否安装 Better Antigravity？",
+                        "Install Better Antigravity?"
                     )
                     self.statusHeadline.textColor = Self.srgb(28, 25, 23)
                     self.statusDetail.stringValue = InstallerI18n.tr(
@@ -2827,12 +2835,12 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                        let bare = CdpHelper.findBareAntigravityMainProcess() {
                         let alert = NSAlert()
                         alert.messageText = InstallerI18n.tr(
-                            "立即激活 Obsidian Prism",
-                            "Activate Obsidian Prism Now"
+                            "立即激活 Better Antigravity",
+                            "Activate Better Antigravity Now"
                         )
                         alert.informativeText = InstallerI18n.tr(
-                            "检测到正在运行的 Antigravity (v2.33.0+) 未开启本地光学桥接端口（--remote-debugging-port=0）。\n\n是否立即重新打开 Antigravity 使黑曜棱镜（Obsidian Prism）界面当场生效？",
-                            "Antigravity (v2.33.0+) is currently running without the local optical bridge flag (--remote-debugging-port=0).\n\nRelaunch Antigravity now to activate the Obsidian Prism UI immediately?"
+                            "检测到正在运行的 Antigravity (v2.33.0+) 未开启本地光学桥接端口（--remote-debugging-port=0）。\n\n是否立即重新打开 Antigravity 使 Better Antigravity 界面当场生效？",
+                            "Antigravity (v2.33.0+) is currently running without the local optical bridge flag (--remote-debugging-port=0).\n\nRelaunch Antigravity now to activate the Better Antigravity UI immediately?"
                         )
                         alert.alertStyle = .informational
                         alert.addButton(withTitle: InstallerI18n.tr("立即重新打开", "Relaunch Now"))
@@ -2917,8 +2925,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let alert = NSAlert()
         alert.messageText = InstallerI18n.tr("卸载并恢复原版", "Uninstall & Restore Native UI")
         alert.informativeText = InstallerI18n.tr(
-            "确认卸载 Obsidian Prism、停止后台守护并立即恢复 Antigravity 原生界面？",
-            "Confirm uninstalling Obsidian Prism, stopping background processes, and immediately restoring the native Antigravity UI?"
+            "确认卸载 Better Antigravity、停止后台守护并立即恢复 Antigravity 原生界面？",
+            "Confirm uninstalling Better Antigravity, stopping background processes, and immediately restoring the native Antigravity UI?"
         )
         alert.alertStyle = .warning
         alert.addButton(withTitle: InstallerI18n.tr("确认卸载", "Uninstall"))
@@ -2932,8 +2940,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         if busy { return }
         busy = true
         statusHeadline.stringValue = InstallerI18n.tr(
-            "正在卸载 Obsidian Prism 并恢复原版界面...",
-            "Uninstalling Obsidian Prism and restoring native UI..."
+            "正在卸载 Better Antigravity 并恢复原版界面...",
+            "Uninstalling Better Antigravity and restoring native UI..."
         )
         statusHeadline.textColor = Self.srgb(28, 25, 23)
         statusDetail.stringValue = InstallerI18n.tr(
@@ -3139,7 +3147,7 @@ func runInstallerMain() -> Int32 {
                 let text = MiniJson.stringify(.object(errObj), pretty: true) + "\n"
                 try? text.write(toFile: outFile, atomically: true, encoding: .utf8)
             } else {
-                _ = fputs("[Obsidian Prism Installer] Error: \(error.localizedDescription)\n", stderr)
+                _ = fputs("[Better Antigravity Installer] Error: \(error.localizedDescription)\n", stderr)
             }
             if opts.popup {
                 let app = NSApplication.shared
@@ -3147,8 +3155,8 @@ func runInstallerMain() -> Int32 {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = InstallerI18n.tr(
-                    "Obsidian Prism 操作失败",
-                    "Obsidian Prism Operation Failed"
+                    "Better Antigravity 操作失败",
+                    "Better Antigravity Operation Failed"
                 )
                 alert.informativeText = error.localizedDescription
                 alert.runModal()
