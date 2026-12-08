@@ -20,7 +20,7 @@ import { createPrismDockDispatcher } from './rpc-dock-dispatch.mjs';
 import { handlePrismDockBinding, REFRESH_DOCK_AI, refreshLlmCacheFromLegacy } from './prism-dock-rpc.mjs';
 
 const require = createRequire(import.meta.url);
-const { syncMascotFeatureOnPatch } = require('../config/schema.cjs');
+const { applyLegacyMascotTogglePatch } = require('../config/schema.cjs');
 import {
   detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
   deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
@@ -136,28 +136,7 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
     if (parsed.action === 'request-periodic-picker') { await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId); return; }
     const orch = rpc.channelOrchestrator;
     const isBatch = parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object';
-    const patch = isBatch ? { ...parsed.entries } : { [parsed.key]: parsed.value };
-    const cdp = rpc.getCdp?.();
-    const rawMascot = typeof patch.mascot === 'string' ? patch.mascot.trim() : '';
-    const isActiveMascot = Boolean(
-      rawMascot && !/^off$/i.test(rawMascot) && (
-        typeof cdp?.validateConfigEntry === 'function'
-          ? cdp.validateConfigEntry('mascot', rawMascot)
-          : /^(?:crab|dual|minis|quad|quad-minis|r:(?:[ckdw][0-4](?:,[ckdw][0-4])*)?(?:\+m)?)$/i.test(rawMascot)
-      )
-    );
-    if (isActiveMascot) {
-      const curCfg = cdp?.readConfig?.();
-      if (curCfg && typeof curCfg === 'object') {
-        const synced = syncMascotFeatureOnPatch(curCfg, patch, { ...curCfg, ...patch });
-        if (!Object.hasOwn(patch, 'features') && curCfg.features?.mascot === false && synced.features?.mascot === true) {
-          patch.features = synced.features;
-        }
-        if (!Object.hasOwn(patch, 'hiddenDockTabs') && synced.hiddenDockTabs !== curCfg.hiddenDockTabs) {
-          patch.hiddenDockTabs = synced.hiddenDockTabs;
-        }
-      }
-    }
+    const patch = applyLegacyMascotTogglePatch(isBatch ? { ...parsed.entries } : { [parsed.key]: parsed.value }, rpc.getCdp?.());
     let res;
     if (typeof orch.updateConfigBatchWithResult === 'function') {
       res = orch.updateConfigBatchWithResult(patch);

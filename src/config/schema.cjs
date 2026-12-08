@@ -467,6 +467,32 @@ function syncMascotFeatureOnPatch(current, patch, next) {
   return next;
 }
 
+/**
+ * For legacy setting bindings that switch `mascot` to an active preset,
+ * restore `features.mascot` and unhide the `mascot` tab on the patch via `syncMascotFeatureOnPatch`.
+ */
+function applyLegacyMascotTogglePatch(patch, cdp) {
+  const rawMascot = typeof patch?.mascot === 'string' ? patch.mascot.trim() : '';
+  const active = Boolean(
+    rawMascot && !/^off$/i.test(rawMascot) && (
+      typeof cdp?.validateConfigEntry === 'function'
+        ? cdp.validateConfigEntry('mascot', rawMascot)
+        : /^(?:crab|dual|minis|quad|quad-minis|r:(?:[ckdw][0-4](?:,[ckdw][0-4])*)?(?:\+m)?)$/i.test(rawMascot)
+    )
+  );
+  if (!active) return patch;
+  const curCfg = cdp?.readConfig?.();
+  if (!curCfg || typeof curCfg !== 'object') return patch;
+  const synced = syncMascotFeatureOnPatch(curCfg, patch, { ...curCfg, ...patch });
+  if (!Object.hasOwn(patch, 'features') && curCfg.features?.mascot === false && synced.features?.mascot === true) {
+    patch.features = synced.features;
+  }
+  if (!Object.hasOwn(patch, 'hiddenDockTabs') && synced.hiddenDockTabs !== curCfg.hiddenDockTabs) {
+    patch.hiddenDockTabs = synced.hiddenDockTabs;
+  }
+  return patch;
+}
+
 module.exports = {
   STYLE_ID,
   LEGACY_STYLE_ID,
@@ -496,4 +522,5 @@ module.exports = {
   reconcileConfigAliases,
   createFreshInstallConfig,
   syncMascotFeatureOnPatch,
+  applyLegacyMascotTogglePatch,
 };
