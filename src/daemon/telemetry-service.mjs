@@ -600,7 +600,13 @@ export async function fetchUsageRollupBatch(tel, rawItems, opts = {}) {
       };
       try {
         if (client?.server?.mode === 'renderer-proxy' && typeof client.trajectory === 'function') {
-          const fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub });
+          let fullTraj = await client.trajectory(id, { force: Boolean(opts?.force), summary: summaryStub, requireFull: true });
+          if (fullTraj?.unchanged === true && !fullTraj?.trajectory) {
+            fullTraj = await client.trajectory(id, { force: true, summary: summaryStub, requireFull: true });
+          }
+          if (fullTraj?.unchanged === true && !fullTraj?.trajectory) {
+            throw new Error('trajectory_body_missing');
+          }
           recordDiscoveredSubagents(tel, id, fullTraj, workspace, scopeKey);
           const allSteps = Array.isArray(fullTraj?.trajectory?.steps) ? fullTraj.trajectory.steps : [];
           const allGms = Array.isArray(fullTraj?.trajectory?.generatorMetadata) ? fullTraj.trajectory.generatorMetadata : [];

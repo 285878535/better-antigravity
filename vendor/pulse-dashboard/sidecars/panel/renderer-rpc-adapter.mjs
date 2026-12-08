@@ -826,8 +826,11 @@ const execWithLs = async (activeLs, retry = false) => {
     const preRead = params.force !== true && preMap ? readPreTuple() : null;
     const base = preRead && preMap ? preMap.get(lowerCid) : null;
     const callerBaseMatch =
-      (params.lastStepCount === undefined || params.lastStepCount === base?.totalSteps) &&
-      (!params.lastStepSig || params.lastStepSig === base?.lastStepSig);
+      typeof params.lastStepCount === 'number' &&
+      typeof params.lastStepSig === 'string' &&
+      Boolean(params.lastStepSig) &&
+      params.lastStepCount === base?.totalSteps &&
+      params.lastStepSig === base?.lastStepSig;
     if (
       base &&
       base.ls === activeLs &&
@@ -869,7 +872,7 @@ const execWithLs = async (activeLs, retry = false) => {
     const lSt = typeof (lRaw && lRaw.status) === 'bigint' ? Number(lRaw.status) : (lRaw && lRaw.status) ?? '';
     const lastStepSig = [rawStatus ?? '', rawSteps.length, totalGms, ((lRaw && lRaw.step && lRaw.step.case) || '') + ':' + lSt + ':' + tsSec(lM.completedAt) + ':' + tsSec(lM.startedAt) + ':' + tsSec(lM.createdAt), lU ? (numStr(lU.inputTokens) || '') + ':' + (numStr(lU.outputTokens) || '') : '', contextWindowUsage ? contextWindowUsage.estimatedTokensUsed + ':' + (contextWindowUsage.maxContextTokens ?? '') + ':' + (contextWindowUsage.estimatedAfterCompaction ? 1 : 0) + ':' + (contextWindowUsage.lastStepIndex ?? '') : '', compactedAtStepIndices ? compactedAtStepIndices.length + ':' + compactedAtStepIndices[compactedAtStepIndices.length - 1] : ''].join('|');
     saveTrajBaseline({ rawStatus, totalSteps, totalGms, lastStepSig, contextWindowUsage, compactedAtStepIndices });
-    if (typeof params.lastStepCount === 'number' && typeof params.lastStepSig === 'string' && params.lastStepSig && params.lastStepCount === totalSteps && params.lastStepSig === lastStepSig) {
+    if (params.force !== true && typeof params.lastStepCount === 'number' && typeof params.lastStepSig === 'string' && params.lastStepSig && params.lastStepCount === totalSteps && params.lastStepSig === lastStepSig) {
       return { ok: true, data: { unchanged: true, status: rawStatus, numTotalSteps: totalSteps, numTotalGeneratorMetadata: totalGms, lastStepSig, ...(contextWindowUsage ? { contextWindowUsage } : {}), ...(compactedAtStepIndices ? { compactedAtStepIndices } : {}) } };
     }
     const steps = rawSteps.map((s) => {

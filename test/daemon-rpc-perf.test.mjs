@@ -806,18 +806,40 @@ test('B10-12: renderer-rpc-adapter preflight skips redundant idle GetCascadeTraj
   assert.equal(trajFetchCalls, 1);
   assert.equal(r1.data.unchanged, undefined);
 
-  // 2) Settled second poll (even without caller lastStepCount) hits 0ms pre-flight -> 0 LS fetches
-  const r2 = await runRpc('GetCascadeTrajectory', { cascadeId: CID_A });
+  // 2) Cold caller without lastStepCount/lastStepSig must NOT get body-less unchanged:true
+  const rCold = await runRpc('GetCascadeTrajectory', { cascadeId: CID_A });
+  assert.equal(rCold.ok, true);
+  assert.equal(rCold.data.unchanged, undefined);
+  assert.equal(rCold.data.trajectory.steps.length, 10);
+  assert.equal(trajFetchCalls, 2);
+
+  // 2b) Settled poll WITH caller lastStepCount + lastStepSig hits 0ms pre-flight -> 0 LS fetches
+  const r2 = await runRpc('GetCascadeTrajectory', {
+    cascadeId: CID_A,
+    lastStepCount: r1.data.numTotalSteps,
+    lastStepSig: r1.data.lastStepSig,
+  });
   assert.equal(r2.ok, true);
   assert.equal(r2.data.unchanged, true);
   assert.equal(r2.data.numTotalSteps, 10);
-  assert.equal(trajFetchCalls, 1, 'Idle unchanged poll must issue 0 getCascadeTrajectory RPCs');
+  assert.equal(trajFetchCalls, 2, 'Idle unchanged poll with explicit baseline must issue 0 getCascadeTrajectory RPCs');
+
+  // 2c) force:true bypasses pre-flight even when baseline matches
+  const rForce = await runRpc('GetCascadeTrajectory', {
+    cascadeId: CID_A,
+    lastStepCount: r1.data.numTotalSteps,
+    lastStepSig: r1.data.lastStepSig,
+    force: true,
+  });
+  assert.equal(rForce.ok, true);
+  assert.equal(rForce.data.unchanged, undefined);
+  assert.equal(trajFetchCalls, 3);
 
   // 3) Switching to another cascadeId (CID_B) does not collide with CID_A baseline
   const rB = await runRpc('GetCascadeTrajectory', { cascadeId: CID_B });
   assert.equal(rB.ok, true);
   assert.equal(rB.data.unchanged, undefined);
-  assert.equal(trajFetchCalls, 2);
+  assert.equal(trajFetchCalls, 4);
 
   // 4) Step count growth in CID_A invalidates pre-flight baseline immediately
   liveState[CID_A].stepCount = 11;
@@ -826,7 +848,7 @@ test('B10-12: renderer-rpc-adapter preflight skips redundant idle GetCascadeTraj
   assert.equal(r3.ok, true);
   assert.equal(r3.data.unchanged, undefined);
   assert.equal(r3.data.numTotalSteps, 11);
-  assert.equal(trajFetchCalls, 3);
+  assert.equal(trajFetchCalls, 5);
 
   // 5) Active running status (status === 2) must fetch normally instead of skipping
   liveState[CID_A].status = 2;
@@ -834,7 +856,7 @@ test('B10-12: renderer-rpc-adapter preflight skips redundant idle GetCascadeTraj
   const rRun = await runRpc('GetCascadeTrajectory', { cascadeId: CID_A });
   assert.equal(rRun.ok, true);
   assert.equal(rRun.data.unchanged, undefined);
-  assert.equal(trajFetchCalls, 4, 'Running conversation must always fetch live updates');
+  assert.equal(trajFetchCalls, 6, 'Running conversation must always fetch live updates');
 });
 
 test('B10-12: >8MB oversize proxy trajectory caches lightweight MetricsStore snapshot, local scope uses PeekContextState TTL & tasklist combines into 1 spawn', async () => {
@@ -899,6 +921,11 @@ test('B10-12: >8MB oversize proxy trajectory caches lightweight MetricsStore sna
     assert.equal(m3.tokens.totalTokens, 9800);
     assert.equal(peekRpcCalls, 1);
     assert.equal(trajRpcCalls, 1, 'Oversize stub + PeekContextState must reuse store metrics without refetching >8MB trajectory');
+
+    // Cold/aggregation caller passing requireFull:true must NOT short-circuit on oversize stub without body
+    const fullForUsage = await client.trajectory(CID_A, { requireFull: true });
+    assert.equal(Array.isArray(fullForUsage?.trajectory?.steps), true);
+    assert.equal(trajRpcCalls, 2, 'requireFull caller must receive full trajectory body past oversize stub');
   } finally {
     Date.now = origDateNow;
     client.dispose();

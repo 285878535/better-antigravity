@@ -381,15 +381,16 @@ export class AntigravityClient {
   }
 
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
-    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts));
+    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts || 'requireFull' in summaryOrOpts));
     const scope = this._resolveScopeKey(isOptsObj && typeof summaryOrOpts.scopeKey === 'string' ? summaryOrOpts.scopeKey : '');
     const freshContext = Boolean(isOptsObj && summaryOrOpts.freshContext);
+    const requireFull = Boolean(isOptsObj && summaryOrOpts.requireFull);
     const key = `${scope}::${String(cascadeId || '').toLowerCase()}`;
     const now = this.now();
     const sumStamp = this._proxySummaryStamp(isOptsObj ? summaryOrOpts.summary || null : summaryOrOpts);
     const cached = !force ? this._proxyTrajCache.get(key) : null;
     let peekChanged = false;
-    if (cached && (cached.data || cached.oversize)) {
+    if (cached && (cached.data || (cached.oversize && !requireFull))) {
       const age = now - cached.at;
       const stampChanged = Boolean(sumStamp && cached.sumStamp && sumStamp !== cached.sumStamp);
       if (!stampChanged) {
@@ -452,10 +453,10 @@ export class AntigravityClient {
     if (existing) return existing;
 
     const req = (async () => {
-      const allowDelta = !force && !peekChanged && !freshContext;
+      const allowDelta = !force && !peekChanged && !freshContext && !requireFull;
       const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : (allowDelta && Number.isInteger(cached?.lastStepCount) ? cached.lastStepCount : null));
       const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : (allowDelta && cached?.lastStepSig ? cached.lastStepSig : ''));
-      const rpcBody = reqSteps !== null && reqSig ? { cascadeId, lastStepCount: reqSteps, lastStepSig: reqSig } : { cascadeId };
+      const rpcBody = { cascadeId, ...(force ? { force: true } : {}), ...(reqSteps !== null && reqSig ? { lastStepCount: reqSteps, lastStepSig: reqSig } : {}) };
       const data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
@@ -777,7 +778,7 @@ export class AntigravityClient {
         throw new Error('后台已重新连接，请等待刷新');
       }
       const data = await this._getProxyTrajectory(id, Boolean(options?.force), {
-        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext), allowOversize: true,
+        summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext), allowOversize: true, requireFull: Boolean(options?.requireFull),
         ...(Number.isInteger(options?.lastStepCount) && typeof options?.lastStepSig === 'string' && options.lastStepSig ? { lastStepCount: options.lastStepCount, lastStepSig: options.lastStepSig } : {}),
       });
       if (options?.isCurrent && options.isCurrent() !== true) {
