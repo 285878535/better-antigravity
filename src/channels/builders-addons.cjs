@@ -65,10 +65,10 @@ function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitions
       fileEntries,
       opts,
       compileFn: () => {
-        const minClientParts = [];
-        if (hasVerbs) minClientParts.push(minifySingleSource(fs.readFileSync(verbsPath, 'utf8'), { allowMemberProps: false }));
-        minClientParts.push(minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false }));
-        const minClient = minClientParts.join(';\n');
+        const rawClientParts = [];
+        if (hasVerbs) rawClientParts.push(fs.readFileSync(verbsPath, 'utf8'));
+        rawClientParts.push(fs.readFileSync(clientPath, 'utf8'));
+        const minClient = minifySingleSource(rawClientParts.join(';\n'), { allowMemberProps: false });
         const minSettingsUi = minifySingleSource(fs.readFileSync(settingsUiPath, 'utf8'), { allowMemberProps: false });
         const codeHash = computeHash(`${minClient}\n${minSettingsUi}`);
         return { minClient, minSettingsUi, codeHash };
@@ -89,6 +89,7 @@ function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitions
     });
   }
 
+  let cachedMinThoughtWrap = '';
   // 第五通道独立注入（思维链实时转译 + AI 渠道工作台 UI）：默认 off 态 0 B Fail-Closed，支持零刷新热插拔与无损卸载
   function buildThoughtExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
@@ -108,107 +109,62 @@ function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitions
     const bootCfgJson = serializeJsonForEval(bootCfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return tagChannelExpressionHash(`(() => {
+    if (!cachedMinThoughtWrap) {
+      const wTpl = `(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const getSettingsSec = () => {
-      try {
-        return document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec') || null;
-      } catch {
-        return null;
-      }
-    };
+    const getSettingsSec = () => { try { return document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec') || null; } catch { return null; } };
     const cleanupThought = () => {
       try { window.__agPrismThought?.destroy?.(); } catch {}
       try { document.getElementById?.('ag-prism-thought-css')?.remove?.(); } catch {}
       try { document.querySelectorAll?.('[data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"]')?.forEach?.((el) => el.remove()); } catch {}
-      try { delete window.__agPrismThought; } catch {}
-      try { delete globalThis.__agPrismThought; } catch {}
-      try { delete window.__agPrismToolStepVerbs; } catch {}
-      try { delete globalThis.__agPrismToolStepVerbs; } catch {}
-      try { delete window.__agPrismThoughtSettingsUi; } catch {}
-      try { delete globalThis.__agPrismThoughtSettingsUi; } catch {}
-      try {
-        const sec = getSettingsSec();
-        if (sec) {
-          sec.__prismThoughtUiHandle = null;
-          sec.__prismMountThoughtUi?.();
-        }
-      } catch {}
+      for (const k of ['__agPrismThought', '__agPrismToolStepVerbs', '__agPrismThoughtSettingsUi']) { try { delete window[k]; } catch {} try { delete globalThis[k]; } catch {} }
+      try { const sec = getSettingsSec(); if (sec) { sec.__prismThoughtUiHandle = null; sec.__prismMountThoughtUi?.(); } } catch {}
     };
-    const getLiveCfg = () => {
-      try {
-        const st = window.__agPrism?.getState?.();
-        return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
-      } catch {
-        return null;
-      }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const initialLiveCfg = getLiveCfg();
-    if (initialLiveCfg && initialLiveCfg.thoughtTranslate === 'off') {
-      cleanupThought();
-      return { ok: true, status: 'off', skippedByLiveCfg: true };
-    }
-
-    const targetHash = ${hashJson};
+    const getLiveCfg = () => { try { const st = window.__agPrism?.getState?.(); return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null; } catch { return null; } };
+    const bootCfg = __BC__, initialLiveCfg = getLiveCfg();
+    if (initialLiveCfg && initialLiveCfg.thoughtTranslate === 'off') { cleanupThought(); return { ok: true, status: 'off', skippedByLiveCfg: true }; }
+    const targetHash = __TH__;
     const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
+      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) return { ok: false, status: 'skipped-non-host' };
       const liveCfg = getLiveCfg();
-      if (liveCfg && liveCfg.thoughtTranslate === 'off') {
-        cleanupThought();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existingThought = window.__agPrismThought;
-      const existingUi = window.__agPrismThoughtSettingsUi || globalThis.__agPrismThoughtSettingsUi;
-      if (
-        existingThought &&
-        existingThought.__prismCodeHash === targetHash &&
-        existingUi &&
-        existingUi.__prismCodeHash === targetHash
-      ) {
+      if (liveCfg && liveCfg.thoughtTranslate === 'off') { cleanupThought(); return { ok: true, status: 'off', skippedByLiveCfg: true }; }
+      const effectiveCfg = liveCfg || bootCfg, existingThought = window.__agPrismThought, existingUi = window.__agPrismThoughtSettingsUi || globalThis.__agPrismThoughtSettingsUi;
+      if (existingThought && existingThought.__prismCodeHash === targetHash && existingUi && existingUi.__prismCodeHash === targetHash) {
         try { existingThought.sync?.(effectiveCfg); } catch {}
         try { window.__agPrism?.syncAbsorbed?.(); } catch {}
         try { getSettingsSec()?.__prismMountThoughtUi?.(); } catch {}
         return { ok: true, reused: true, codeHash: targetHash };
       }
-
       cleanupThought();
-      ;${minClient};
-      ;${minSettingsUi};
-
-      const mountedThought = window.__agPrismThought || globalThis.__agPrismThought;
-      const mountedUi = window.__agPrismThoughtSettingsUi || globalThis.__agPrismThoughtSettingsUi;
-      if (mountedThought && typeof mountedThought === 'object') {
-        mountedThought.__prismCodeHash = targetHash;
-        try { window.__agPrismThought = mountedThought; } catch {}
-        try { globalThis.__agPrismThought = mountedThought; } catch {}
-      }
-      if (mountedUi && typeof mountedUi === 'object') {
-        mountedUi.__prismCodeHash = targetHash;
-        try { window.__agPrismThoughtSettingsUi = mountedUi; } catch {}
-        try { globalThis.__agPrismThoughtSettingsUi = mountedUi; } catch {}
-      }
+      ;__MC__;
+      ;__MS__;
+      const mountedThought = window.__agPrismThought || globalThis.__agPrismThought, mountedUi = window.__agPrismThoughtSettingsUi || globalThis.__agPrismThoughtSettingsUi;
+      if (mountedThought && typeof mountedThought === 'object') { mountedThought.__prismCodeHash = targetHash; try { window.__agPrismThought = mountedThought; } catch {} try { globalThis.__agPrismThought = mountedThought; } catch {} }
+      if (mountedUi && typeof mountedUi === 'object') { mountedUi.__prismCodeHash = targetHash; try { window.__agPrismThoughtSettingsUi = mountedUi; } catch {} try { globalThis.__agPrismThoughtSettingsUi = mountedUi; } catch {} }
       try { mountedThought?.sync?.(effectiveCfg); } catch {}
       try { window.__agPrism?.syncAbsorbed?.(); } catch {}
       try { getSettingsSec()?.__prismMountThoughtUi?.(); } catch {}
       return { ok: true, status: 'mounted', codeHash: targetHash };
     };
-
     if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
       document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
       return { ok: true, status: 'deferred', codeHash: targetHash };
     }
     return mountOrReuse();
   } catch (err) {
-    return { ok: false, status: 'error', channel: 'thought', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+    return __ERR_BND__(err);
   }
-  })()`, codeHash);
+})()`;
+      cachedMinThoughtWrap = minifySingleSource(wTpl, { allowMemberProps: false })
+        .replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ ok: false, status: 'error', channel: 'thought', error: String(${v} && ${v}.message || ${v}).slice(0, 300), stack: String(${v} && ${v}.stack || '').slice(0, 600) }`);
+    }
+    const expr = cachedMinThoughtWrap
+      .replace('__BC__', () => bootCfgJson)
+      .replace('__TH__', () => hashJson)
+      .replace('__MC__', () => minClient)
+      .replace('__MS__', () => minSettingsUi);
+    return tagChannelExpressionHash(expr, codeHash);
   }
 
   function readCompiledSettingsChannelAssets(opts = null) {

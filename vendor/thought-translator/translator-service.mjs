@@ -978,9 +978,15 @@ export class ThoughtTranslatorService {
     this._proxyCache = { ts: 0, value: null, loaded: false };
     this._proxyInflightPromise = null;
     this.maxCacheEntries = opts.maxCacheEntries || 400;
+    this.maxToolCacheEntries = opts.maxToolCacheEntries || 1500;
+    this.maxTitleCacheEntries = opts.maxTitleCacheEntries || 1000;
     this.maxConcurrency = Math.max(1, Number(opts.maxConcurrency) || MAX_CONCURRENCY);
 
     this.memCache = new Map();
+    this.toolCache = new Map();
+    this.titleCache = new Map();
+    this.toolShortCache = new Map();
+    this.titleShortCache = new Map();
     this.inflight = new Map();
     this._activeCount = 0;
     this._queue = [];
@@ -2227,25 +2233,34 @@ export class ThoughtTranslatorService {
     };
   }
 
+  _totalCacheCount() {
+    return this.memCache.size + this.toolCache.size + this.titleCache.size;
+  }
+
+  _mergeMapFromObj(dst, srcObj) {
+    if (!srcObj || typeof srcObj !== 'object') return;
+    const pre = dst.size > 0 ? Array.from(dst.entries()) : null;
+    if (pre) dst.clear();
+    for (const [k, v] of Object.entries(srcObj)) {
+      const val = typeof v === 'string' ? v : v?.text;
+      if (k && typeof val === 'string' && val.trim()) dst.set(k, val);
+    }
+    if (pre) {
+      for (const [k, v] of pre) { dst.delete(k); dst.set(k, v); }
+    }
+  }
+
   _ingestDiskCacheText(raw) {
     this._lastDiskBytes = Buffer.byteLength(raw, 'utf8');
     this._hasDiskFile = this._lastDiskBytes > 0;
     const obj = JSON.parse(raw);
     const entries = obj?.entries && typeof obj.entries === 'object' ? obj.entries : obj;
-    if (!entries || typeof entries !== 'object') return;
-    const preExisting = this.memCache.size > 0 ? Array.from(this.memCache.entries()) : null;
-    if (preExisting) this.memCache.clear();
-    for (const [k, v] of Object.entries(entries)) {
-      const val = typeof v === 'string' ? v : v?.text;
-      if (k && typeof val === 'string' && val.trim()) {
-        this.memCache.set(k, val);
-      }
-    }
-    if (preExisting) {
-      for (const [k, v] of preExisting) {
-        this.memCache.delete(k);
-        this.memCache.set(k, v);
-      }
+    this._mergeMapFromObj(this.memCache, entries);
+    if (obj && typeof obj === 'object') {
+      this._mergeMapFromObj(this.toolCache, obj.toolEntries);
+      this._mergeMapFromObj(this.titleCache, obj.titleEntries);
+      this._mergeMapFromObj(this.toolShortCache, obj.toolShort);
+      this._mergeMapFromObj(this.titleShortCache, obj.titleShort);
     }
   }
 
@@ -2287,11 +2302,19 @@ export class ThoughtTranslatorService {
     return task;
   }
 
-  _trimCache() {
-    while (this.memCache.size > this.maxCacheEntries) {
-      const oldest = this.memCache.keys().next().value;
-      this.memCache.delete(oldest);
+  _trimMap(map, maxEntries) {
+    while (map.size > maxEntries) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
     }
+  }
+
+  _trimCache() {
+    this._trimMap(this.memCache, this.maxCacheEntries);
+    this._trimMap(this.toolCache, this.maxToolCacheEntries);
+    this._trimMap(this.toolShortCache, this.maxToolCacheEntries);
+    this._trimMap(this.titleCache, this.maxTitleCacheEntries);
+    this._trimMap(this.titleShortCache, this.maxTitleCacheEntries);
   }
 
   _setCache(key, value) {
@@ -2301,26 +2324,68 @@ export class ThoughtTranslatorService {
     const unchanged = this.memCache.get(key) === trimmed;
     if (this.memCache.has(key)) this.memCache.delete(key);
     this.memCache.set(key, trimmed);
-    this._trimCache();
+    this._trimMap(this.memCache, this.maxCacheEntries);
     if (!unchanged) this._schedulePersistCache();
   }
 
-  _buildDiskCacheJson() {
-    const entriesArr = Array.from(this.memCache.entries());
+  _getShortCache(bucket, hashKey) {
+    if (!hashKey) return '';
+    const primary = bucket === 'title' ? this.titleCache : this.toolCache;
+    const secondary = bucket === 'title' ? this.toolCache : this.titleCache;
+    if (primary.has(hashKey)) {
+      const v = primary.get(hashKey);
+      primary.delete(hashKey);
+      primary.set(hashKey, v);
+      return v;
+    }
+    if (secondary.has(hashKey)) return secondary.get(hashKey);
+    if (this.memCache.has(hashKey)) return this.memCache.get(hashKey);
+    return '';
+  }
+
+  _setShortCache(bucket, hashKey, shortKey, value) {
+    if (!hashKey || !value || !String(value).trim()) return;
+    this._ensureCacheLoaded();
+    const trimmed = String(value).trim();
+    const isTitle = bucket === 'title';
+    const hashMap = isTitle ? this.titleCache : this.toolCache;
+    const shortMap = isTitle ? this.titleShortCache : this.toolShortCache;
+    const cap = isTitle ? this.maxTitleCacheEntries : this.maxToolCacheEntries;
+    const unchanged = hashMap.get(hashKey) === trimmed && (!shortKey || shortMap.get(shortKey) === trimmed);
+    if (hashMap.has(hashKey)) hashMap.delete(hashKey);
+    hashMap.set(hashKey, trimmed);
+    this._trimMap(hashMap, cap);
+    if (shortKey && shortKey.length + trimmed.length <= 768) {
+      if (shortMap.has(shortKey)) shortMap.delete(shortKey);
+      shortMap.set(shortKey, trimmed);
+      this._trimMap(shortMap, cap);
+    }
+    if (!unchanged) this._schedulePersistCache();
+  }
+
+  _pickRecentEntries(map, maxCount, maxChars, maxSingleVal) {
+    const arr = Array.from(map.entries());
     const picked = [];
     let totalChars = 0;
-    for (let i = entriesArr.length - 1; i >= 0 && picked.length < 600; i--) {
-      const [k, v] = entriesArr[i];
-      if (!k || typeof v !== 'string' || v.length > 32000) continue;
-      if (totalChars + k.length + v.length > 800000) break;
+    for (let i = arr.length - 1; i >= 0 && picked.length < maxCount; i--) {
+      const [k, v] = arr[i];
+      if (!k || typeof v !== 'string' || v.length > maxSingleVal) continue;
+      if (totalChars + k.length + v.length > maxChars) break;
       totalChars += k.length + v.length;
       picked.push([k, v]);
     }
     const out = {};
-    for (let i = picked.length - 1; i >= 0; i--) {
-      out[picked[i][0]] = picked[i][1];
-    }
-    return JSON.stringify({ version: 1, entries: out });
+    for (let i = picked.length - 1; i >= 0; i--) out[picked[i][0]] = picked[i][1];
+    return out;
+  }
+
+  _buildDiskCacheJson() {
+    const out = this._pickRecentEntries(this.memCache, 600, 800000, 32000);
+    const toolEntries = this._pickRecentEntries(this.toolCache, 1500, 320000, 1024);
+    const titleEntries = this._pickRecentEntries(this.titleCache, 1000, 240000, 1024);
+    const toolShort = this._pickRecentEntries(this.toolShortCache, 1500, 320000, 1024);
+    const titleShort = this._pickRecentEntries(this.titleShortCache, 1000, 240000, 1024);
+    return JSON.stringify({ version: 2, entries: out, toolEntries, titleEntries, toolShort, titleShort });
   }
 
   _flushCacheToDisk() {
@@ -2356,7 +2421,7 @@ export class ThoughtTranslatorService {
         if (epoch !== this._cacheEpoch) return;
         await atomicWriteFileExclusiveAsync(this.cacheFile, jsonStr, 0o600);
         if (epoch !== this._cacheEpoch) {
-          if (this.memCache.size === 0) {
+          if (this._totalCacheCount() === 0) {
             try { if (fs.existsSync(this.cacheFile)) fs.unlinkSync(this.cacheFile); } catch {}
           }
         } else {
@@ -2366,7 +2431,7 @@ export class ThoughtTranslatorService {
       } catch {
       } finally {
         this._flushPromise = null;
-        if (this._flushDirty && this.memCache.size > 0) {
+        if (this._flushDirty && this._totalCacheCount() > 0) {
           this._flushDirty = false;
           void this._flushCacheToDiskAsync();
         }
@@ -2386,16 +2451,19 @@ export class ThoughtTranslatorService {
 
   getCacheStats() {
     this._ensureCacheLoaded();
-    if (this._saveCacheTimer && !this._hasDiskFile && this.memCache.size > 0) {
+    if (this._saveCacheTimer && !this._hasDiskFile && this._totalCacheCount() > 0) {
       this._flushCacheToDisk();
     } else if (this._saveCacheTimer) {
       void this._flushCacheToDiskAsync();
     }
-    const entries = this.memCache.size;
+    const entries = this._totalCacheCount();
     return {
       ok: true,
       entries,
       count: entries,
+      thoughtEntries: this.memCache.size,
+      toolEntries: this.toolCache.size,
+      titleEntries: this.titleCache.size,
       maxEntries: this.maxCacheEntries,
       diskBytes: entries > 0 ? this._lastDiskBytes : 0,
       cacheFile: this.cacheFile,
@@ -2410,8 +2478,12 @@ export class ThoughtTranslatorService {
       clearTimeout(this._saveCacheTimer);
       this._saveCacheTimer = null;
     }
-    const cleared = this.memCache.size;
+    const cleared = this._totalCacheCount();
     this.memCache.clear();
+    this.toolCache.clear();
+    this.titleCache.clear();
+    this.toolShortCache.clear();
+    this.titleShortCache.clear();
     this._lastDiskBytes = 0;
     this._hasDiskFile = false;
     try {
@@ -2437,20 +2509,9 @@ export class ThoughtTranslatorService {
     const store = this.loadStore();
     const cap = Math.max(1, Math.min(200, Number(limit) || 40));
     const charBudget = Math.max(4096, Number(maxChars) || 80000);
-    const entriesArr = Array.from(this.memCache.entries());
-    const picked = [];
-    let totalChars = 0;
-    for (let i = entriesArr.length - 1; i >= 0 && picked.length < cap; i--) {
-      const [k, v] = entriesArr[i];
-      if (!k || typeof v !== 'string' || v.length > 24000) continue;
-      if (totalChars + k.length + v.length > charBudget) break;
-      totalChars += k.length + v.length;
-      picked.push([k, v]);
-    }
-    const items = {};
-    for (let i = picked.length - 1; i >= 0; i--) {
-      items[picked[i][0]] = picked[i][1];
-    }
+    const items = this._pickRecentEntries(this.memCache, cap, charBudget, 24000);
+    const toolEntries = this._pickRecentEntries(this.toolShortCache, 400, 65536, 1024);
+    const titleEntries = this._pickRecentEntries(this.titleShortCache, 400, 65536, 1024);
     return {
       ok: true,
       stylePreset: store.stylePreset,
@@ -2462,6 +2523,8 @@ export class ThoughtTranslatorService {
       translateToolSummaries: Boolean(store.translateToolSummaries),
       translateTitles: Boolean(store.translateTitles),
       entries: items,
+      toolEntries,
+      titleEntries,
     };
   }
 
@@ -2920,6 +2983,7 @@ export class ThoughtTranslatorService {
   async translateToolSummariesBatch({
     items = [],
     mode = 'ai',
+    bucket = 'tool',
     priority = 0,
     requestId = '',
     force = false,
@@ -2928,6 +2992,7 @@ export class ThoughtTranslatorService {
     lang = '',
     signal = null,
   } = {}) {
+    const cacheBucket = bucket === 'title' ? 'title' : 'tool';
     const tl = normalizeTargetLang(targetLang || lang);
     const list = Array.isArray(items)
       ? items.slice(0, 40).map((s) => String(s || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 320))
@@ -2955,10 +3020,14 @@ export class ThoughtTranslatorService {
       const raw = list[i];
       if (!raw || !isToolSummaryTranslatable(raw, tl)) { details[i].skipped = true; continue; }
       const itemKey = hashThoughtKey(raw, modeTag, modelCtx);
-      if (!skipCache && this.memCache.has(itemKey)) {
-        details[i].text = this.memCache.get(itemKey);
+      const cachedHit = !skipCache ? this._getShortCache(cacheBucket, itemKey) : '';
+      if (cachedHit) {
+        details[i].text = cachedHit;
         details[i].translated = true;
         details[i].cached = true;
+        const shortKey = `${resolvedMode}:${tl}:${raw}`;
+        const shortMap = cacheBucket === 'title' ? this.titleShortCache : this.toolShortCache;
+        if (!shortMap.has(shortKey)) this._setShortCache(cacheBucket, itemKey, shortKey, cachedHit);
         continue;
       }
       const existing = pendingByRaw.get(raw);
@@ -3074,7 +3143,7 @@ export class ThoughtTranslatorService {
           const candidate = translatedMasked[k];
           const restored = candidate ? restoreToolSummaryIdentifiers(candidate, rec.tokens) : { ok: false, text: '' };
           const finalStr = restored.ok && restored.text.trim() ? restored.text.trim() : '';
-          if (finalStr && startCacheEpoch === this._cacheEpoch) this._setCache(rec.key, finalStr);
+          if (finalStr && startCacheEpoch === this._cacheEpoch) this._setShortCache(cacheBucket, rec.key, `${resolvedMode}:${tl}:${rec.raw}`, finalStr);
           batchMap.set(rec.raw, { text: finalStr || rec.raw, translated: Boolean(finalStr), protectedCount: rec.tokens.length });
           for (const idx of rec.indices) {
             details[idx].protectedCount = rec.tokens.length;
@@ -3119,16 +3188,21 @@ export class ThoughtTranslatorService {
         return { ok: false, error: 'Tool-summary batch payload too large', batch: true };
       }
       let batchItems = [];
+      let batchBucket = 'tool';
       try {
         const parsedBatch = JSON.parse(raw);
         if (Array.isArray(parsedBatch)) batchItems = parsedBatch;
-        else if (Array.isArray(parsedBatch?.items)) batchItems = parsedBatch.items;
+        else if (Array.isArray(parsedBatch?.items)) {
+          batchItems = parsedBatch.items;
+          if (parsedBatch.kind === 'title') batchBucket = 'title';
+        }
       } catch {
         return { ok: false, error: 'Invalid tool-summary batch payload', batch: true };
       }
       const batchRes = await this.translateToolSummariesBatch({
         items: batchItems,
         mode: mode === 'tool-batch:machine' ? 'machine' : 'ai',
+        bucket: batchBucket,
         priority,
         requestId,
         force,

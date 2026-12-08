@@ -2701,13 +2701,11 @@ customMutationObserver ||
 (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
 var isFocusGuard = isFocusGuardSelf;
 var _ihcp = function (n) {
+var h = 'data-hover-card-popup';
 if (!n || n.nodeType !== 1 || n === doc.body || n === doc.documentElement) return false;
-if (hasAttr(n, 'data-hover-card-popup')) return true;
-if (isFn(n.closest) && n.closest('[data-hover-card-popup]')) return true;
-if ((hasAttr(n, 'data-base-ui-portal') || hasAttr(n, 'data-floating-ui-portal') || getAttr(n, 'role') === 'presentation') && isFn(n.querySelector) && n.querySelector('[data-hover-card-popup]')) return true;
-for (var c = n.firstElementChild, k = 0; c && k < 4; c = c.nextElementSibling, k++) {
-if (hasAttr(c, 'data-hover-card-popup') || hasAttr(c.firstElementChild, 'data-hover-card-popup') || hasAttr(c.lastElementChild, 'data-hover-card-popup')) return true;
-}
+if (hasAttr(n, h) || (isFn(n.closest) && n.closest('[' + h + ']'))) return true;
+if ((hasAttr(n, 'data-base-ui-portal') || hasAttr(n, 'data-floating-ui-portal') || getAttr(n, 'role') === 'presentation') && isFn(n.querySelector) && n.querySelector('[' + h + ']')) return true;
+for (var c = n.firstElementChild, k = 0; c && k < 4; c = c.nextElementSibling, k++) if (hasAttr(c, h) || hasAttr(c.firstElementChild, h) || hasAttr(c.lastElementChild, h)) return true;
 return false;
 };
 var _shcn = function (n) {
@@ -2747,61 +2745,55 @@ hop++;
 memo.set(el, res);
 return res;
 }
-function _fel(raw) {
+function _fel(raw, pat) {
 if (!raw || raw.length > 160 || !activeEngine || !activeEngine.exactDict) return null;
-var t = raw.trim();
-if (!t || !(t in activeEngine.exactDict)) return null;
-var tr = activeEngine.exactDict[t];
+var t = raw.trim(), tr;
+if (!t) return null;
+if (t in activeEngine.exactDict) tr = activeEngine.exactDict[t];
+else if (activeEngine.unitCache && activeEngine.unitCache.has(t)) tr = activeEngine.unitCache.get(t);
+else if (pat && t.length <= 48 && /\d/.test(t)) tr = translateSingleUnit(t);
 return tr && tr !== t ? tr : null;
 }
-function _fea(el, onlyAttr) {
+function _fea(el, oa) {
 if (!el || el.nodeType !== 1 || exemptElements.has(el) || !isFn(el.setAttribute) || hasAttr(el, 'data-uri')) return 0;
-var wrote = 0;
-for (var ai = 0; ai < FAST_ATTRS.length; ai++) {
+var w = 0;
+for (var i = 0; i < FAST_ATTRS.length; i++) {
 if (!state.active || state.destroyed || exemptElements.has(el)) break;
-var a = FAST_ATTRS[ai];
-if (onlyAttr && a !== onlyAttr) continue;
+var a = FAST_ATTRS[i];
+if (oa && a !== oa) continue;
 if (!hasAttr(el, a) || _iae(el, a)) continue;
-var val = getAttr(el, a);
-var mr = attrSnapshots.get(el), sn = mr && a in mr.entries ? mr.entries[a] : null;
-if (sn && sn.expected === val) continue;
+var v = getAttr(el, a), mr = attrSnapshots.get(el), sn = mr && a in mr.entries ? mr.entries[a] : null;
+if (sn && sn.expected === v) continue;
 if (sn) {
 if (inOffRetryPass) {
-if (state.mode === 'off' && val !== sn.orig && !isExternalConflictText(val, sn.expected, el)) {
-dropAttrSnapshotEntry(el, a);
-clearAttrConflictState(el, a);
-sn = null;
-}
-} else {
-if (checkSingleAttrConflict(el, a)) {
+if (state.mode === 'off' && v !== sn.orig && !isExternalConflictText(v, sn.expected, el)) { dropAttrSnapshotEntry(el, a); clearAttrConflictState(el, a); sn = null; }
+} else if (checkSingleAttrConflict(el, a)) {
 if (!state.active || state.destroyed || exemptElements.has(el)) break;
 continue;
 }
 }
+var tr = _fel(v);
+if (tr && tr !== v) { writeTranslatedAttr(el, a, v, tr); w = 1; }
 }
-var tr = _fel(val);
-if (tr && tr !== val) {
-writeTranslatedAttr(el, a, val, tr);
-wrote = 1;
-}
-}
-return wrote;
+return w;
 }
 function _fep(roots) {
 if (!roots.length || !activeEngine || !activeEngine.exactDict) return null;
-var deadline = perfNowFn() + 1.5, done = 0, handled = new Set();
-var tryText = function (tn) {
-if (!tn || tn.nodeType !== 3 || exemptNodes.has(tn) || textSnapshots.has(tn)) return false;
-var raw = tn.nodeValue, tr = _fel(raw);
+var dl = perfNowFn() + 1.5, done = 0, hd = new Set();
+var tt = function (tn, pat) {
+if (!tn || tn.nodeType !== 3 || exemptNodes.has(tn)) return false;
+var raw = tn.nodeValue, sn = textSnapshots.get(tn);
+if (sn && sn.expected === raw) return false;
+var tr = _fel(raw, pat);
 if (!tr) return false;
 var ed = sliceEdgeWhitespace(raw);
 _wrTx(tn, raw, ed.leading + tr + ed.trailing);
 return true;
 };
-var walk = function (el, ctx, depth) {
-if (!el || done >= 40 || depth > 5 || perfNowFn() >= deadline) return false;
+var walk = function (el, ctx, d) {
+if (!el || done >= 40 || d > 5 || perfNowFn() >= dl) return false;
 if (el.nodeType === 3) {
-if (ctx && !ctx.blocked && ctx.state !== 3 && (!ctx.inStep || ctx.inStepControl) && tryText(el)) done++;
+if (ctx && !ctx.blocked && ctx.state !== 3 && (!ctx.inStep || ctx.inStepControl) && tt(el, ctx.inStepControl)) done++;
 return true;
 }
 if (el.nodeType !== 1 || el.isConnected === false || exemptElements.has(el)) return true;
@@ -2814,42 +2806,42 @@ return true;
 }
 if (_idi(el) || isChatProseSelf(el)) return true;
 if (ctx && ctx.state !== 3 && !ctx.blocked && _fea(el, null)) done++;
-var allLeaf = true;
+var al = true;
 for (var ch = el.firstChild; ch; ch = ch.nextSibling) {
-if (done >= 40 || perfNowFn() >= deadline) return false;
+if (done >= 40 || perfNowFn() >= dl) return false;
 if (ch.nodeType === 3) {
 if (ctx && !ctx.blocked && ctx.state !== 3 && (!ctx.inStep || ctx.inStepControl)) {
-if (tryText(ch)) done++;
-else if (ch.nodeValue && ch.nodeValue.trim()) allLeaf = false;
+if (tt(ch, ctx.inStepControl)) done++;
+else if (ch.nodeValue && ch.nodeValue.trim()) al = false;
 }
 } else if (ch.nodeType === 1) {
-allLeaf = false;
-var nCtx = advanceBoundaryForChild(ctx, ch);
-if (nCtx && (nCtx.state !== 1 || _iicc(ch, true) || String(getAttr(ch, 'data-testid') || '').indexOf('overview-panel') === 0)) {
-if (!walk(ch, nCtx, depth + 1)) return false;
-} else if (!nCtx) {
+al = false;
+var nc = advanceBoundaryForChild(ctx, ch);
+if (nc && (nc.state !== 1 || _iicc(ch, true) || String(getAttr(ch, 'data-testid') || '').indexOf('overview-panel') === 0)) {
+if (!walk(ch, nc, d + 1)) return false;
+} else if (!nc) {
 var ctg = tagOf(ch);
-if (ctg === 'INPUT' || ctg === 'TEXTAREA') walk(ch, ctx, depth + 1);
+if (ctg === 'INPUT' || ctg === 'TEXTAREA') walk(ch, ctx, d + 1);
 }
 }
 }
-return allLeaf;
+return al;
 };
 _dObs();
 try {
-for (var ri = 0; ri < roots.length && done < 40 && perfNowFn() < deadline; ri++) {
+for (var ri = 0; ri < roots.length && done < 40 && perfNowFn() < dl; ri++) {
 var r = roots[ri];
 if (!r || r.isConnected === false) continue;
-var rTag = r.nodeType === 1 && tagOf(r);
-var rCtx = (r.nodeType === 3 || rTag === 'INPUT' || rTag === 'TEXTAREA') ? measureSafeBoundaryDepth(r.parentElement || r.parentNode) : measureSafeBoundaryDepth(r);
-if (!rCtx || rCtx.state === -1 || rCtx.state === 3) continue;
-if (r.nodeType === 3) { if (!rCtx.blocked && (!rCtx.inStep || rCtx.inStepControl) && tryText(r)) { done++; handled.add(r); } }
-else if (walk(r, rCtx, 0)) handled.add(r);
+var rt = r.nodeType === 1 && tagOf(r);
+var rc = (r.nodeType === 3 || rt === 'INPUT' || rt === 'TEXTAREA') ? measureSafeBoundaryDepth(r.parentElement || r.parentNode) : measureSafeBoundaryDepth(r);
+if (!rc || rc.state === -1 || rc.state === 3) continue;
+if (r.nodeType === 3) { if (!rc.blocked && (!rc.inStep || rc.inStepControl) && tt(r, rc.inStepControl)) { done++; hd.add(r); } }
+else if (walk(r, rc, 0)) hd.add(r);
 }
 } catch (e) {}
 _rObs();
 if (done > 0) { lastFastPassAt = perfNowFn(); lastFastPassCount = done; }
-return handled;
+return hd;
 }
 var domBusInst = getHostDomBus();
 var onDomMutations = _onDomMut = function (mutations) {
