@@ -5849,6 +5849,416 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         hideTopbarTip();
       };
 
+      // ── Sidebar Missing/Legacy Projects Restorer ─────────────────────────
+      // Antigravity's native sidebar may only render a subset of recent projects
+      // even though projectManagementService.projectsStateProvider holds all of them.
+      // Append any unrendered projects at the bottom of the sidebar so users can
+      // always access older projects directly.
+      const MISSING_PROJ_HOST_ID = 'ag-ba-missing-projects';
+      const MISSING_PROJ_SPACER_ID = 'ag-ba-missing-projects-spacer';
+      let cachedHostCtx = null;
+      let lastMissingProjSig = '';
+      let missingProjExpanded = false;
+      let missingProjTimer = null;
+      let missingProjMo = null;
+      let missingProjObservedEl = null;
+      let missingProjScrollEl = null;
+      let missingProjRaf = 0;
+      let lastSplitDataIndex = null;
+      let lastInsertTop = null;
+      let lastStandaloneTop = null;
+      let knownNativeListEl = null;
+      const knownNativeIds = new Set();
+      const knownNativeNames = new Set();
+
+      function probeProjectHostCtx() {
+        if (cachedHostCtx?.provider && cachedHostCtx?.router) return cachedHostCtx;
+        const root = document.getElementById('root') || document.body?.firstElementChild;
+        if (!root) return null;
+        let start = null;
+        for (const k of Object.keys(root)) {
+          if (k.startsWith('__reactFiber$') || k.startsWith('__reactContainer$')) {
+            start = root[k];
+            break;
+          }
+        }
+        if (!start) return null;
+        let provider = cachedHostCtx?.provider || null;
+        let router = cachedHostCtx?.router || null;
+        const q = [start];
+        const seen = new Set();
+        for (let i = 0; i < q.length && q.length < 4000; i++) {
+          const f = q[i];
+          if (!f || typeof f !== 'object' || seen.has(f)) continue;
+          seen.add(f);
+          const mp = f.memoizedProps;
+          if (!provider && mp?.value?.core?.projectManagementService?.projectsStateProvider?.getState) {
+            provider = mp.value.core.projectManagementService.projectsStateProvider;
+          }
+          if (!router && mp?.value?.navigate && mp?.value?.state?.location) router = mp.value;
+          if (!router && mp?.router?.navigate) router = mp.router;
+          if (provider && router) break;
+          if (f.child) q.push(f.child);
+          if (f.sibling) q.push(f.sibling);
+        }
+        if (provider || router) cachedHostCtx = { provider, router };
+        return cachedHostCtx;
+      }
+
+      function openProjectViaHost(projectId) {
+        if (!projectId) return;
+        const ctx = probeProjectHostCtx();
+        const router = ctx?.router;
+        const href = `/?project=${encodeURIComponent(projectId)}`;
+        if (router && typeof router.navigate === 'function') {
+          try {
+            router.navigate({ to: '/', search: { project: projectId } });
+            return;
+          } catch {}
+        }
+        try {
+          window.history.pushState(null, '', href);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch {}
+      }
+
+      function makeFolderSvg() {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '15');
+        svg.setAttribute('height', '15');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.style.flexShrink = '0';
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z');
+        svg.appendChild(p);
+        return svg;
+      }
+
+      function parseTranslateY(el) {
+        const tf = el?.style?.transform || '';
+        const m = /translateY\(([-\d.]+)px\)/.exec(tf);
+        return m ? parseFloat(m[1]) : null;
+      }
+
+      function clearVirtualOffsets(container) {
+        if (container) {
+          container.style.paddingBottom = '';
+          container.querySelectorAll('[data-ag-mp-shifted="1"]').forEach((row) => {
+            row.style.marginTop = '';
+            row.style.top = '0px';
+            if (row.getAttribute('data-ag-mp-unstick') === '1') {
+              row.style.position = 'sticky';
+              row.style.transform = '';
+              row.removeAttribute('data-ag-mp-unstick');
+            }
+            row.removeAttribute('data-ag-mp-shifted');
+          });
+        }
+        document.getElementById(MISSING_PROJ_SPACER_ID)?.remove();
+      }
+
+      function scheduleMissingProjReposition() {
+        if (missingProjRaf) return;
+        missingProjRaf = requestAnimationFrame(() => {
+          missingProjRaf = 0;
+          const l = document.querySelector('[data-testid="conversation-list-sidebar"]');
+          if (!l) return;
+          const ph = l.querySelector('[data-section-id="main-section-header"]');
+          if (ph?.getAttribute('data-collapsed') === 'true') {
+            lastMissingProjSig = '';
+            document.getElementById(MISSING_PROJ_HOST_ID)?.remove();
+            clearVirtualOffsets(missingProjObservedEl);
+            return;
+          }
+          const h = document.getElementById(MISSING_PROJ_HOST_ID);
+          if (h) positionMissingProjectsInVirtualList(l, h);
+          else syncMissingSidebarProjects();
+        });
+      }
+
+      function positionMissingProjectsInVirtualList(listEl, host) {
+        const vContainer = Array.from(listEl.children).find(
+          (c) => c.id !== MISSING_PROJ_HOST_ID && c.id !== MISSING_PROJ_SPACER_ID && c.querySelector('[data-index]')
+        );
+        if (!vContainer) {
+          clearVirtualOffsets(missingProjObservedEl);
+          host.style.position = 'static';
+          host.style.top = '';
+          host.style.left = '';
+          host.style.right = '';
+          host.style.zIndex = '';
+          if (host.parentElement !== listEl) listEl.appendChild(host);
+          return;
+        }
+
+        if (missingProjObservedEl !== vContainer) {
+          if (missingProjMo) { missingProjMo.disconnect(); missingProjMo = null; }
+          missingProjObservedEl = vContainer;
+          missingProjMo = new MutationObserver(scheduleMissingProjReposition);
+          missingProjMo.observe(vContainer, { childList: true, attributes: true, attributeFilter: ['style', 'data-collapsed'], subtree: true });
+        }
+        if (missingProjScrollEl !== listEl) {
+          if (missingProjScrollEl) missingProjScrollEl.removeEventListener('scroll', scheduleMissingProjReposition);
+          missingProjScrollEl = listEl;
+          listEl.addEventListener('scroll', scheduleMissingProjReposition, { passive: true });
+        }
+
+        const rows = Array.from(vContainer.children)
+          .filter((el) => el.id !== MISSING_PROJ_HOST_ID && el.hasAttribute('data-index'))
+          .sort((a, b) => Number(a.getAttribute('data-index')) - Number(b.getAttribute('data-index')));
+
+        if (rows.length === 0) return;
+
+        // Find the standalone ("会话列表") section header row
+        const standaloneIdxPos = rows.findIndex(
+          (r) => r.getAttribute('data-sidebar-section-drop-id') === 'standalone'
+            || r.querySelector('[data-section-id="standalone"]')
+        );
+
+        let splitRow = null;
+        if (standaloneIdxPos >= 0) {
+          const standaloneRow = rows[standaloneIdxPos];
+          const stY = parseTranslateY(standaloneRow);
+          if (stY !== null && standaloneRow.getAttribute('data-ag-mp-unstick') !== '1') {
+            lastStandaloneTop = stY;
+          }
+          if (standaloneIdxPos > 0) {
+            const prev = rows[standaloneIdxPos - 1];
+            const isSpacer = !prev.hasAttribute('data-sidebar-section-drop-id')
+              && !prev.hasAttribute('data-sidebar-section-id')
+              && !prev.hasAttribute('data-sidebar-row-id')
+              && !(prev.textContent || '').trim();
+            splitRow = isSpacer ? prev : standaloneRow;
+          } else {
+            splitRow = standaloneRow;
+          }
+          lastSplitDataIndex = Number(splitRow.getAttribute('data-index'));
+          const spY = parseTranslateY(splitRow);
+          if (spY !== null && splitRow.getAttribute('data-ag-mp-unstick') !== '1') {
+            lastInsertTop = spY;
+          } else if (lastInsertTop === null && lastStandaloneTop !== null) {
+            lastInsertTop = lastStandaloneTop;
+          }
+        }
+
+        if (lastSplitDataIndex === null || lastInsertTop === null) {
+          // No standalone section exists; place right below the virtual list in normal flow
+          clearVirtualOffsets(vContainer);
+          host.style.position = 'static';
+          host.style.top = '';
+          host.style.left = '';
+          host.style.right = '';
+          host.style.zIndex = '';
+          if (host.parentElement !== listEl) listEl.appendChild(host);
+          return;
+        }
+
+        if (host.parentElement !== vContainer) vContainer.appendChild(host);
+        host.style.position = 'absolute';
+        host.style.left = '0';
+        host.style.right = '0';
+        host.style.top = `${lastInsertTop}px`;
+        host.style.zIndex = '2';
+
+        const extraH = Math.ceil(host.getBoundingClientRect().height || host.offsetHeight || 28) + 2;
+        const standaloneNaturalY = lastStandaloneTop !== null ? lastStandaloneTop : lastInsertTop;
+        const standaloneTargetY = standaloneNaturalY + extraH;
+
+        for (const row of rows) {
+          const idx = Number(row.getAttribute('data-index'));
+          if (idx >= lastSplitDataIndex) {
+            if (row.style.marginTop) row.style.marginTop = '';
+            const isStandaloneHdr = row.getAttribute('data-sidebar-section-drop-id') === 'standalone'
+              || !!row.querySelector('[data-section-id="standalone"]');
+            const isSticky = row.style.position === 'sticky' || row.getAttribute('data-ag-mp-unstick') === '1';
+
+            if (isStandaloneHdr && isSticky) {
+              // Never set marginTop on a sticky row (causes margin-collapsing gap at top of vContainer).
+              // Keep it absolutely positioned at standaloneTargetY until scrolled past standaloneTargetY.
+              if (listEl.scrollTop < standaloneTargetY) {
+                if (row.style.position !== 'absolute') row.style.position = 'absolute';
+                if (row.style.top !== `${extraH}px`) row.style.top = `${extraH}px`;
+                const tf = `translateY(${standaloneNaturalY}px)`;
+                if (row.style.transform !== tf) row.style.transform = tf;
+                row.setAttribute('data-ag-mp-unstick', '1');
+              } else {
+                if (row.style.position !== 'sticky') row.style.position = 'sticky';
+                if (row.style.top !== '0px') row.style.top = '0px';
+                if (row.style.transform) row.style.transform = '';
+                row.removeAttribute('data-ag-mp-unstick');
+              }
+            } else {
+              // Shift absolute rows via `top` (never `marginTop`) so flow & sticky headers never collapse
+              if (row.style.top !== `${extraH}px`) row.style.top = `${extraH}px`;
+            }
+            row.setAttribute('data-ag-mp-shifted', '1');
+          } else if (row.getAttribute('data-ag-mp-shifted') === '1') {
+            row.style.marginTop = '';
+            row.style.top = '0px';
+            row.removeAttribute('data-ag-mp-unstick');
+            row.removeAttribute('data-ag-mp-shifted');
+          }
+        }
+
+        // Extend scrollable height via an empty flow spacer after vContainer instead of vContainer.paddingBottom
+        vContainer.style.paddingBottom = '';
+        let spacerEl = document.getElementById(MISSING_PROJ_SPACER_ID);
+        if (!spacerEl) {
+          spacerEl = document.createElement('div');
+          spacerEl.id = MISSING_PROJ_SPACER_ID;
+          spacerEl.setAttribute('data-ag-owned', '1');
+          spacerEl.style.cssText = 'width:100%;flex-shrink:0;pointer-events:none;';
+        }
+        if (spacerEl.style.height !== `${extraH}px`) spacerEl.style.height = `${extraH}px`;
+        if (spacerEl.parentElement !== listEl) listEl.appendChild(spacerEl);
+      }
+
+      function syncMissingSidebarProjects() {
+        const listEl = document.querySelector('[data-testid="conversation-list-sidebar"]');
+        if (!listEl) {
+          lastMissingProjSig = '';
+          lastSplitDataIndex = null;
+          lastInsertTop = null;
+          lastStandaloneTop = null;
+          knownNativeListEl = null;
+          knownNativeIds.clear();
+          knownNativeNames.clear();
+          return;
+        }
+        if (knownNativeListEl !== listEl) {
+          knownNativeListEl = listEl;
+          lastSplitDataIndex = null;
+          lastInsertTop = null;
+          lastStandaloneTop = null;
+          knownNativeIds.clear();
+          knownNativeNames.clear();
+        }
+        const projectsSectionHeader = listEl.querySelector('[data-section-id="main-section-header"]');
+        if (projectsSectionHeader?.getAttribute('data-collapsed') === 'true') {
+          lastMissingProjSig = '';
+          document.getElementById(MISSING_PROJ_HOST_ID)?.remove();
+          clearVirtualOffsets(missingProjObservedEl);
+          return;
+        }
+        const ctx = probeProjectHostCtx();
+        if (!ctx?.provider) return;
+        let rawList = [];
+        try { rawList = ctx.provider.getState() || []; } catch { return; }
+        if (!Array.isArray(rawList) || rawList.length === 0) return;
+
+        // Accumulate natively rendered project IDs/names across virtual scroll positions
+        // so scrolled-out native rows are never misclassified as missing projects.
+        listEl.querySelectorAll('[data-sidebar-section-drop-id], [data-sidebar-section-id]').forEach((el) => {
+          if (el.closest(`#${MISSING_PROJ_HOST_ID}`)) return;
+          const id1 = el.getAttribute('data-sidebar-section-drop-id');
+          const id2 = el.getAttribute('data-sidebar-section-id');
+          if (id1) knownNativeIds.add(id1);
+          if (id2) knownNativeIds.add(id2);
+        });
+        listEl.querySelectorAll('[data-testid="project-header"]').forEach((el) => {
+          if (el.closest(`#${MISSING_PROJ_HOST_ID}`)) return;
+          const txt = (el.textContent || '').trim();
+          if (txt) knownNativeNames.add(txt);
+        });
+
+        // Also skip projects already shown in Project Partitions if active
+        listEl.querySelectorAll('.ag-prism-part-project[data-project-id]').forEach((el) => {
+          const pid = el.getAttribute('data-project-id');
+          if (pid) knownNativeIds.add(pid);
+        });
+
+        const missing = [];
+        const seen = new Set();
+        for (const entry of rawList) {
+          if (!entry || typeof entry !== 'object') continue;
+          const proj = entry.project && typeof entry.project === 'object' ? entry.project : entry;
+          const id = typeof proj.id === 'string' ? proj.id.trim() : '';
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          const rawName = String(proj.name || proj.label || id).trim();
+          let name = rawName;
+          if (/%[0-9A-Fa-f]{2}/.test(rawName)) {
+            try { name = decodeURIComponent(rawName); } catch {}
+          }
+          if (knownNativeIds.has(id) || (rawName && knownNativeNames.has(rawName)) || (name && knownNativeNames.has(name))) continue;
+          missing.push({ id, name });
+        }
+
+        const sig = `${missingProjExpanded ? '1' : '0'}|${missing.map((m) => `${m.id}:${m.name}`).join('|')}`;
+        const existing = document.getElementById(MISSING_PROJ_HOST_ID);
+        if (missing.length === 0) {
+          lastMissingProjSig = '';
+          if (existing) existing.remove();
+          clearVirtualOffsets(missingProjObservedEl);
+          return;
+        }
+
+        const host = existing || document.createElement('div');
+        if (!existing || sig !== lastMissingProjSig) {
+          lastMissingProjSig = sig;
+          host.id = MISSING_PROJ_HOST_ID;
+          host.setAttribute('data-ag-owned', '1');
+          host.setAttribute('data-ag-no-i18n', '');
+          host.style.display = 'flex';
+          host.style.flexDirection = 'column';
+          host.style.flexShrink = '0';
+          host.style.width = '100%';
+          host.style.gap = '2px';
+          host.style.padding = '0';
+          while (host.firstChild) host.removeChild(host.firstChild);
+
+          if (missingProjExpanded) {
+            for (const proj of missing) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.setAttribute('data-testid', 'project-header');
+              btn.setAttribute('data-ag-missing-project-id', proj.id);
+              btn.className = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left cursor-pointer';
+              btn.style.cssText = 'background:transparent;border:0;color:var(--foreground);font-size:13px;font-weight:600;min-height:28px;display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;border-radius:8px;cursor:pointer;';
+              btn.title = proj.name;
+              btn.appendChild(makeFolderSvg());
+              const lbl = document.createElement('span');
+              lbl.className = 'truncate';
+              lbl.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+              lbl.textContent = proj.name;
+              btn.appendChild(lbl);
+              btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openProjectViaHost(proj.id);
+              });
+              host.appendChild(btn);
+            }
+          }
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.setAttribute('data-ag-missing-projects-toggle', '1');
+          toggleBtn.style.cssText = 'background:transparent;border:0;color:var(--muted-foreground);font-size:12px;font-weight:500;min-height:26px;display:flex;align-items:center;gap:6px;width:100%;padding:3px 10px;border-radius:8px;cursor:pointer;text-align:left;opacity:0.82;';
+          toggleBtn.textContent = missingProjExpanded
+            ? '收起更多项目'
+            : `显示更多项目 (${missing.length})`;
+          toggleBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            missingProjExpanded = !missingProjExpanded;
+            syncMissingSidebarProjects();
+          });
+          host.appendChild(toggleBtn);
+        }
+
+        positionMissingProjectsInVirtualList(listEl, host);
+      }
+
+      missingProjTimer = setInterval(syncMissingSidebarProjects, 2000);
+      setTimeout(syncMissingSidebarProjects, 400);
+
       document.addEventListener('pointerover', onTipOver, true);
       document.addEventListener('pointerout', onTipOut, true);
       document.addEventListener('pointerdown', hideTopbarTip, true);
@@ -5869,6 +6279,22 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         clearTimeout(userFooterTimer);
         clearInterval(userFooterPollTimer);
         clearInterval(quotaTickerTimer);
+        clearInterval(missingProjTimer);
+        if (missingProjRaf) { cancelAnimationFrame(missingProjRaf); missingProjRaf = 0; }
+        if (missingProjMo) { missingProjMo.disconnect(); missingProjMo = null; }
+        if (missingProjScrollEl) {
+          missingProjScrollEl.removeEventListener('scroll', scheduleMissingProjReposition);
+          missingProjScrollEl = null;
+        }
+        clearVirtualOffsets(missingProjObservedEl);
+        missingProjObservedEl = null;
+        lastSplitDataIndex = null;
+        lastInsertTop = null;
+        lastStandaloneTop = null;
+        knownNativeListEl = null;
+        knownNativeIds.clear();
+        knownNativeNames.clear();
+        document.getElementById(MISSING_PROJ_HOST_ID)?.remove();
         window.removeEventListener('focus', onUserFooterFocus);
         document.removeEventListener('visibilitychange', onUserFooterVisibility);
         if (dlgHintRaf) { cancelAnimationFrame(dlgHintRaf); dlgHintRaf = 0; }
