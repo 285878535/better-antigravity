@@ -146,16 +146,51 @@ function renderWorkspace(ct,c){
     card('interact','interact','wsGrpInteract',[segR(c,'scrollBottomMotion','wsScrollMotion',[['smooth','wsSmooth'],['instant','wsInstant']],cfg.scrollBottomMotion==='instant'?'instant':'smooth',0,'',0,sbOv),swR(c,'contextMenu','wsContextMenu',rB(cfg,'contextMenu',true),0),swR(c,'inlineDiff','wsInlineDiff',rOO(cfg,'inlineDiff','on')==='on',1,0,0,tr(c,'wsInlineDiffDesc')),swR(c,'strictInputFocus','wsStrictInputFocus',rOO(cfg,'strictInputFocus','on')==='on',1,0,0,tr(c,'wsStrictInputFocusDesc'))]),
   ]));
 
+  const isZhW=/^zh/i.test(S(c?.state?.lang||cfg?.language||(typeof document!=='undefined'?document.documentElement?.getAttribute?.('data-ag-cs-lang'):'')||''));
+  const baW=(zh,en)=>isZhW?zh:en;
+  const baTog=(k,zh,en,defOn,descZh,descEn)=>kit.toggleRow(c,{...WSR,key:k,prismKey:k,title:baW(zh,en),desc:descZh?baW(descZh,descEn):'',checked:rOO(cfg,k,defOn?'on':'off')==='on',onChange:(n)=>pt(c,{[k]:n?'on':'off'})});
+  const baTxt=(k,zh,en,ph,maxL)=>{
+    let last=S(cfg[k]||'');
+    const ip=M('input',{type:'text',class:'prism-input is-full',value:last,placeholder:ph,maxlength:S(maxL),autocomplete:'off',spellcheck:'false','data-testid':`prism-dock-${k}-input`});
+    const go=()=>{const n=S(ip.value||'').trim().slice(0,maxL);if(n!==last){last=n;pt(c,{[k]:n});}};
+    ip.addEventListener('blur',go);ip.addEventListener('change',go);
+    ip.addEventListener('keydown',(e)=>{if(e?.key==='Enter'){e.preventDefault?.();go();}});
+    return M('div',{class:'prism-row is-stacked','data-prism-key':k,'data-prism-control':k},[M('div',{class:'prism-row-meta'},[M('div',{class:'prism-row-title-line'},[M('span',{class:'prism-row-title',text:baW(zh,en)}),mkRb(k,last,()=>{last='';ip.value='';pt(c,{[k]:''});})])]),ip]);
+  };
+  const baCard=M('section',{class:'prism-card','data-prism-group':'better-antigravity','data-dock-section':'better-antigravity'},[
+    M('h3',{class:'prism-card-title',text:baW('Better Antigravity 工作台','Better Antigravity Workbench')}),
+    baTog('gitBranchBar','顶栏 Git 分支切换器','Top-Bar Git Branch Switcher',true,'在顶栏显示当前分支并支持一键切换','Show current branch in top bar with quick switcher'),
+    baTog('miniIdeModule','内置 Mini IDE 工作台','Built-in Mini IDE Workbench',true,'支持 Cmd+Shift+E 文件树、代码预览与编辑','Split-pane file explorer & editor (Cmd+Shift+E)'),
+    baTog('quickTerminalModule','顶栏快捷终端','Quick Terminal Button',true,'Ctrl+` 切换终端，右键打开外部终端','Ctrl+` terminal toggle, right-click for external'),
+    baTog('filePathTooltip','文件路径悬浮提示','File Path Hover Tooltip',true,'悬停文件胶囊时显示完整路径','Show full path on file pill hover'),
+    baTog('fileClickMiniIde','单击文件打开 Mini IDE','Single-Click Opens Mini IDE',false,'单击对话中的文件链接直接打开 Mini IDE','Single-click chat file links to open in Mini IDE'),
+    baTog('fileDblClickMiniIde','双击文件打开 Mini IDE','Double-Click Opens Mini IDE',true,'双击对话中的文件链接打开 Mini IDE','Double-click chat file links to open in Mini IDE'),
+    baTxt('footerUserName','左下角自定义昵称','Custom Footer Display Name',baW('留空使用 Google 账号名','Leave blank for Google name'),64),
+    baTxt('footerPlanLabel','左下角自定义计划徽章','Custom Footer Plan Badge',baW('例如 Ultra 20x / Pro','e.g. Ultra 20x / Pro'),32),
+  ]);
   const sbOn=rB(cfg,'sidebarRestyle',true),prOn=rOO(cfg,'projectPartitions','off')==='on',omOn=rOO(cfg,'omniModule','on')==='on',stOn=rOO(cfg,'sidebarStudio','off')==='on';
   const sbS=subP(c,'sidebarRestyle',!sbOn,[swR(c,'sidebarCompact','wsSidebarCompact',rB(cfg,'sidebarCompact',false),0)]),nfR=swR(c,'sidebarNavFold','wsSidebarNavFold',rOO(cfg,'sidebarNavFold','off')==='on',1),prS=subP(c,'projectPartitions',!prOn,[rSl(c,'partitions-ext')]),omS=subP(c,'omniModule',!omOn,[segR(c,'linkTarget','wsLinkTarget',[['builtin','wsSidePane'],['external','wsExternal']],cfg.linkTarget==='external'?'external':'builtin')]),stS=subP(c,'sidebarStudio',!stOn,[rSl(c,'sidebar-studio-ext')]);sDis(nfR,!sbOn);
-  rt.appendChild(pnl('sidebar',[card('sidebar','sidebar','wsGrpSidebar',[swR(c,'sidebarRestyle','wsSidebarRestyle',sbOn,0,(n)=>{sCol(sbS,!n);sDis(nfR,!n);}),sbS,nfR,swR(c,'projectPartitions','wsProjectPartitions',prOn,1,(n)=>sCol(prS,!n),0,tr(c,'modDescProjectPartitions')),prS,swR(c,'omniModule','wsOmniModule',omOn,1,(n)=>sCol(omS,!n),0,tr(c,'modDescOmni')),omS,swR(c,'sidebarStudio','wsSidebarStudio',stOn,1,(n)=>sCol(stS,!n),0,tr(c,'modDescSidebar')),stS,swR(c,'sidePanelVerticalTabs','wsSidePanelVtabs',rOO(cfg,'sidePanelVerticalTabs','off')==='on',1,0,0,tr(c,'wsSidePanelVtabsDesc')),rSl(c,'sidebar-ext')])]));
+  rt.appendChild(pnl('sidebar',[baCard,card('sidebar','sidebar','wsGrpSidebar',[swR(c,'sidebarRestyle','wsSidebarRestyle',sbOn,0,(n)=>{sCol(sbS,!n);sDis(nfR,!n);}),sbS,nfR,swR(c,'projectPartitions','wsProjectPartitions',prOn,1,(n)=>sCol(prS,!n),0,tr(c,'modDescProjectPartitions')),prS,swR(c,'omniModule','wsOmniModule',omOn,1,(n)=>sCol(omS,!n),0,tr(c,'modDescOmni')),omS,swR(c,'sidebarStudio','wsSidebarStudio',stOn,1,(n)=>sCol(stS,!n),0,tr(c,'modDescSidebar')),stS,swR(c,'sidePanelVerticalTabs','wsSidePanelVtabs',rOO(cfg,'sidePanelVerticalTabs','off')==='on',1,0,0,tr(c,'wsSidePanelVtabsDesc')),rSl(c,'sidebar-ext')])]));
 
   apSub(curSub);c?.renderSlots?.(rt,'workspace');ct.appendChild(rt);
 }
 const XKW={periodicModelPicker:['wsPicker2d','wsPicker3d','modDescPeriodic'],effortSliderModule:['modDescEffortSlider'],projectPartitions:['modDescProjectPartitions'],omniModule:['modDescOmni'],sidebarStudio:['modDescSidebar'],sidePanelVerticalTabs:['wsSidePanelVtabsDesc'],composerDrafts:['wsComposerDraftsDesc'],telemetryModule:['modDescTelemetry'],contextGuard:['modDescContextGuard'],inlineDiff:['wsInlineDiffDesc'],strictInputFocus:['wsStrictInputFocusDesc']};
+const BA_WS_META=[
+  ['gitBranchBar','顶栏 Git 分支切换器','Top-Bar Git Branch Switcher','git branch switcher 分支 顶栏'],
+  ['miniIdeModule','内置 Mini IDE 工作台','Built-in Mini IDE Workbench','mini ide workbench editor explorer 文件树 工作台'],
+  ['quickTerminalModule','顶栏快捷终端','Quick Terminal Button','terminal quick 终端 快捷'],
+  ['filePathTooltip','文件路径悬浮提示','File Path Hover Tooltip','file path tooltip codex 文件路径 悬浮'],
+  ['fileClickMiniIde','单击文件打开 Mini IDE','Single-Click Opens Mini IDE','click file mini ide 单击 打开'],
+  ['fileDblClickMiniIde','双击文件打开 Mini IDE','Double-Click Opens Mini IDE','dblclick double click file mini ide 双击 打开'],
+  ['footerUserName','左下角自定义昵称','Custom Footer Display Name','footer user name codex 昵称 账号 左下角'],
+  ['footerPlanLabel','左下角自定义计划徽章','Custom Footer Plan Badge','footer plan badge codex ultra 徽章 左下角'],
+];
 function getWorkspaceSearchItems(c){
   const cfg=gC(c),tOff=rAOO(cfg,'telemetryModule','auto')==='off',off={telemetryQuotaMode:tOff,telemetrySpeedCard:tOff,telemetryMetrics:tOff,telemetryCardOrder:tOff,compactThreshold:rOO(cfg,'contextGuard','off')==='off',effortMemory:rAOO(cfg,'effortSliderModule','auto')==='off'&&nPk(cfg.periodicModelPicker)==='off',placeholderStyle:!rB(cfg,'composerRestyle',true),sidebarCompact:!rB(cfg,'sidebarRestyle',true),sidebarNavFold:!rB(cfg,'sidebarRestyle',true),linkTarget:rOO(cfg,'omniModule','on')==='off'};
-  return META.map(([k,tk,sub,grp,kw])=>({id:`workspace:${k}`,tab:'workspace',subTab:sub,subtab:sub,fieldId:k,key:k,group:grp,sectionId:grp,section:grp,sectionLabel:tr(c,STK[sub]),title:tr(c,tk),label:tr(c,tk),description:XKW[k]?tr(c,XKW[k][XKW[k].length-1]):'',folded:false,disabled:B(off[k]),selector:`[data-prism-key="${k}"]`,keywords:[...kw.split(' '),k,sub,tr(c,STK[sub]),...(XKW[k]||[]).map((x)=>tr(c,x))]}));
+  const isZhW=/^zh/i.test(S(c?.state?.lang||cfg?.language||(typeof document!=='undefined'?document.documentElement?.getAttribute?.('data-ag-cs-lang'):'')||''));
+  const base=META.map(([k,tk,sub,grp,kw])=>({id:`workspace:${k}`,tab:'workspace',subTab:sub,subtab:sub,fieldId:k,key:k,group:grp,sectionId:grp,section:grp,sectionLabel:tr(c,STK[sub]),title:tr(c,tk),label:tr(c,tk),description:XKW[k]?tr(c,XKW[k][XKW[k].length-1]):'',folded:false,disabled:B(off[k]),selector:`[data-prism-key="${k}"]`,keywords:[...kw.split(' '),k,sub,tr(c,STK[sub]),...(XKW[k]||[]).map((x)=>tr(c,x))]}));
+  const ba=BA_WS_META.map(([k,zh,en,kw])=>{const t=isZhW?zh:en;return{id:`workspace:${k}`,tab:'workspace',subTab:'sidebar',subtab:'sidebar',fieldId:k,key:k,group:'better-antigravity',sectionId:'better-antigravity',section:'better-antigravity',sectionLabel:tr(c,STK.sidebar),title:t,label:t,description:'',folded:false,disabled:false,selector:`[data-prism-key="${k}"]`,keywords:[...kw.split(' '),k,'sidebar','better-antigravity']};});
+  return [...base,...ba];
 }
 return{render:renderWorkspace,getSearchItems:getWorkspaceSearchItems};
 });

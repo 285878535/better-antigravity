@@ -5376,9 +5376,9 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         st.textContent = [
           '@keyframes ag-ba-qt-in{0%{opacity:0;transform:translateY(7px)}100%{opacity:1;transform:translateY(0)}}',
           '.bar[data-ba-qt="week"] .chip[data-card="five"]{display:none!important}',
-          '.bar[data-ba-qt="week"] .chip[data-card="week"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+          '.bar[data-ba-qt="week"] .chip[data-card="week"]:not([hidden]){display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
           '.bar[data-ba-qt="five"] .chip[data-card="week"]{display:none!important}',
-          '.bar[data-ba-qt="five"] .chip[data-card="five"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+          '.bar[data-ba-qt="five"] .chip[data-card="five"]:not([hidden]){display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
         ].join('');
         sr.appendChild(st);
       }
@@ -5392,7 +5392,9 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         if (host.matches(':hover') || sr.querySelector('.chip[aria-expanded="true"]')) return;
         const fiveVal = (sr.getElementById('five-balance')?.textContent || '').trim();
         const weekVal = (sr.getElementById('week-balance')?.textContent || '').trim();
-        if (!weekVal || weekVal === '--' || !fiveVal || fiveVal === '--') {
+        const weekChip = sr.querySelector('.chip[data-card="week"]');
+        const fiveChip = sr.querySelector('.chip[data-card="five"]');
+        if (!/\d/.test(weekVal) || !/\d/.test(fiveVal) || weekChip?.hidden || fiveChip?.hidden) {
           bar.removeAttribute('data-ba-qt');
           return;
         }
@@ -5638,8 +5640,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       ensureSidebarSash();
       ensureSidebarBrandHeader();
 
-      // 5c) Projects section header: Expand/Collapse All projects toggle button
-      const PROJ_FOLD_BTN_ID = 'ag-ba-projects-fold-btn';
+      // 5c) Projects section Fiber helper (reads all virtualized native project headers so none are misclassified)
       function getProjectsSectionFiber(projSec) {
         if (!projSec) return null;
         const fk = Object.keys(projSec).find((k) => k.startsWith('__reactFiber'));
@@ -5651,126 +5652,6 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           }
         }
         return null;
-      }
-
-      function readProjectsFoldState(projSec) {
-        const fiber = getProjectsSectionFiber(projSec);
-        if (fiber) {
-          const hdrs = fiber.items.filter((it) => it && it.type === 'header');
-          if (hdrs.length > 0) {
-            const collapsed = hdrs.filter((it) => it.isCollapsed !== false).length;
-            return { total: hdrs.length, collapsed, anyCollapsed: collapsed > 0, fiber, hdrs };
-          }
-        }
-        const domHdrs = Array.from(document.querySelectorAll('[data-testid="project-header"]'));
-        const collapsed = domHdrs.filter((b) => b.getAttribute('aria-expanded') === 'false').length;
-        return { total: domHdrs.length, collapsed, anyCollapsed: collapsed > 0, fiber: null, hdrs: [] };
-      }
-
-      function buildFoldChevronsSvg(expandMode) {
-        const NS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(NS, 'svg');
-        svg.setAttribute('viewBox', '0 0 16 16');
-        svg.setAttribute('width', '13');
-        svg.setAttribute('height', '13');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '1.6');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        const paths = expandMode
-          ? ['M4.5 6.2 8 2.8l3.5 3.4', 'M4.5 9.8 8 13.2l3.5-3.4']
-          : ['M4.5 3.2 8 6.6l3.5-3.4', 'M4.5 12.8 8 9.4l3.5 3.4'];
-        for (const d of paths) {
-          const p = document.createElementNS(NS, 'path');
-          p.setAttribute('d', d);
-          svg.appendChild(p);
-        }
-        return svg;
-      }
-
-      function syncProjectsFoldBtn(btn, projSec) {
-        if (!btn || !projSec) return;
-        const st = readProjectsFoldState(projSec);
-        const expandMode = st.anyCollapsed || projSec.getAttribute('data-collapsed') === 'true';
-        const modeStr = expandMode ? 'expand' : 'collapse';
-        const zh = /^zh/i.test(document.documentElement?.getAttribute?.('data-ag-cs-lang') || '') || isZhUi();
-        const tip = expandMode
-          ? (zh ? `展开全部项目 (${st.total})` : `Expand all projects (${st.total})`)
-          : (zh ? `折叠全部项目 (${st.total})` : `Collapse all projects (${st.total})`);
-        if (btn.getAttribute('data-mode') !== modeStr) {
-          btn.setAttribute('data-mode', modeStr);
-          btn.replaceChildren(buildFoldChevronsSvg(expandMode));
-        }
-        if (btn.getAttribute('data-ag-tip') !== tip) {
-          btn.setAttribute('data-ag-tip', tip);
-          btn.setAttribute('aria-label', tip);
-        }
-      }
-
-      function toggleAllProjects(projSec) {
-        if (!projSec) return;
-        if (projSec.getAttribute('data-collapsed') === 'true') {
-          const secBtn = projSec.querySelector('h2 button');
-          if (secBtn) secBtn.click();
-        }
-        const st = readProjectsFoldState(projSec);
-        const wantExpanded = st.anyCollapsed;
-        const domHdrs = Array.from(document.querySelectorAll('[data-testid="project-header"]'));
-        const toggledDomIds = new Set();
-        for (const b of domHdrs) {
-          const isExp = b.getAttribute('aria-expanded') === 'true';
-          if (isExp !== wantExpanded) {
-            const rowId = b.closest?.('[data-sidebar-section-id]')?.getAttribute?.('data-sidebar-section-id') || '';
-            if (rowId) toggledDomIds.add(rowId);
-            b.click();
-          }
-        }
-        if (st.fiber && st.hdrs.length > domHdrs.length) {
-          for (const it of st.hdrs) {
-            const isExp = it.isCollapsed === false;
-            const rawId = String(it.id || '').replace(/^header-/, '');
-            if (rawId && !toggledDomIds.has(rawId) && isExp !== wantExpanded) {
-              try { st.fiber.onToggle(rawId); } catch {}
-            }
-          }
-        }
-        setTimeout(() => {
-          const curSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
-            || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
-          const curBtn = document.getElementById(PROJ_FOLD_BTN_ID);
-          if (curBtn && curSec) syncProjectsFoldBtn(curBtn, curSec);
-        }, 90);
-      }
-
-      function ensureProjectsFoldToggle() {
-        const projSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
-          || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
-        if (!projSec) return;
-        const row = projSec.firstElementChild;
-        if (!row) return;
-        let btn = document.getElementById(PROJ_FOLD_BTN_ID);
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.id = PROJ_FOLD_BTN_ID;
-          btn.type = 'button';
-          btn.className = 'ag-ba-projects-fold-btn';
-          btn.setAttribute('data-ag-owned', '1');
-          btn.setAttribute('data-ag-no-i18n', '');
-          btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const curSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
-              || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
-            toggleAllProjects(curSec);
-          });
-        }
-        if (btn.parentElement !== row) {
-          const reveal = row.querySelector('[data-testid="section-hover-reveal"]');
-          if (reveal && reveal.parentElement === row) row.insertBefore(btn, reveal);
-          else row.appendChild(btn);
-        }
-        syncProjectsFoldBtn(btn, projSec);
       }
 
       let footerAttrMo = null;
@@ -5792,14 +5673,12 @@ cachedThemeSig: cachedThemeSample?.sig || null,
             ensureCreateDialogDropHint();
             ensureSidebarSash();
             ensureSidebarBrandHeader();
-            ensureProjectsFoldToggle();
             if (cachedUserProfile) applySidebarUserFooter(cachedUserProfile);
           });
         });
         dlgHintMo.observe(document.body, { childList: true, subtree: true });
       }
       ensureCreateDialogDropHint();
-      ensureProjectsFoldToggle();
       fetchAndApplyUserFooter(8, { force: true });
       const onUserFooterFocus = () => refreshUserFooterIfStale();
       const onUserFooterVisibility = () => { if (!document.hidden) refreshUserFooterIfStale(); };
@@ -5856,9 +5735,13 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       // always access older projects directly.
       const MISSING_PROJ_HOST_ID = 'ag-ba-missing-projects';
       const MISSING_PROJ_SPACER_ID = 'ag-ba-missing-projects-spacer';
+      const MISSING_PROJ_TOGGLE_ID = 'ag-ba-missing-projects-toggle';
+      const MISSING_PROJ_PREF_KEY = 'ag-ba:show-all-projects.v1';
       let cachedHostCtx = null;
       let lastMissingProjSig = '';
-      let missingProjExpanded = false;
+      let missingProjExpanded = (() => {
+        try { return localStorage.getItem(MISSING_PROJ_PREF_KEY) !== '0'; } catch { return true; }
+      })();
       let missingProjTimer = null;
       let missingProjMo = null;
       let missingProjObservedEl = null;
@@ -5938,6 +5821,88 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         p.setAttribute('d', 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z');
         svg.appendChild(p);
         return svg;
+      }
+
+      function makeMoreProjectsIconSvg(expanded) {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('width', '13');
+        svg.setAttribute('height', '13');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.5');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const paths = expanded
+          ? [
+              'M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h2.8l1.2 1.4h5.2a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.5Z',
+              'M6 8.8h4',
+            ]
+          : [
+              'M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h2.8l1.2 1.4h5.2a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.5Z',
+              'M8 6.8v4',
+              'M6 8.8h4',
+            ];
+        for (const d of paths) {
+          const p = document.createElementNS(NS, 'path');
+          p.setAttribute('d', d);
+          svg.appendChild(p);
+        }
+        return svg;
+      }
+
+      function syncMissingProjectsHeaderToggle(projSec, missingCount) {
+        const existingBtn = document.getElementById(MISSING_PROJ_TOGGLE_ID);
+        if (!projSec || missingCount <= 0) {
+          if (existingBtn) existingBtn.remove();
+          return;
+        }
+        const row = projSec.firstElementChild;
+        if (!row) return;
+        let btn = existingBtn;
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.id = MISSING_PROJ_TOGGLE_ID;
+          btn.type = 'button';
+          btn.className = 'ag-ba-projects-fold-btn';
+          btn.setAttribute('data-ag-owned', '1');
+          btn.setAttribute('data-ag-no-i18n', '');
+          btn.setAttribute('data-ag-missing-projects-toggle', '1');
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curSec = document.querySelector('[data-testid="section-header"][data-title="Projects"]')
+              || document.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
+            missingProjExpanded = !missingProjExpanded;
+            try { localStorage.setItem(MISSING_PROJ_PREF_KEY, missingProjExpanded ? '1' : '0'); } catch {}
+            if (missingProjExpanded && curSec?.getAttribute('data-collapsed') === 'true') {
+              curSec.querySelector('h2 button')?.click();
+            }
+            syncMissingSidebarProjects();
+          });
+        }
+        const reveal = row.querySelector('[data-testid="section-hover-reveal"]');
+        const targetParent = reveal?.parentElement || row;
+        if (btn.parentElement !== targetParent || (reveal && btn.nextElementSibling !== reveal)) {
+          if (reveal && reveal.parentElement === targetParent) targetParent.insertBefore(btn, reveal);
+          else targetParent.appendChild(btn);
+        }
+        const modeStr = missingProjExpanded ? 'expanded' : 'collapsed';
+        const zh = /^zh/i.test(document.documentElement?.getAttribute?.('data-ag-cs-lang') || '') || isZhUi();
+        const tip = missingProjExpanded
+          ? (zh ? `已显示全部项目 (+${missingCount}) · 点击收起` : `Showing all projects (+${missingCount}) · Click to hide`)
+          : (zh ? `显示全部项目 (+${missingCount})` : `Show all projects (+${missingCount})`);
+        if (btn.getAttribute('data-mode') !== modeStr) {
+          btn.setAttribute('data-mode', modeStr);
+          btn.setAttribute('data-active', missingProjExpanded ? '1' : '0');
+          btn.setAttribute('aria-pressed', missingProjExpanded ? 'true' : 'false');
+          btn.replaceChildren(makeMoreProjectsIconSvg(missingProjExpanded));
+        }
+        if (btn.getAttribute('data-ag-tip') !== tip) {
+          btn.setAttribute('data-ag-tip', tip);
+          btn.setAttribute('aria-label', tip);
+        }
       }
 
       function parseTranslateY(el) {
@@ -6152,8 +6117,17 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         try { rawList = ctx.provider.getState() || []; } catch { return; }
         if (!Array.isArray(rawList) || rawList.length === 0) return;
 
-        // Accumulate natively rendered project IDs/names across virtual scroll positions
-        // so scrolled-out native rows are never misclassified as missing projects.
+        // Collect all natively rendered project IDs/names from React Fiber (covers off-screen virtualized rows too)
+        const secFiber = getProjectsSectionFiber(projectsSectionHeader);
+        if (secFiber?.items) {
+          for (const it of secFiber.items) {
+            if (!it || it.type !== 'header') continue;
+            const rawId = String(it.id || '').replace(/^header-/, '').trim();
+            if (rawId) knownNativeIds.add(rawId);
+            const lbl = typeof it.label === 'string' ? it.label.trim() : '';
+            if (lbl) knownNativeNames.add(lbl);
+          }
+        }
         listEl.querySelectorAll('[data-sidebar-section-drop-id], [data-sidebar-section-id]').forEach((el) => {
           if (el.closest(`#${MISSING_PROJ_HOST_ID}`)) return;
           const id1 = el.getAttribute('data-sidebar-section-drop-id');
@@ -6192,7 +6166,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
 
         const sig = `${missingProjExpanded ? '1' : '0'}|${missing.map((m) => `${m.id}:${m.name}`).join('|')}`;
         const existing = document.getElementById(MISSING_PROJ_HOST_ID);
-        if (missing.length === 0) {
+        syncMissingProjectsHeaderToggle(projectsSectionHeader, missing.length);
+        if (missing.length === 0 || !missingProjExpanded) {
           lastMissingProjSig = '';
           if (existing) existing.remove();
           clearVirtualOffsets(missingProjObservedEl);
@@ -6213,44 +6188,27 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           host.style.padding = '0';
           while (host.firstChild) host.removeChild(host.firstChild);
 
-          if (missingProjExpanded) {
-            for (const proj of missing) {
-              const btn = document.createElement('button');
-              btn.type = 'button';
-              btn.setAttribute('data-testid', 'project-header');
-              btn.setAttribute('data-ag-missing-project-id', proj.id);
-              btn.className = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left cursor-pointer';
-              btn.style.cssText = 'background:transparent;border:0;color:var(--foreground);font-size:13px;font-weight:600;min-height:28px;display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;border-radius:8px;cursor:pointer;';
-              btn.title = proj.name;
-              btn.appendChild(makeFolderSvg());
-              const lbl = document.createElement('span');
-              lbl.className = 'truncate';
-              lbl.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-              lbl.textContent = proj.name;
-              btn.appendChild(lbl);
-              btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openProjectViaHost(proj.id);
-              });
-              host.appendChild(btn);
-            }
+          for (const proj of missing) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('data-testid', 'project-header');
+            btn.setAttribute('data-ag-missing-project-id', proj.id);
+            btn.className = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left cursor-pointer';
+            btn.style.cssText = 'background:transparent;border:0;color:var(--foreground);font-size:13px;font-weight:600;min-height:28px;display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;border-radius:8px;cursor:pointer;';
+            btn.title = proj.name;
+            btn.appendChild(makeFolderSvg());
+            const lbl = document.createElement('span');
+            lbl.className = 'truncate';
+            lbl.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            lbl.textContent = proj.name;
+            btn.appendChild(lbl);
+            btn.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openProjectViaHost(proj.id);
+            });
+            host.appendChild(btn);
           }
-
-          const toggleBtn = document.createElement('button');
-          toggleBtn.type = 'button';
-          toggleBtn.setAttribute('data-ag-missing-projects-toggle', '1');
-          toggleBtn.style.cssText = 'background:transparent;border:0;color:var(--muted-foreground);font-size:12px;font-weight:500;min-height:26px;display:flex;align-items:center;gap:6px;width:100%;padding:3px 10px;border-radius:8px;cursor:pointer;text-align:left;opacity:0.82;';
-          toggleBtn.textContent = missingProjExpanded
-            ? '收起更多项目'
-            : `显示更多项目 (${missing.length})`;
-          toggleBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            missingProjExpanded = !missingProjExpanded;
-            syncMissingSidebarProjects();
-          });
-          host.appendChild(toggleBtn);
         }
 
         positionMissingProjectsInVirtualList(listEl, host);
@@ -6295,6 +6253,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         knownNativeIds.clear();
         knownNativeNames.clear();
         document.getElementById(MISSING_PROJ_HOST_ID)?.remove();
+        document.getElementById(MISSING_PROJ_TOGGLE_ID)?.remove();
         window.removeEventListener('focus', onUserFooterFocus);
         document.removeEventListener('visibilitychange', onUserFooterVisibility);
         if (dlgHintRaf) { cancelAnimationFrame(dlgHintRaf); dlgHintRaf = 0; }
@@ -6306,7 +6265,6 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         document.getElementById('ag-ba-topbar-tip')?.remove();
         document.getElementById('ag-ba-sidebar-sash')?.remove();
         document.getElementById('ag-ba-sidebar-brand')?.remove();
-        document.getElementById(PROJ_FOLD_BTN_ID)?.remove();
         document.removeEventListener('paste', onComposerPaste, true);
         document.removeEventListener('click', onAddProjectBtnClick, true);
         document.removeEventListener('dragenter', onDragEnter, true);

@@ -243,8 +243,8 @@
       gM: (fn) => fn(), sA: sa, wP: callWp,
     });
     return {
-      sync: (m = 1) => { ok(() => ctl.dom(ctl.isWpOn() ? 'dark' : (S.config.themeOverride || 'auto'), D.documentElement)); if (m) ok(() => ctl.mount()); ok(() => ctl.syncBtn()); },
-      hasBtn: () => ctl.hasBtn(),
+      sync: () => { ok(() => ctl.dom(ctl.isWpOn() ? 'dark' : (S.config.themeOverride || 'auto'), D.documentElement)); ok(() => D.getElementById?.('ag-prism-theme-toggle')?.remove?.()); },
+      hasBtn: () => true,
       dispose: () => ctl.dispose(),
     };
   }

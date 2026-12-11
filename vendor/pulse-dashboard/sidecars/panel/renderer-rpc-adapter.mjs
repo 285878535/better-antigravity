@@ -682,22 +682,58 @@ const execWithLs = async (activeLs, retry = false) => {
     };
   }
   if (params.method === 'RetrieveUserQuotaSummary') {
-    const r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
+    let r = null;
+    let live5h = null;
+    if (typeof activeLs.retrieveUserQuotaSummary === 'function') {
+      r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
+    } else {
+      let st = readCachedRef('__agPrismStoreRef');
+      if (!st || typeof st.getState !== 'function') { findReduxSummaries(); st = readCachedRef('__agPrismStoreRef'); }
+      const mq = st && typeof st.getState === 'function' ? st.getState()?.modelQuotaApi?.queries : null;
+      const hit = mq && typeof mq === 'object'
+        ? (Array.isArray(mq.all?.data?.groups) && mq.all.data.groups.length ? mq.all.data : Object.values(mq).find((q) => Array.isArray(q?.data?.groups) && q.data.groups.length)?.data)
+        : null;
+      if (!hit) throw new Error('activeLs.retrieveUserQuotaSummary is not a function');
+      r = hit;
+      try {
+        const us = await activeLs.getUserStatus({});
+        const cfgs = us && us.userStatus && us.userStatus.cascadeModelConfigData && us.userStatus.cascadeModelConfigData.clientModelConfigs;
+        if (Array.isArray(cfgs)) {
+          live5h = {};
+          for (const c of cfgs) {
+            const qi = c && c.quotaInfo;
+            if (!qi || typeof qi.remainingFraction !== 'number') continue;
+            const hay = ((c.label || '') + ' ' + (c.modelId || '')).toLowerCase();
+            const fam = /claude|anthropic|gpt|openai|\\bo[134]\\b/.test(hay) ? '3p' : /gemini|google|orchestrator|neon|carbon|hydrogen|argon/.test(hay) ? 'gemini' : '';
+            if (!fam) continue;
+            const prev = live5h[fam];
+            if (!prev || qi.remainingFraction < prev.remainingFraction) {
+              live5h[fam] = { remainingFraction: qi.remainingFraction, resetTime: qi.resetTime };
+            }
+          }
+        }
+      } catch {}
+    }
     const root = (r && r.response) || r || {};
     const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
       displayName: g && g.displayName,
       description: g && g.description,
-      buckets: Array.isArray(g && g.buckets) ? g.buckets.map((b) => ({
-        bucketId: b && b.bucketId,
-        displayName: b && b.displayName,
-        description: b && b.description,
-        window: b && b.window,
-        disabled: Boolean(b && b.disabled),
-        remaining: b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined,
-        remainingFraction: b && b.remainingFraction,
-        remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
-        resetTime: ts(b && b.resetTime),
-      })) : [],
+      buckets: Array.isArray(g && g.buckets) ? g.buckets.map((b) => {
+        const bid = String((b && b.bucketId) || '').toLowerCase();
+        const fam = /^(?:3p|claude)/.test(bid) ? '3p' : /gemini/.test(bid) ? 'gemini' : '';
+        const lv = live5h && b && b.window === '5h' && fam ? live5h[fam] : null;
+        return {
+          bucketId: b && b.bucketId,
+          displayName: b && b.displayName,
+          description: b && b.description,
+          window: b && b.window,
+          disabled: Boolean(b && b.disabled),
+          remaining: lv ? { case: 'remainingFraction', value: numVal(lv.remainingFraction) } : (b && b.remaining ? { case: b.remaining.case, value: b.remaining.value !== undefined ? numVal(b.remaining.value) : undefined } : undefined),
+          remainingFraction: lv ? lv.remainingFraction : (b && b.remainingFraction),
+          remainingAmount: b && b.remainingAmount !== undefined ? numStr(b.remainingAmount) : undefined,
+          resetTime: ts(lv && lv.resetTime ? lv.resetTime : (b && b.resetTime)),
+        };
+      }) : [],
     })) : [];
     return { ok: true, data: { response: { groups } } };
   }

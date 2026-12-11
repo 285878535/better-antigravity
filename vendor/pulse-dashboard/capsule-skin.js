@@ -421,12 +421,13 @@
       else { s5 = !!w5 && mSet.has('five'); sW = !!wW && mSet.has('week'); }
     } else if (qm !== 'both' && w5 && wW) { if (wW.r < w5.r) s5 = false; else sW = false; }
     for (const [chip, id, qId, w0, lbl, vis] of [[it.fC, 'five-balance', C2 + 'five-quota', w5, str.fiveShort, s5], [it.wC, 'week-balance', C2 + 'week-quota', wW, str.weekShort, sW]]) {
-      const qEl = gE(qId);
+      const qEl = gE(qId), qDt = qEl?.previousElementSibling, isWk = qId === C2 + 'week-quota';
       if (!w0) {
         if (chip) { chip.hidden = true; rA(chip, 'data-warn'); rA(chip, 'aria-label'); rA(chip, 'title'); sT(gE(id), '—'); }
-        if (qEl) { sT(qEl, '—'); rA(qEl, 'data-warn'); }
+        if (qEl) { sT(qEl, '—'); rA(qEl, 'data-warn'); if (isWk) { qEl.hidden = true; if (qDt) qDt.hidden = true; } }
         continue;
       }
+      if (qEl && isWk) { qEl.hidden = false; if (qDt) qDt.hidden = false; }
       const p = rd(w0.r * 100), e = qEta(w0.t), lb = `${gn ? gn + ' · ' : ''}${lbl} ${p}%${e ? ` (${e})` : ''}`;
       if (chip) {
         chip.hidden = !vis; sT(gE(id), p + '%'); wLvl(chip, w0.r); sA(chip, 'aria-label', lb);
