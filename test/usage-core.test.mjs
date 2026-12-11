@@ -12,6 +12,8 @@ test('formatCompactTokens matches expected units and rounding', () => {
   assert.equal(usageCore.formatCompactTokens(1540), '1.5k');
   assert.equal(usageCore.formatCompactTokens(999990), '1M');
   assert.equal(usageCore.formatCompactTokens(647800000), '647.8M');
+  assert.equal(usageCore.formatCompactTokens(974320687), '974.3M');
+  assert.equal(usageCore.formatCompactTokens(1050000000), '1.05B');
   assert.equal(usageCore.formatCompactTokens(2500000000), '2.5B');
 });
 

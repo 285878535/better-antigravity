@@ -98,9 +98,6 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     omniModule: 'on',
     sidebarStudio: 'on',
     hostLocalization: 'on',
-    thoughtTranslate: 'ai',
-    periodicModelPicker: 'on',
-    mascot: 'crab',
     homeLayout: 'studio',
     telemetryModule: 'auto',
     effortSliderModule: 'on',
@@ -113,7 +110,6 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     sidebarRestyle: true,
     sidePanelVerticalTabs: 'on',
     customCss: 'on',
-    promptEnhancer: 'on',
     contextGuard: 'on',
     composerDrafts: 'on',
     hostPerf: 'on',
@@ -146,13 +142,12 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     permissionIconTone: 'off',
     sidePanelVerticalTabs: 'off',
     customCss: 'off',
-    promptEnhancer: 'off',
     contextGuard: 'off',
     composerDrafts: 'off',
     hostPerf: 'off',
   };
   const offReport = cdp.getChannelBudgetReport(offloadedDisabledCfg, { noDiskCache: true });
-  for (const id of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf']) {
+  for (const id of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents', 'sidePanelVtabs', 'customAssets', 'contextGuard', 'composerDrafts', 'hostPerf']) {
     const ch = cdp.findChannel(id);
     assert.ok(ch, `Offloaded channel ${id} must be registered`);
     assert.equal(ch.shouldEnable(offloadedDisabledCfg), false, `${id} shouldEnable must be false when gated off`);

@@ -2,7 +2,20 @@
 // Copyright (C) 2026 jiaxingxing — Licensed under GPL-3.0-only (see LICENSE and NOTICE).
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { fileURLToPath } from 'url';
+
+function fileUriToLocalPath(input) {
+  if (typeof input !== 'string' || !input.startsWith('file://')) return input;
+  try { return fileURLToPath(input); } catch {}
+  try {
+    const dec = decodeURIComponent(input.slice(7));
+    return /^\/[A-Za-z]:[\\/]/.test(dec) ? dec.slice(1) : dec;
+  } catch {
+    const raw = input.slice(7);
+    return /^\/[A-Za-z]:[\\/]/.test(raw) ? raw.slice(1) : raw;
+  }
+}
 import { promisify } from 'util';
 import { resolveWorkspaceDir } from './git-branch-service.mjs';
 
@@ -19,8 +32,24 @@ const DIM_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.nu
 let _searchCache = { root: '', ts: 0, files: [] };
 
 function isPathInside(root, target) {
-  const rel = path.relative(root, target);
+  const normRoot = path.resolve(root);
+  const normTarget = path.resolve(target);
+  const a = process.platform === 'win32' ? normRoot.toLowerCase() : normRoot;
+  const b = process.platform === 'win32' ? normTarget.toLowerCase() : normTarget;
+  const rel = path.relative(a, b);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function spawnDetachedWin(exe, args) {
+  return new Promise((resolve, reject) => {
+    try {
+      const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(true); });
+    } catch (err) {
+      reject(err);
+    }
+  });
 }
 
 async function getGitStatusMap(root) {
@@ -30,7 +59,7 @@ async function getGitStatusMap(root) {
     const { stdout } = await execFileAsync(
       'git',
       ['-C', root, 'status', '--porcelain', '-uall'],
-      { encoding: 'utf8', timeout: 4000, maxBuffer: 2 * 1024 * 1024 }
+      { encoding: 'utf8', timeout: 4000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }
     );
     for (const rawLine of String(stdout || '').split('\n')) {
       if (!rawLine || rawLine.length < 4) continue;
@@ -121,9 +150,7 @@ function collectSearchFiles(root, maxFiles = 4000) {
 function readSafeWorkspaceFile(root, relPath, absPathInput) {
   let target = '';
   if (absPathInput && typeof absPathInput === 'string') {
-    const cleanAbs = absPathInput.startsWith('file://')
-      ? decodeURIComponent(absPathInput.slice(7))
-      : absPathInput;
+    const cleanAbs = fileUriToLocalPath(absPathInput);
     const resolved = path.resolve(cleanAbs);
     if (root && isPathInside(root, resolved)) {
       target = resolved;
@@ -175,9 +202,7 @@ function writeSafeWorkspaceFile(root, relPath, absPathInput, content) {
   if (byteLen > MAX_WRITE_BYTES) return { ok: false, error: 'File too large (>2MB)' };
   let target = '';
   if (absPathInput && typeof absPathInput === 'string') {
-    const cleanAbs = absPathInput.startsWith('file://')
-      ? decodeURIComponent(absPathInput.slice(7))
-      : absPathInput;
+    const cleanAbs = fileUriToLocalPath(absPathInput);
     const resolved = path.resolve(cleanAbs);
     if (root && isPathInside(root, resolved)) target = resolved;
   }
@@ -263,7 +288,7 @@ export async function handleWorkspaceAction(action, payload = {}) {
     const cleanDir = typeof payload.relDir === 'string' ? payload.relDir.replace(/^\/+|\/+$/g, '') : '';
     const normRoot = path.resolve(root);
     const targetDir = cleanDir ? path.resolve(normRoot, cleanDir) : normRoot;
-    const safeDir = targetDir === normRoot || targetDir.startsWith(normRoot + path.sep) ? targetDir : normRoot;
+    const safeDir = isPathInside(normRoot, targetDir) ? targetDir : normRoot;
     if (process.platform === 'darwin') {
       const hasIterm = fs.existsSync('/Applications/iTerm.app');
       try {
@@ -273,14 +298,26 @@ export async function handleWorkspaceAction(action, payload = {}) {
         return { ok: false, error: String(err?.message || err) };
       }
     }
-    return { ok: false, error: 'External terminal shortcut currently supports macOS' };
+    if (process.platform === 'win32') {
+      try {
+        await spawnDetachedWin('wt.exe', ['-d', safeDir]);
+        return { ok: true, root: safeDir, app: 'Windows Terminal' };
+      } catch {
+        try {
+          await spawnDetachedWin('cmd.exe', ['/c', 'start', '""', '/D', safeDir, 'cmd.exe']);
+          return { ok: true, root: safeDir, app: 'Command Prompt' };
+        } catch (err) {
+          return { ok: false, error: String(err?.message || err) };
+        }
+      }
+    }
+    return { ok: false, error: 'External terminal shortcut currently supports macOS and Windows' };
   }
 
   const resolveSafeTarget = (relPath) => {
     const clean = String(relPath || '').replace(/^\/+|\/+$/g, '');
     const target = clean ? path.resolve(root, clean) : root;
-    const normRoot = path.resolve(root);
-    if (target !== normRoot && !target.startsWith(normRoot + path.sep)) return null;
+    if (!isPathInside(root, target)) return null;
     return target;
   };
 
@@ -291,7 +328,7 @@ export async function handleWorkspaceAction(action, payload = {}) {
       if (process.platform === 'darwin') {
         await execFileAsync('open', [target], { timeout: 5000 });
       } else if (process.platform === 'win32') {
-        await execFileAsync('explorer.exe', [target], { timeout: 5000 });
+        await spawnDetachedWin('explorer.exe', [target]);
       } else {
         await execFileAsync('xdg-open', [target], { timeout: 5000 });
       }
@@ -308,7 +345,7 @@ export async function handleWorkspaceAction(action, payload = {}) {
       if (process.platform === 'darwin') {
         await execFileAsync('open', ['-R', target], { timeout: 5000 });
       } else if (process.platform === 'win32') {
-        await execFileAsync('explorer.exe', [`/select,${target}`], { timeout: 5000 });
+        await spawnDetachedWin('explorer.exe', [`/select,${target}`]);
       } else {
         await execFileAsync('xdg-open', [path.dirname(target)], { timeout: 5000 });
       }

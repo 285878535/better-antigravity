@@ -5,11 +5,11 @@ import { randomUUID } from 'node:crypto';
 import schema from '../config/schema.cjs';
 import { assertNotSymlinkSync as noSym, hasSymlinkSegment as hasSymSeg, isPathWithinRoot as inRoot, writeFileAtomicSync as writeAtomic } from './fs-atomic.mjs';
 import { MODULE_MEMORY_FILENAME as MEM_FILE, createSnapshot } from './config-snapshot-service.mjs';
-import { DLC_PARADIGM_REGISTRY } from '../dlc/dlc-paradigm.mjs';
 import {
   ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, EMBEDDED_MODULES, DOCK_CATALOG_MODULES,
   MODULE_IMPACT_LEVELS, DLC_PARENTS, isManageableParentModule as isManageableParent, isRegisteredDlcKind as isDlcKind,
 } from './module-catalog-defs.mjs';
+const DLC_PARADIGM_REGISTRY = Object.freeze({});
 
 export { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, DOCK_CATALOG_MODULES };
 
@@ -552,7 +552,7 @@ function enableMod(baseDir, moduleId, currentCfg, opts, wakeDlc = null) {
   } else if (id === 'mascot') {
     const isValidMascot = (v) => {
       const s = trim(v);
-      return Boolean(s && s !== 'off' && (s === 'dual' || schema.normalizeMascotConfigValue(s) !== null));
+      return false;
     };
     nextCfg.mascot = isValidMascot(memCfg.mascot) ? trim(memCfg.mascot) : isValidMascot(cfg.mascot) ? trim(cfg.mascot) : 'crab';
     nextCfg.features = withFeat(cfg, 'mascot', true);

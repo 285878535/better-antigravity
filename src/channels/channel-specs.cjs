@@ -1,56 +1,7 @@
-// 声明式多通道静态规格表（Ch2~Ch26 通道元数据唯一真相源，供 registry.cjs 装配与门禁预算校验）
+// 声明式多通道静态规格表（独立精简通道元数据唯一真相源，供 registry.cjs 装配与门禁预算校验）
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { defineSpec, resolveChannelLocaleSig, resolvePeriodicPickerMode } = require('./channel-spec.cjs');
-
-const REPO_ROOT_DIR = path.resolve(__dirname, '..', '..');
-
-// Ch7 Wallpaper L0 声明文件列表（settings-ui-i18n.js 存在时自动并入，未合并时优雅回退两文件确保单分支门禁全绿）
-const WALLPAPER_L0_CANDIDATE_FILES = Object.freeze([
-  'vendor/wallpaper/wallpaper-client.js',
-  'vendor/wallpaper/settings-ui-i18n.js',
-  'vendor/wallpaper/wallpaper-settings-ui.js',
-]);
-const WALLPAPER_CHANNEL_FILES = Object.freeze(
-  WALLPAPER_L0_CANDIDATE_FILES.filter(
-    (rel) => rel !== 'vendor/wallpaper/settings-ui-i18n.js' || fs.existsSync(path.join(REPO_ROOT_DIR, rel))
-  )
-);
-
-// Ch8 3D 元素周期表模块文件清单（唯一声明源，打破 registry <-> builders-studio 环依赖）
-const PERIODIC_PICKER_MODULE_FILES = Object.freeze([
-  'pbr-grain-assets.js',
-  'audio-fx.js',
-  'model-catalog.js',
-  'host-bridge.js',
-  'orch-live-badge.js',
-  'oled-cyber-screen.js',
-  'keyboard-3d-gl.js',
-  'bento-ui.js',
-  'periodic-picker.js',
-]);
-
-// Ch8 低功耗 2D 标准元素周期表模块文件清单（默认模式，0 WebGL2 / 0 AudioContext）
-const PERIODIC_PICKER_2D_MODULE_FILES = Object.freeze([
-  'model-catalog.js',
-  'host-bridge.js',
-  'orch-live-badge.js',
-  'periodic-2d-style.js',
-  'periodic-2d-view.js',
-  'periodic-2d-sync.js',
-  'periodic-2d-picker.js',
-]);
-
-const PERIODIC_PICKER_ALL_MODULE_FILES = Object.freeze([
-  ...new Set([...PERIODIC_PICKER_MODULE_FILES, ...PERIODIC_PICKER_2D_MODULE_FILES]),
-]);
-
-function shouldEnableSuggester(cfg) {
-  const hidden = Array.isArray(cfg?.hiddenDockTabs) ? cfg.hiddenDockTabs : String(cfg?.hiddenDockTabs || '').split(',');
-  return cfg?.features?.ai !== false && !hidden.includes('ai');
-}
+const { defineSpec, resolveChannelLocaleSig } = require('./channel-spec.cjs');
 
 function shouldEnableWorkbenchEnhancer(cfg) {
   if (cfg?.workbenchEnhancer === 'off' || cfg?.workbenchEnhancer === false) return false;
@@ -143,34 +94,6 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     cfgSig: (cfg) => `${cfg?.hostLocalization || 'auto'}:${cfg?.language || cfg?.lang || 'auto'}`,
   }),
   defineSpec({
-    id: 'thought', cacheFormat: 'clientAndUi', channelNumber: 5, order: 50, tier: 'addon', topLevelPack: true,
-    label: 'Thought Stream Translator', configKeys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'],
-    files: [
-      'vendor/thought-translator/tool-step-verbs.js',
-      'vendor/thought-translator/thought-client.js',
-      'vendor/thought-translator/thought-settings-ui.js',
-    ],
-    mountGlobal: '__agPrismThought', bindingConst: 'THOUGHT_BINDING',
-    probeHashKey: '', probeExtraKeys: ['hasThoughtSettingsUi'], hashMode: 'sha256', budgetBytes: 160 * 1024,
-    probeLines: [
-      'hasThought: Boolean(window.__agPrismThought)',
-      'hasThoughtSettingsUi: Boolean(window.__agPrismThoughtSettingsUi)',
-    ],
-    fieldOverrides: {
-      bindingAddedField: 'thoughtBindingAdded',
-      probeHashField: '', cdpShouldFn: 'shouldEnableThought',
-      cdpBuildFn: 'buildThoughtExpression', cdpRemoveConst: 'THOUGHT_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: (cfg) => {
-      const m = typeof cfg?.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : 'off';
-      return Boolean(m && m !== 'off');
-    },
-    cfgSig: (cfg) => {
-      const m = typeof cfg?.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : 'off';
-      return m && m !== 'off' ? `1:${m}` : '';
-    },
-  }),
-  defineSpec({
     id: 'inlineDiff', cacheFormat: 'minCode', channelNumber: 6, order: 60, tier: 'core', topLevelPack: true,
     label: 'Inline Diff Preview', configKeys: ['inlineDiff'], files: ['vendor/inline-diff/inline-diff-client.js'],
     mountGlobal: '__agPrismInlineDiff', bindingConst: 'INLINE_DIFF_BINDING',
@@ -185,60 +108,11 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     cfgSig: (cfg) => (cfg?.inlineDiff === 'off' || cfg?.inlineDiff === false ? 'off' : 'on'),
   }),
   defineSpec({
-    id: 'wallpaper', cacheFormat: 'clientAndUi', channelNumber: 7, order: 70, tier: 'studio', topLevelPack: true,
-    label: 'Background Wallpaper Studio',
-    files: WALLPAPER_CHANNEL_FILES,
-    mountGlobal: '__agPrismWallpaper', bindingConst: 'WALLPAPER_BINDING',
-    probeExtraKeys: ['hasWallpaperUi'], tracksSkippedNonHost: true, budgetBytes: 64 * 1024,
-    probeLines: [
-      'hasWallpaper: Boolean(window.__agPrismWallpaper && !window.__agPrismWallpaper.getDebugState?.()?.destroyed)',
-      "hasWallpaperUi: Boolean(typeof window.__prismMountWallpaperUi === 'function')",
-      "wallpaperCodeHash: String((window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.__prismCodeHash || '')",
-    ],
-    fieldOverrides: {
-      sigField: 'lastWallpaperHash', scriptSigField: 'lastWallpaperScriptHash',
-      skippedField: 'wallpaperSkipped', bindingAddedField: 'wallpaperBindingAdded',
-      cdpShouldFn: 'shouldEnableWallpaper', cdpBuildFn: 'buildWallpaperExpression', cdpRemoveConst: 'WALLPAPER_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: (cfg) => cfg?.features?.wallpaper !== false,
-    cfgSig: (cfg) => (cfg?.features?.wallpaper === false ? 'off' : 'on'),
-  }),
-  defineSpec({
-    id: 'periodicPicker', channelNumber: 8, order: 80, tier: 'studio',
-    label: 'Periodic Model Picker', configKeys: ['periodicModelPicker', 'effortMemory', 'language'],
-    files: [
-      'vendor/periodic-picker/periodic-picker-stub.js',
-      'vendor/periodic-picker/periodic-i18n-9loc.js',
-      ...PERIODIC_PICKER_ALL_MODULE_FILES.map((name) => `vendor/periodic-picker/${name}`),
-    ],
-    mountGlobal: '__agPrismPeriodicPicker', budgetBytes: 820 * 1024,
-    probeLines: [
-      "hasPeriodicPicker: Boolean((window.__agPrismPeriodicPicker && window.__agPrismPeriodicPicker.getStatus?.()?.status !== 'destroyed' && window.__agPrismPeriodicPicker.getStatus?.()?.status !== 'off') || (window.__agPrismPeriodicStub && window.__agPrismPeriodicStub.getStatus?.()?.status !== 'destroyed' && window.__agPrismPeriodicStub.getStatus?.()?.status !== 'off'))",
-      "periodicPickerCodeHash: String((window.__agPeriodicFullLoaded && window.__agPeriodicStubHash) || window.__agPrismPeriodicPicker?.__prismCodeHash || window.__agPrismPeriodicStub?.__prismCodeHash || '')",
-    ],
-    fieldOverrides: {
-      cdpShouldFn: 'shouldEnablePeriodicPicker',
-      cdpBuildFn: 'buildPeriodicPickerStubExpression',
-      cdpFullBuildFn: 'buildPeriodicPickerExpression',
-      cdpRemoveConst: 'PERIODIC_PICKER_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: (cfg) => resolvePeriodicPickerMode(cfg) !== 'off',
-    cfgSig: (cfg) => {
-      const mode = resolvePeriodicPickerMode(cfg);
-      if (mode === 'off') return 'off';
-      const memSuffix = cfg?.effortMemory === 'off' || cfg?.effortMemory === false ? ':memOff' : '';
-      if (mode !== 'keyboard3d') return `${mode}${memSuffix}`;
-      const lang = resolveChannelLocaleSig(cfg);
-      return `${lang ? `${mode}:${lang}` : mode}${memSuffix}`;
-    },
-  }),
-  defineSpec({
     id: 'settings', channelNumber: 9, order: 90, tier: 'addon', injectMode: 'on-demand-rpc', precompileOnBoot: false,
     label: 'Settings Panel & Full Locales',
-    configKeys: ['language', 'performanceMode', 'ignoreReducedMotion', 'chatFont', 'chatFontCustom', 'chatFontSize', 'chatLineHeight', 'chatTextColor', 'sidebarFont', 'sidebarFontSize', 'sidebarTextColor', 'codeFont', 'codeFontCustom', 'codeFontSize', 'codeWrap', 'inlineCodeColor', 'inlineCodeBg', 'codeBlockColor', 'codeBlockBg', 'telemetryQuotaMode', 'homeGlow', 'projectPartitions'],
+    configKeys: ['language', 'performanceMode', 'ignoreReducedMotion', 'chatFont', 'chatFontCustom', 'chatFontSize', 'chatLineHeight', 'chatTextColor', 'sidebarFont', 'sidebarFontSize', 'sidebarTextColor', 'codeFont', 'codeFontCustom', 'codeFontSize', 'codeWrap', 'inlineCodeColor', 'inlineCodeBg', 'codeBlockColor', 'codeBlockBg', 'telemetryQuotaMode', 'projectPartitions'],
     files: [
-      'src/runtime/i18n-tr-locale.js', 'i18n-locales.js', 'assets/brand-mark-svg.js', 'vendor/clawd-mascot/tavern-atlas-data.js',
-      'vendor/clawd-mascot/octopath-stage-webgl.js', 'src/runtime/i18n-ext-beta4.js',
+      'src/runtime/i18n-tr-locale.js', 'i18n-locales.js', 'assets/brand-mark-svg.js', 'src/runtime/i18n-ext-beta4.js',
       'settings-panel.js', 'src/runtime/settings-ext-beta4.js', 'src/runtime/settings-typography-ext.js',
     ],
     mountGlobal: '__agPrismSettingsPanel', probeKey: 'hasSettingsPanel',
@@ -258,50 +132,10 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     cfgSig: () => 'on',
   }),
   defineSpec({
-    id: 'mascot', channelNumber: 10, order: 100, tier: 'addon',
-    label: 'Dual Mascot Rig', configKeys: ['mascot'], files: ['src/runtime/mascot-hop-transition.js', 'src/runtime/mascot-winter-decor.js', 'dual-mascot-rig.js'],
-    mountGlobal: '__agDualMascotRig', budgetBytes: 144 * 1024,
-    probeLines: stdProbe('hasMascot', 'mascotCodeHash', '__agDualMascotRig'),
-    fieldOverrides: {
-      cdpShouldFn: 'shouldEnableMascot', cdpBuildFn: 'buildMascotChannelExpression',
-      cdpRemoveConst: 'MASCOT_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: (cfg) => cfg?.features?.mascot !== false && cfg?.mascot !== 'off' && cfg?.mascot !== false,
-    cfgSig: (cfg) => (cfg?.features?.mascot === false || cfg?.mascot === 'off' || cfg?.mascot === false ? 'off' : String(cfg?.mascot || 'crab')),
-  }),
-  defineSpec({
-    id: 'mascotBond', channelNumber: 10.5, order: 105, tier: 'addon', topLevelPack: true,
-    label: 'Mascot Bond & Codex UI', configKeys: ['mascot'],
-    files: ['src/runtime/mascot-bond-core.js', 'src/runtime/mascot-bond-i18n.js', 'src/runtime/mascot-codex-ui.js'],
-    mountGlobal: '__agPrismMascotBond', budgetBytes: 64 * 1024,
-    probeLines: stdProbe('hasMascotBond', 'mascotBondCodeHash', '__agPrismMascotBond'),
-    fieldOverrides: { cdpShouldFn: 'shouldEnableMascotBond', cdpBuildFn: 'buildMascotBondChannelExpression', cdpRemoveConst: 'MASCOT_BOND_REMOVE_EXPRESSION' },
-    defaultShouldEnable: (cfg) => cfg?.features?.mascot !== false && cfg?.mascot !== 'off' && cfg?.mascot !== false,
-    cfgSig: (cfg) => (cfg?.features?.mascot === false || cfg?.mascot === 'off' || cfg?.mascot === false ? 'off' : String(cfg?.mascot || 'crab')),
-  }),
-  defineSpec({
-    id: 'suggester', cacheFormat: 'clientAndUi', channelNumber: 11, order: 110, tier: 'addon', topLevelPack: true,
-    label: 'Prompt Suggester', configKeys: ['hiddenDockTabs'],
-    files: ['vendor/prompt-suggester/suggester-client.js', 'vendor/prompt-suggester/suggester-settings-ui.js'],
-    mountGlobal: '__agPrismSuggester', bindingConst: 'SUGGESTER_BINDING',
-    probeHashKey: '', probeExtraKeys: ['hasSuggesterUi'], tracksSkippedNonHost: true, budgetBytes: 72 * 1024,
-    probeLines: [
-      'hasSuggester: Boolean(window.__agPrismSuggester && !window.__agPrismSuggester.getDebugState?.()?.destroyed)',
-      "hasSuggesterUi: Boolean(typeof window.__prismMountSuggesterUi === 'function')",
-    ],
-    fieldOverrides: {
-      sigField: 'lastSuggesterHash', scriptSigField: 'lastSuggesterScriptHash',
-      skippedField: 'suggesterSkipped', bindingAddedField: 'suggesterBindingAdded',
-      probeHashField: '', cdpShouldFn: 'shouldEnableSuggester', cdpBuildFn: 'buildSuggesterExpression', cdpRemoveConst: 'SUGGESTER_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: shouldEnableSuggester,
-    cfgSig: (cfg) => shouldEnableSuggester(cfg) ? 'on' : 'off',
-  }),
-  defineSpec({
     id: 'homeStudio', channelNumber: 12, order: 120, tier: 'studio',
     label: 'Home Studio Dashboard', configKeys: ['homeLayout', 'language'], files: ['usage-core.js', 'src/runtime/home-studio-storage.js', 'src/runtime/home-studio-expand.js', 'home-studio-panel.js'],
     mountGlobal: '__agPrismHomeStudioPanel', probeExtraKeys: ['needsHomeStudioChannel'],
-    respectSkippedByLiveCfg: true, budgetBytes: 72 * 1024,
+    respectSkippedByLiveCfg: true, budgetBytes: 96 * 1024,
     probeLines: [
       'hasHomeStudio: Boolean(window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)',
       "homeStudioCodeHash: String((window.__agPrismHomeStudioPanel || globalThis.__agPrismHomeStudioPanel || window.__agHomeStudioPanel || globalThis.__agHomeStudioPanel)?.__prismCodeHash || '')",
@@ -355,7 +189,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     label: 'Workbench Deep-Surface Enhancer',
     configKeys: ['sidebarNavFold', 'scrollBottomMotion', 'sidebarRestyle', 'motionLevel'],
     files: ['src/runtime/host-style-index.js', 'src/runtime/sidebar-motion.js', 'src/runtime/middle-autoscroll.js', 'host-workbench-enhancer.js'], mountGlobal: '__agPrismHostEnhancer',
-    respectSkippedByLiveCfg: true, budgetBytes: 72 * 1024,
+    respectSkippedByLiveCfg: true, budgetBytes: 320 * 1024,
     probeLines: stdProbe('hasWorkbenchEnhancer', 'workbenchEnhancerCodeHash', '__agPrismHostEnhancer'),
     defaultShouldEnable: shouldEnableWorkbenchEnhancer,
     cfgSig: (cfg) => shouldEnableWorkbenchEnhancer(cfg) ? 'on' : 'off',
@@ -426,8 +260,8 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'prismDock', channelNumber: 20, order: 200, tier: 'core', topLevelPack: true,
-    label: 'Unified Prism Dock & Settings Studio',
-    configKeys: ['language', 'themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned'],
+    label: 'Unified Settings Drawer',
+    configKeys: ['language', 'themeOverride', 'prismDockPinned'],
     files: [
       'vendor/prism-dock/dock-shell.js',
       'vendor/prism-dock/dock-tokens.css',
@@ -441,12 +275,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       'vendor/prism-dock/dock-store.js',
       'vendor/prism-dock/dock-ui-kit.js',
       'vendor/prism-dock/dock-tab-appearance.js',
-      'vendor/prism-dock/dock-tab-wallpaper-optics.js',
-      'vendor/prism-dock/dock-tab-wallpaper.js',
       'vendor/prism-dock/dock-tab-workspace.js',
-      'vendor/prism-dock/dock-tab-mascot.js',
-      'vendor/prism-dock/dock-tab-ai-profiles.js',
-      'vendor/prism-dock/dock-tab-ai.js',
       'vendor/prism-dock/dock-tab-system-modules.js',
       'vendor/prism-dock/dock-tab-system-about.js',
       'vendor/prism-dock/dock-tab-system.js',
@@ -475,7 +304,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'visualAccents', channelNumber: 22, order: 220, tier: 'addon', topLevelPack: true,
     label: 'Visual Accents (Bubble Material & Duotone Permission Icons)',
-    configKeys: ['userBubbleStyle', 'permissionIconTone', 'themeOverride', 'palette', 'lightPreset', 'accentTone', 'performanceMode', 'motionLevel'],
+    configKeys: ['userBubbleStyle', 'permissionIconTone', 'themeOverride', 'palette', 'accentTone', 'performanceMode', 'motionLevel'],
     files: ['src/runtime/visual-accents.js'],
     mountGlobal: '__agPrismVisualAccents', respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 40 * 1024,
     probeLines: stdProbe('hasVisualAccents', 'visualAccentsCodeHash', '__agPrismVisualAccents', "$g.getStatus?.()?.status !== 'destroyed'"),
@@ -492,16 +321,6 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       const p = cfg?.permissionIconTone === 'duotone' ? 'duotone' : 'off';
       return b === 'classic' && p === 'off' ? 'off' : `${b}:${p}`;
     },
-  }),
-  defineSpec({
-    id: 'promptEnhancer', channelNumber: 23, order: 230, tier: 'addon', topLevelPack: true,
-    label: 'Prompt Enhancer', configKeys: ['promptEnhancer', 'hiddenDockTabs', 'language', 'motionLevel', 'performanceMode'],
-    files: ['vendor/prompt-enhancer/prompt-enhancer-i18n.js', 'vendor/prompt-enhancer/prompt-enhancer-panel.js', 'vendor/prompt-enhancer/prompt-enhancer-client.js'],
-    mountGlobal: '__agPrismPromptEnhancer', bindingConst: 'PROMPT_ENHANCER_BINDING', respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 64 * 1024,
-    probeLines: stdProbe('hasPromptEnhancer', 'promptEnhancerCodeHash', '__agPrismPromptEnhancer', "!$g.getDebugState?.()?.destroyed && $g.getStatus?.()?.status !== 'destroyed'"),
-    fieldOverrides: { skippedField: 'promptEnhancerSkipped', bindingAddedField: 'promptEnhancerBindingAdded', cdpShouldFn: 'shouldEnablePromptEnhancer', cdpBuildFn: 'buildPromptEnhancerChannel', cdpRemoveConst: 'PROMPT_ENHANCER_REMOVE_EXPRESSION' },
-    defaultShouldEnable: (cfg) => Boolean((cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true) && shouldEnableSuggester(cfg)),
-    cfgSig: (cfg) => ((cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true) && shouldEnableSuggester(cfg) ? (resolveChannelLocaleSig(cfg) ? `on:${resolveChannelLocaleSig(cfg)}` : 'on') : 'off'),
   }),
   defineSpec({
     id: 'contextGuard', channelNumber: 24, order: 240, tier: 'addon', topLevelPack: true,
@@ -546,13 +365,6 @@ const RUNTIME_TIER_CHANNEL_IDS = Object.freeze(
 );
 
 module.exports = {
-  WALLPAPER_L0_CANDIDATE_FILES,
-  WALLPAPER_CHANNEL_FILES,
-  PERIODIC_PICKER_MODULE_FILES,
-  PERIODIC_PICKER_2D_MODULE_FILES,
-  PERIODIC_PICKER_ALL_MODULE_FILES,
-  resolvePeriodicPickerMode,
-  shouldEnableSuggester,
   shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,

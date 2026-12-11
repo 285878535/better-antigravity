@@ -327,7 +327,7 @@ if (!el || el.nodeType !== 1) return false;
 var tag = tagOf(el);
 if (tag === 'BUTTON') return true;
 var role = getAttr(el, 'role');
-if (role === 'button' || role === 'menu' || role === 'menuitem' || role === 'tooltip' || role === 'toolbar' || role === 'tab' || role === 'tablist') return true;
+if (role === 'button' || role === 'menu' || role === 'menuitem' || role === 'listbox' || role === 'option' || role === 'tooltip' || role === 'toolbar' || role === 'tab' || role === 'tablist') return true;
 var tid = getAttr(el, 'data-testid');
 return Boolean(tid && hasOwn.call(INTERACTIVE_CHAT_TESTIDS, tid));
 }

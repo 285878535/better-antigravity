@@ -364,7 +364,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     estimateModelCost: estModelCost,
     formatUsd: fmtUsd,
     homeRangeLabel: (r, l) => ((r = isS(r) ? HOME_RANGES.find((x) => x.id === r) || HOME_RANGES[0] : r) ? (r.labels && (r.labels[resolveLang(l)] ?? r.labels.en)) || r.labelEn || '' : ''),
-    formatCompactTokens: (c) => { const v = toNum(c); for (const [b, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']]) { const s = rd((v / b) * 10) / 10; if (s >= 1) return s + u; } return S(rd(v)); },
+    formatCompactTokens: (c) => { const v = toNum(c); if (v >= 1e9) return (rd((v / 1e9) * 100) / 100) + 'B'; if (v >= 1e6) { const s = rd((v / 1e6) * 10) / 10; return s >= 1000 ? '1B' : s + 'M'; } if (v >= 1e3) { const s = rd((v / 1e3) * 10) / 10; return s >= 1000 ? '1M' : s + 'k'; } return S(rd(v)); },
     homeShortDateFormat: (l) => new Intl.DateTimeFormat(pick8('zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE,tr-TR'.split(','), l), { month: 'short', day: 'numeric' }),
     homeShortDate: (f, d) => { const p = S(d || '').split('-'); return p.length === 3 ? f.format(new Date(+p[0], +p[1] - 1, +p[2])) : S(d || ''); },
     quotaGroupLabel: (g, l) => Q_KIND_LBL[quotaGroupKind(g)] || S(g?.name || g?.id || '').trim() || t8(3, l),

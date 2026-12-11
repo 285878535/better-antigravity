@@ -2632,48 +2632,26 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       }
 
       function ensureSidebarEntry() {
-        const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
-        if (!nav) return;
-        let btn = document.getElementById(ENTRY_ID);
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.id = ENTRY_ID;
-          btn.type = 'button';
-          btn.setAttribute('data-testid', 'ag-better-antigravity-settings');
-          btn.setAttribute('data-ag-owned', '1');
-          btn.setAttribute('data-ag-no-i18n', '');
-          btn.title = 'Better Antigravity';
-          btn.className = 'agy-button agy-button-custom inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer disabled:opacity-50 flex-grow w-full justify-start select-none font-normal min-w-0 gap-1.5 px-2 rounded-lg py-1.5 bg-transparent text-secondary-foreground hover:bg-sidebar-muted hover:text-foreground ag-cs-sb-settings-btn';
-          btn.appendChild(ICONS.sliders());
-          const label = document.createElement('span');
-          label.className = 'truncate';
-          label.textContent = 'Better Antigravity';
-          btn.appendChild(label);
-          btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openStandaloneModal();
-          });
-        }
-        const customLink = nav.querySelector('a[href="/customizations"]');
-        const moreWrap = nav.querySelector('.ag-cs-sb-more-wrap');
-        const targetRef = customLink ? customLink.nextSibling : (moreWrap || null);
-        if (btn.parentElement !== nav || (customLink && customLink.nextElementSibling !== btn)) {
-          nav.insertBefore(btn, targetRef);
-        }
+        document.getElementById(ENTRY_ID)?.remove();
       }
 
       ensureSidebarEntry();
       setTimeout(ensureSidebarEntry, 400);
-      setTimeout(ensureSidebarEntry, 1500);
       navMo = new MutationObserver(() => {
-        if (!document.getElementById(ENTRY_ID)) ensureSidebarEntry();
+        if (document.getElementById(ENTRY_ID)) ensureSidebarEntry();
       });
       if (document.body) {
         navMo.observe(document.body, { childList: true, subtree: true });
       }
 
-      window.__agOpenStandaloneSettingsModal = openStandaloneModal;
+      window.__agOpenStandaloneSettingsModal = () => {
+        const dk = window.__agPrismDock;
+        if (dk && typeof dk.open === 'function') {
+          dk.open({ mode: 'page' });
+          return;
+        }
+        openStandaloneModal();
+      };
       window.__agSidebarSettingsDestroy = () => {
         closeStandaloneModal();
         if (navMo) { navMo.disconnect(); navMo = null; }
@@ -3735,7 +3713,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
               }),
             },
             {
-              label: zh ? '在访达中显示' : 'Reveal in Finder',
+              label: revealLabel(zh),
               onClick: () => callWs('workspace-reveal-path', { repoRoot: state.root, relPath }),
             },
             {
@@ -3746,7 +3724,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         } else {
           items.push(
             {
-              label: zh ? '在访达中显示' : 'Reveal in Finder',
+              label: revealLabel(zh),
               onClick: () => callWs('workspace-reveal-path', { repoRoot: state.root, relPath }),
             },
             {
@@ -4447,8 +4425,14 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         }
       }
 
+      const IS_MAC_IDE = /mac|darwin/i.test(String(navigator?.userAgentData?.platform || navigator?.platform || navigator?.userAgent || '')) && !/win/i.test(String(navigator?.userAgentData?.platform || navigator?.platform || navigator?.userAgent || ''));
+      const MOD_KEY_LABEL = IS_MAC_IDE ? 'Cmd' : 'Ctrl';
+      const revealLabel = (zh) => (IS_MAC_IDE ? (zh ? '在访达中显示' : 'Reveal in Finder') : (zh ? '在资源管理器中显示' : 'Reveal in Explorer'));
+
       function ensureTopBarButton() {
-        const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+        const directToolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+        const fallbackToggle = directToolbar ? null : document.querySelector('[data-testid="toggle-aux-sidebar"],[data-testid="toggle-maximize-pane"]');
+        const toolbar = directToolbar || fallbackToggle?.parentElement || document.querySelector('[data-testid="title-menu-bar"]');
         if (!toolbar) return;
         let btn = document.getElementById(BTN_ID);
         if (!btn) {
@@ -4456,7 +4440,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           btn.id = BTN_ID;
           btn.type = 'button';
           btn.className = 'ag-mini-ide-btn';
-          const ideTip = isZhIde() ? '内置 IDE 工作台 (Cmd+Shift+E)' : 'Built-in IDE (Cmd+Shift+E)';
+          const ideTip = isZhIde() ? `内置 IDE 工作台 (${MOD_KEY_LABEL}+Shift+E)` : `Built-in IDE (${MOD_KEY_LABEL}+Shift+E)`;
           btn.setAttribute('data-ag-tip', ideTip);
           btn.setAttribute('aria-label', ideTip);
           btn.setAttribute('data-ag-owned', '1');
@@ -4575,7 +4559,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         }
         if (
           (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Backquote' || e.key === '`')) ||
-          (e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j')
+          ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j')
         ) {
           if (!isQuickTermEnabled()) return;
           e.preventDefault();
@@ -5285,7 +5269,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           btn.dataset.agUserFooterPlan === planText &&
           btn.dataset.agUserFooterAvatar === avatarUrl &&
           btn.dataset.agUserFooterEmail === emailText &&
-          btn.querySelector('.ag-ba-user-name')
+          btn.querySelector('.ag-ba-user-name') &&
+          (!emailText || btn.querySelector('.ag-ba-user-email'))
         ) {
           return;
         }
@@ -5317,10 +5302,19 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           av.textContent = displayName.trim().charAt(0).toUpperCase() || 'U';
           btn.appendChild(av);
         }
+        const meta = document.createElement('span');
+        meta.className = 'ag-ba-user-meta';
         const nm = document.createElement('span');
         nm.className = 'ag-ba-user-name';
         nm.textContent = displayName;
-        btn.appendChild(nm);
+        meta.appendChild(nm);
+        if (emailText) {
+          const em = document.createElement('span');
+          em.className = 'ag-ba-user-email';
+          em.textContent = emailText;
+          meta.appendChild(em);
+        }
+        btn.appendChild(meta);
         if (planText) {
           const pl = document.createElement('span');
           pl.className = 'ag-ba-user-plan';
@@ -5369,18 +5363,24 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       // 4) 5h <-> Weekly quota vertical ticker in #ag-prism-pulse-bar (every 2.8s, pauses on hover/open card)
       let quotaTickerTimer = null;
       let quotaTickerPhase = 'five';
+      const QUOTA_TICKER_CSS = [
+        '@keyframes ag-ba-qt-in{0%{opacity:0;transform:translateY(7px)}100%{opacity:1;transform:translateY(0)}}',
+        '.bar[data-ba-qt="week"] .chip[data-card="five"]{display:none!important}',
+        '.bar[data-ba-qt="week"] .chip[data-card="week"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+        '.bar[data-ba-qt="five"] .chip[data-card="week"]{display:none!important}',
+        '.bar[data-ba-qt="five"] .chip[data-card="five"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+      ].join('');
       function ensureQuotaTickerStyle(sr) {
-        if (!sr || sr.getElementById('ag-ba-quota-ticker-css')) return;
-        const st = document.createElement('style');
-        st.id = 'ag-ba-quota-ticker-css';
-        st.textContent = [
-          '@keyframes ag-ba-qt-in{0%{opacity:0;transform:translateY(7px)}100%{opacity:1;transform:translateY(0)}}',
-          '.bar[data-ba-qt="week"] .chip[data-card="five"]{display:none!important}',
-          '.bar[data-ba-qt="week"] .chip[data-card="week"]:not([hidden]){display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
-          '.bar[data-ba-qt="five"] .chip[data-card="week"]{display:none!important}',
-          '.bar[data-ba-qt="five"] .chip[data-card="five"]:not([hidden]){display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
-        ].join('');
-        sr.appendChild(st);
+        if (!sr) return;
+        let st = sr.getElementById('ag-ba-quota-ticker-css');
+        if (!st) {
+          st = document.createElement('style');
+          st.id = 'ag-ba-quota-ticker-css';
+          st.textContent = QUOTA_TICKER_CSS;
+          sr.appendChild(st);
+        } else if (st.textContent !== QUOTA_TICKER_CSS) {
+          st.textContent = QUOTA_TICKER_CSS;
+        }
       }
       function tickQuotaBar() {
         const host = document.getElementById('ag-prism-pulse-bar');
@@ -5390,17 +5390,23 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         const bar = sr.querySelector('.bar');
         if (!bar) return;
         if (host.matches(':hover') || sr.querySelector('.chip[aria-expanded="true"]')) return;
+        const mStr = String(window.__agPrism?.getState?.()?.cfg?.telemetryMetrics || '').trim();
+        if (mStr && !/(?:^|,)\s*week\s*(?:,|$)/i.test(mStr)) {
+          bar.removeAttribute('data-ba-qt');
+          return;
+        }
         const fiveVal = (sr.getElementById('five-balance')?.textContent || '').trim();
         const weekVal = (sr.getElementById('week-balance')?.textContent || '').trim();
         const weekChip = sr.querySelector('.chip[data-card="week"]');
         const fiveChip = sr.querySelector('.chip[data-card="five"]');
-        if (!/\d/.test(weekVal) || !/\d/.test(fiveVal) || weekChip?.hidden || fiveChip?.hidden) {
+        if (!/\d/.test(weekVal) || !/\d/.test(fiveVal) || !weekChip || !fiveChip) {
           bar.removeAttribute('data-ba-qt');
           return;
         }
         quotaTickerPhase = quotaTickerPhase === 'five' ? 'week' : 'five';
         bar.setAttribute('data-ba-qt', quotaTickerPhase);
       }
+      setTimeout(tickQuotaBar, 400);
       quotaTickerTimer = setInterval(tickQuotaBar, 2800);
 
       // 5) Left sidebar resizable sash + native collapse/expand delegation ([data-testid="sidebar-toggle"])

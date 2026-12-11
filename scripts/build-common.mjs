@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import {
   INSTALL_MANIFEST_FILENAME,
   buildInstallManifest,
-  isPeriodic3dSourcePath,
   shouldExcludeSyncRelPath,
 } from '../src/platform/install-manifest.cjs';
 
@@ -411,7 +410,7 @@ function buildIcns() {
 
 function buildZip(entries) {
   // The AGY archive also uses this writer. DLC ZIPs use bare payload names.
-  const shippable = entries.filter(({ name }) => !isPeriodic3dSourcePath(name.replace(/^native-plugin[/\\]/, '')));
+  const shippable = entries;
   const localParts = [];
   const centralParts = [];
   let offset = 0;

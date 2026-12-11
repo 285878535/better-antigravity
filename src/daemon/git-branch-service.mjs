@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { fileURLToPath } from 'url';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = path.join(os.homedir(), '.gemini', 'antigravity', 'conversation_summaries.db');
@@ -26,9 +27,33 @@ function getDbSig() {
 function uriToPath(uri) {
   if (typeof uri !== 'string' || !uri) return '';
   if (uri.startsWith('file://')) {
-    try { return decodeURIComponent(uri.slice(7)); } catch { return uri.slice(7); }
+    try { return fileURLToPath(uri); } catch {}
+    try {
+      const dec = decodeURIComponent(uri.slice(7));
+      return /^\/[A-Za-z]:[\\/]/.test(dec) ? dec.slice(1) : dec;
+    } catch {
+      const raw = uri.slice(7);
+      return /^\/[A-Za-z]:[\\/]/.test(raw) ? raw.slice(1) : raw;
+    }
   }
   return uri;
+}
+
+const WS_SQL = "SELECT title, workspace_uris FROM conversation_summaries WHERE workspace_uris != '' AND workspace_uris != '[]' ORDER BY last_modified_time DESC LIMIT 400;";
+
+function indexWorkspaceRow(title, rawUris, byTitle, byProject) {
+  if (!rawUris) return;
+  let uris;
+  try { uris = JSON.parse(rawUris); } catch { return; }
+  if (!Array.isArray(uris) || !uris.length) return;
+  const wsPath = uriToPath(uris[0]);
+  if (!wsPath) return;
+  const cleanTitle = String(title || '').trim();
+  if (cleanTitle && !byTitle.has(cleanTitle)) byTitle.set(cleanTitle, wsPath);
+  const base = path.basename(wsPath);
+  if (base && !byProject.has(base)) byProject.set(base, wsPath);
+  const parentBase = `${path.basename(path.dirname(wsPath))}/${base}`;
+  if (parentBase && !byProject.has(parentBase)) byProject.set(parentBase, wsPath);
 }
 
 async function loadWorkspaceIndex() {
@@ -38,35 +63,36 @@ async function loadWorkspaceIndex() {
 
   const byTitle = new Map();
   const byProject = new Map();
+  let loaded = false;
   try {
-    const { stdout } = await execFileAsync(
-      'sqlite3',
-      [
-        '-readonly',
-        '-separator', '\t',
-        DB_PATH,
-        "SELECT title, workspace_uris FROM conversation_summaries WHERE workspace_uris != '' AND workspace_uris != '[]' ORDER BY last_modified_time DESC LIMIT 400;",
-      ],
-      { encoding: 'utf8', timeout: 4000, maxBuffer: 2 * 1024 * 1024 }
-    );
-    for (const line of String(stdout || '').split('\n')) {
-      if (!line) continue;
-      const tab = line.lastIndexOf('\t');
-      if (tab < 0) continue;
-      const title = line.slice(0, tab).trim();
-      const rawUris = line.slice(tab + 1).trim();
-      let uris;
-      try { uris = JSON.parse(rawUris); } catch { continue; }
-      if (!Array.isArray(uris) || !uris.length) continue;
-      const wsPath = uriToPath(uris[0]);
-      if (!wsPath) continue;
-      if (title && !byTitle.has(title)) byTitle.set(title, wsPath);
-      const base = path.basename(wsPath);
-      if (base && !byProject.has(base)) byProject.set(base, wsPath);
-      const parentBase = `${path.basename(path.dirname(wsPath))}/${base}`;
-      if (parentBase && !byProject.has(parentBase)) byProject.set(parentBase, wsPath);
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(DB_PATH, { readOnly: true });
+    try {
+      const rows = db.prepare(WS_SQL).all();
+      for (const row of rows) {
+        indexWorkspaceRow(row?.title, row?.workspace_uris, byTitle, byProject);
+      }
+      loaded = true;
+    } finally {
+      db.close();
     }
   } catch {}
+
+  if (!loaded) {
+    try {
+      const { stdout } = await execFileAsync(
+        'sqlite3',
+        ['-readonly', '-separator', '\t', DB_PATH, WS_SQL],
+        { encoding: 'utf8', timeout: 4000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }
+      );
+      for (const line of String(stdout || '').split('\n')) {
+        if (!line) continue;
+        const tab = line.lastIndexOf('\t');
+        if (tab < 0) continue;
+        indexWorkspaceRow(line.slice(0, tab), line.slice(tab + 1).trim(), byTitle, byProject);
+      }
+    } catch {}
+  }
 
   _dbCache = { sig, byTitle, byProject };
   return _dbCache;
@@ -169,6 +195,7 @@ async function runGit(repoRoot, args, timeout = 8000) {
     encoding: 'utf8',
     timeout,
     maxBuffer: 2 * 1024 * 1024,
+    windowsHide: true,
   });
   return { stdout: String(stdout || ''), stderr: String(stderr || '') };
 }

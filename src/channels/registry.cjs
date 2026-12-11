@@ -4,10 +4,6 @@
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { buildPageHealthProbeExpression: buildHealthProbe } = require('./channel-health-probe.cjs');
 const {
-  PERIODIC_PICKER_MODULE_FILES,
-  PERIODIC_PICKER_2D_MODULE_FILES,
-  resolvePeriodicPickerMode,
-  shouldEnableSuggester,
   shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,
@@ -58,14 +54,8 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
     ),
     bindEntry('hostI18n', builders.shouldEnableHostI18n, builders.buildHostI18nExpression, (cfg, opts) => builders.buildHostI18nExpression(cfg, null, opts)),
     bindEntry('swarmI18n', builders.shouldEnableSwarmI18n, builders.buildSwarmI18nExpression, (cfg, opts) => builders.buildSwarmI18nExpression(cfg, null, opts)),
-    bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
     bindEntry('inlineDiff', builders.shouldEnableInlineDiff, builders.buildInlineDiffInjectExpression),
-    bindEntry('wallpaper', builders.shouldEnableWallpaper, builders.buildWallpaperExpression),
-    bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
     bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
-    bindEntry('mascot', builders.shouldEnableMascot, builders.buildMascotChannelExpression),
-    bindEntry('mascotBond', builders.shouldEnableMascotBond, builders.buildMascotBondChannelExpression),
-    bindEntry('suggester', builders.shouldEnableSuggester, builders.buildSuggesterExpression),
     bindEntry('homeStudio', builders.shouldEnableHomeStudio, builders.buildHomeStudioChannelExpression),
     bindEntry('telemetry', builders.shouldEnableTelemetry, builders.buildTelemetryChannelExpression),
     bindEntry('effortSlider', builders.shouldEnableEffortSlider, builders.buildEffortSliderChannelExpression),
@@ -76,7 +66,6 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
     bindEntry('customAssets', builders.shouldEnableCustomAssets, builders.buildCustomAssetsChannel),
     bindEntry('prismDock', alwaysEnabled, builders.buildPrismDockExpression),
     bindEntry('visualAccents', builders.shouldEnableVisualAccents, builders.buildVisualAccentsExpression),
-    bindEntry('promptEnhancer', builders.shouldEnablePromptEnhancer, builders.buildPromptEnhancerChannel),
     bindEntry('contextGuard', builders.shouldEnableContextGuard, builders.buildContextGuardChannel),
     bindEntry('composerDrafts', builders.shouldEnableComposerDrafts, builders.buildComposerDraftsChannel),
     bindEntry('hostPerf', builders.shouldEnableHostPerf, builders.buildHostPerfChannel),
@@ -149,10 +138,6 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
 }
 
 module.exports = {
-  PERIODIC_PICKER_MODULE_FILES,
-  PERIODIC_PICKER_2D_MODULE_FILES,
-  resolvePeriodicPickerMode,
-  shouldEnableSuggester,
   shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,

@@ -1,16 +1,5 @@
 'use strict';
 
-function resolvePeriodicPickerMode(cfg) {
-  const raw = cfg && typeof cfg === 'object' ? cfg.periodicModelPicker : undefined;
-  if (raw === 'off' || raw === false) return 'off';
-  if (typeof raw === 'string') {
-    const low = raw.trim().toLowerCase();
-    if (low === 'off' || low === 'false') return 'off';
-    if (low === 'keyboard3d' || low === '3d') return 'keyboard3d';
-  }
-  return 'standard';
-}
-
 function resolveChannelLocaleSig(cfg) {
   const raw = cfg && typeof cfg === 'object' ? (cfg.language !== undefined ? cfg.language : cfg.lang) : undefined;
   if (raw === undefined || raw === null) return '';
@@ -81,7 +70,6 @@ function extractTaggedChannelHash(expr) {
 module.exports = {
   defineSpec,
   resolveChannelLocaleSig,
-  resolvePeriodicPickerMode,
   tagChannelExpressionHash,
   extractTaggedChannelHash,
 };

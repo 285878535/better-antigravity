@@ -20,26 +20,10 @@ const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const STANDALONE_MEM_CACHE = new Map();
 const MAX_STANDALONE_CACHE_ENTRIES = 32;
 
-const CH23_FILES = Object.freeze([
-  'vendor/prompt-enhancer/prompt-enhancer-i18n.js',
-  'vendor/prompt-enhancer/prompt-enhancer-panel.js',
-  'vendor/prompt-enhancer/prompt-enhancer-client.js',
-]);
-
 const CH24_FILES = Object.freeze([
   'vendor/context-guard/context-guard-i18n.js',
   'vendor/context-guard/context-guard-shield.js',
   'vendor/context-guard/context-guard-client.js',
-]);
-
-const CH23_CONFIG_KEYS = Object.freeze([
-  'promptEnhancer',
-  'features',
-  'hiddenDockTabs',
-  'language',
-  'lang',
-  'motionLevel',
-  'performanceMode',
 ]);
 
 const CH24_CONFIG_KEYS = Object.freeze([
@@ -50,32 +34,6 @@ const CH24_CONFIG_KEYS = Object.freeze([
   'motionLevel',
   'performanceMode',
 ]);
-
-const PROMPT_ENHANCER_CLEANUP_SNIPPET = `
-      try { ((typeof window !== 'undefined' && window.__agPrismPromptEnhancerPending) || globalThis.__agPrismPromptEnhancerPending)?.(); } catch {}
-      try { ((typeof window !== 'undefined' && window.__agPrismPromptEnhancer) || globalThis.__agPrismPromptEnhancer)?.destroy?.({ preserveUndo: typeof clearUndo !== 'undefined' ? !clearUndo : false }); } catch {}
-      try { ((typeof window !== 'undefined' && window.__agPrismPromptEnhancerBridge) || globalThis.__agPrismPromptEnhancerBridge)?.dispose?.(); } catch {}
-      try { document.getElementById?.('ag-prism-prompt-enhancer-css')?.remove?.(); } catch {}
-      try { document.documentElement?.removeAttribute?.('data-ag-prism-prompt-enhancer'); } catch {}
-      try { document.querySelectorAll?.('[data-testid^="prism-prompt-enhancer-"],[data-ag-prism-pe-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
-      if (clearUndo) {
-        try {
-          const ss = (typeof window !== 'undefined' && window.sessionStorage) || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
-          ss?.removeItem?.('agPrism.promptEnhancer.undo.v1');
-        } catch {}
-      }
-      for (const k of [
-        '__agPrismPromptEnhancer',
-        '__agPrismPromptEnhancerBridge',
-        '__agPrismPromptEnhancerResolve',
-        '__agPrismPromptEnhancerFactory',
-        '__agPrismPromptEnhancerPanelFactory',
-        '__agPrismPromptEnhancerI18n',
-        '__agPrismPromptEnhancerPending',
-      ]) {
-        try { if (typeof window !== 'undefined') delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }`;
 
 const CONTEXT_GUARD_CLEANUP_SNIPPET = `
       try { ((typeof window !== 'undefined' && window.__agPrismContextGuardPending) || globalThis.__agPrismContextGuardPending)?.(); } catch {}
@@ -118,32 +76,9 @@ const CONTEXT_GUARD_CLEANUP_SNIPPET = `
         try { delete globalThis[k]; } catch {}
       }`;
 
-const PROMPT_ENHANCER_REMOVE_EXPRESSION = `(() => {
-  const clearUndo = true;${PROMPT_ENHANCER_CLEANUP_SNIPPET}
-  return { ok: true, status: 'off' };
-})()`;
-
 const CONTEXT_GUARD_REMOVE_EXPRESSION = `(() => {${CONTEXT_GUARD_CLEANUP_SNIPPET}
   return { ok: true, status: 'off' };
 })()`;
-
-function hasHiddenDockTab(hiddenDockTabs, tabName) {
-  if (Array.isArray(hiddenDockTabs)) {
-    return hiddenDockTabs.some((t) => String(t || '').trim() === tabName);
-  }
-  if (typeof hiddenDockTabs === 'string') {
-    return hiddenDockTabs.split(',').some((t) => t.trim() === tabName);
-  }
-  return false;
-}
-
-function shouldEnablePromptEnhancer(cfg) {
-  if (!cfg || typeof cfg !== 'object') return false;
-  if (cfg.promptEnhancer !== 'on' && cfg.promptEnhancer !== true) return false;
-  if (cfg.features && cfg.features.ai === false) return false;
-  if (hasHiddenDockTab(cfg.hiddenDockTabs, 'ai')) return false;
-  return true;
-}
 
 function shouldEnableContextGuard(cfg) {
   if (!cfg || typeof cfg !== 'object') return false;
@@ -400,63 +335,8 @@ function createCh23Ch24Builders({ rootDir = DEFAULT_ROOT_DIR, readConfig = null,
     return reconcileConfigAliases(DEFAULT_CONFIG);
   };
 
-  function shouldEnablePromptEnhancerBound(config = null) {
-    return shouldEnablePromptEnhancer(resolveCfg(config));
-  }
-
   function shouldEnableContextGuardBound(config = null) {
     return shouldEnableContextGuard(resolveCfg(config));
-  }
-
-  function buildPromptEnhancerChannelBound(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, CH23_CONFIG_KEYS);
-    const cfg = resolveCfg(resolvedCfg);
-    if (!shouldEnablePromptEnhancer(cfg)) return '';
-
-    const { minRuntime, codeHash } = readCompiledChannelAssets({
-      channelName: 'promptEnhancer',
-      relFiles: CH23_FILES,
-      baseRootDir: rootDir,
-      bundleCache,
-      opts: resolvedOpts,
-    });
-    if (!minRuntime || !codeHash) return '';
-
-    const lang = cfg.language || cfg.lang || 'auto';
-    const bootCfg = buildBootConfigSlice(cfg, 'promptEnhancer', {
-      promptEnhancer: cfg.promptEnhancer,
-      language: lang,
-      lang,
-      motionLevel: cfg.motionLevel || 'ultra',
-      performanceMode: cfg.performanceMode || 'balanced',
-      hiddenDockTabs: cfg.hiddenDockTabs || '',
-      ...(cfg.features && typeof cfg.features === 'object' ? { features: cfg.features } : {}),
-    });
-
-    return wrapChannelRuntimeIife({
-      channelName: 'promptEnhancer',
-      globalKey: '__agPrismPromptEnhancer',
-      factoryKey: '__agPrismPromptEnhancerFactory',
-      pendingKey: '__agPrismPromptEnhancerPending',
-      mountMethodName: 'mountPromptEnhancer',
-      liveCheckExpr: `(c) => {
-      if (!c || typeof c !== 'object') return false;
-      if (c.promptEnhancer !== 'on' && c.promptEnhancer !== true) return false;
-      if (c.features && c.features.ai === false) return false;
-      const hidden = Array.isArray(c.hiddenDockTabs)
-        ? c.hiddenDockTabs.map((t) => String(t || '').trim())
-        : String(c.hiddenDockTabs || '').split(',').map((t) => t.trim());
-      if (hidden.includes('ai')) return false;
-      return true;
-    }`,
-      cleanupBody: PROMPT_ENHANCER_CLEANUP_SNIPPET,
-      cleanupOffArg: 'true',
-      cleanupRemountArg: 'false',
-      bootCfgJson: serializeJsonForEval(bootCfg),
-      codeHash,
-      hashJson: serializeJsonForEval(codeHash),
-      minRuntime,
-    });
   }
 
   function buildContextGuardChannelBound(config = null, opts = null) {
@@ -501,31 +381,21 @@ function createCh23Ch24Builders({ rootDir = DEFAULT_ROOT_DIR, readConfig = null,
   }
 
   return {
-    shouldEnablePromptEnhancer: shouldEnablePromptEnhancerBound,
-    buildPromptEnhancerChannel: buildPromptEnhancerChannelBound,
     shouldEnableContextGuard: shouldEnableContextGuardBound,
     buildContextGuardChannel: buildContextGuardChannelBound,
-    PROMPT_ENHANCER_REMOVE_EXPRESSION,
     CONTEXT_GUARD_REMOVE_EXPRESSION,
   };
 }
 
 const defaultBuilders = createCh23Ch24Builders();
 
-function buildPromptEnhancerChannel(config = null, opts = null) {
-  return defaultBuilders.buildPromptEnhancerChannel(config, opts);
-}
-
 function buildContextGuardChannel(config = null, opts = null) {
   return defaultBuilders.buildContextGuardChannel(config, opts);
 }
 
 module.exports = {
-  PROMPT_ENHANCER_REMOVE_EXPRESSION,
-  buildPromptEnhancerChannel,
   CONTEXT_GUARD_REMOVE_EXPRESSION,
   buildContextGuardChannel,
-  shouldEnablePromptEnhancer,
   shouldEnableContextGuard,
   createCh23Ch24Builders,
 };

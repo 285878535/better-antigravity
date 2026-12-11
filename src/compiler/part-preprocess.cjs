@@ -25,7 +25,6 @@ const {
 const DEFERRED_ROOT_MODULES = [
   'i18n-locales.js',
   'crystal-prism-core.js',
-  'dual-mascot-rig.js',
   'settings-panel.js',
   'usage-core.js',
   'home-studio-panel.js',
@@ -40,20 +39,14 @@ const RUNTIME_PARTS = [
   'src/runtime/reduced-motion-guard.js',
   'src/runtime/font-customizer.js',
   'src/runtime/titlebar-overlay.js',
-  'src/runtime/holiday-snow-enhancer.js',
-  'src/runtime/ripple-worker.js',
   'src/runtime/strict-input-focus.js',
   'src/runtime/battery-power-guard.js',
   'i18n-core.js',
   'animated-icons.js',
   'motion-engine.js',
-  'ripple-core.js',
-  'conv-aura.js',
   'smooth-caret.js',
-  'home-ripple-host.js',
   'model-glyph-crystal.js',
   'stream-choreography.js',
-  'prism-rim-canvas.js',
   'ui-runtime.js',
 ];
 

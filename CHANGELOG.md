@@ -5,6 +5,25 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.14] - 2026-12-11
+
+### ✨ Improvements & Fixes / 体验优化与修复
+1. **Standalone Streamlined Panel Redesign / 精简版控制面板重构**：
+   - Removed legacy heavy modules (Wallpaper, Mascot, AI/Thought Translator, Periodic 3D Picker) and unified the plugin UI into a clean floating studio panel (`Appearance`, `Workspace`, `System`) with drawer / wide-page toggle.
+   - Reorganized the `System` tab into two balanced subtabs (`General` and `Storage & About`), removing the empty `Modules & Extensions` screen and dead `+` button, and fixed 4-option segmented controls (`Harness / Obsidian / Warm / Host`) to fit cleanly on a single row.
+   - Fixed `[object SVGSVGElement]` text leak in the top-left brand badge (`.dock-brand-badge`).
+2. **Top-Bar, Sidebar & Light-Mode Polish / 顶栏、侧边栏与浅色模式优化**：
+   - Shortened the top-right `Open IDE` button label to `IDE` via pure CSS (zero React DOM mutation).
+   - Displayed the account email directly below the username in the bottom-left sidebar user footer.
+   - Enabled grayscale font antialiasing (`-webkit-font-smoothing: antialiased`) in light mode to eliminate subpixel fringing on macOS.
+   - Restored full 4-palette theme switching (`Harness`, `Obsidian`, `Warm` with warm alabaster light surface, `Host`) across schema, runtime, and Dock UI.
+3. **5h / Weekly Quota Ticker & Slash Command i18n / 额度轮播与斜杠指令汉化**：
+   - Fixed the 5h <-> Weekly quota vertical ticker in compact telemetry mode so it reliably cycles every 2.8s when both windows have live data.
+   - Enabled `host-i18n` for `[role="listbox"]` / `[role="option"]` inside the composer and added idiomatic Chinese translations for 35+ slash commands and plugin skills.
+4. **Windows Full Compatibility Fixes / Windows 全平台兼容修复**：
+   - Replaced `sqlite3` CLI dependency with Node 22 built-in `node:sqlite` (`DatabaseSync`, read-only) and switched `file://` URI decoding to `fileURLToPath` so Git branch pill and Mini IDE work reliably on Windows.
+   - Added Windows external terminal support (`wt.exe` with `cmd.exe` fallback), detached `explorer.exe` reveal/open handling, case-insensitive drive path checks, `windowsHide: true`, `Ctrl+J` terminal shortcut, and titlebar fallback anchors.
+
 ## [1.0.13] - 2026-12-04
 
 ### ✨ Improvements & Fixes / 体验优化与修复

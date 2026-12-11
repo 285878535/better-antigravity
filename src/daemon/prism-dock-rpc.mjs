@@ -3,43 +3,31 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { PRISM_DOCK_MAX_PAYLOAD_BYTES } from './constants.mjs';
 import { formatJsonArgForEval } from './fs-atomic.mjs';
-import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, clearStaleDlcLifecycleMemory } from './module-lifecycle-service.mjs';
-import { createDlcManagerService } from './dlc-manager-service.mjs';
-import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
-import { executeSceneDlcInstall, executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
-import { annotateDlcState, handleDockActions, refreshLegacyLlmState, withDockHumanError } from './prism-dock-actions.mjs';
+import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES } from './module-lifecycle-service.mjs';
+import { annotateDlcState, handleDockActions, withDockHumanError } from './prism-dock-actions.mjs';
 import { handleCustomCssSettingAction } from './custom-css-loader.mjs';
 import { saveNetworkProxySync } from './network-proxy-store.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULT_CONFIG } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
 const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression, buildOpenAppearanceSettingsExpression } = require('../compat/host-settings-bridge.cjs');
-const { buildMascotStageBundleExpression, buildWePropsBundleExpression, buildWpGalleryBundleExpression } = require('../channels/builders-prism-dock.cjs');
-const DOCK_RPC_DLC_CACHE = new WeakMap();
-const DOCK_RPC_WE_BRIDGE_CACHE = new WeakMap();
 
 const CHANNEL_MODULE_OVERRIDES = Object.freeze({
-  homeStudio: 'appearance', periodicPicker: 'appearance', customAssets: 'appearance', visualAccents: 'appearance',
+  homeStudio: 'appearance', customAssets: 'appearance', visualAccents: 'appearance',
   settings: 'system', hostI18n: 'system', swarmI18n: 'system', prismDock: 'system',
-  wallpaper: 'wallpaper',
-  mascot: 'mascot', mascotBond: 'mascot',
-  thought: 'ai', suggester: 'ai', promptEnhancer: 'ai',
 });
 const CHANNEL_IDS_BY_MODULE = Object.freeze(
   Object.fromEntries(
-    ['appearance', 'workspace', 'system', 'wallpaper', 'mascot', 'ai'].map((modId) => [
+    ['appearance', 'workspace', 'system'].map((modId) => [
       modId,
       Object.freeze(CHANNEL_STATIC_SPECS.filter((s) => (CHANNEL_MODULE_OVERRIDES[s.id] || 'workspace') === modId).map((s) => s.id)),
     ])
   )
 );
 const MODULE_OVERHEAD_DEFINITIONS = Object.freeze([
-  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.appearance, hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
+  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.appearance, hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home']) }),
   Object.freeze({ id: 'workspace', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.workspace, hostDependencies: Object.freeze(['.agy-shell', '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]']) }),
   Object.freeze({ id: 'system', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.system, hostDependencies: Object.freeze(['[role="dialog"]', 'config.json', 'backups/snapshots/']) }),
-  Object.freeze({ id: 'wallpaper', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.wallpaper, hostDependencies: Object.freeze(['__agPrismWallpaperCall', 'obsidian-prism-wallpaper.json', 'wallpapers/']) }),
-  Object.freeze({ id: 'mascot', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.mascot, hostDependencies: Object.freeze(['[data-testid="agent-input-box"]', 'dual-mascot-rig']) }),
-  Object.freeze({ id: 'ai', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.ai, hostDependencies: Object.freeze(['__agPrismThoughtCall', '__agPrismSuggestCall', 'llm-profiles.json']) }),
 ]);
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -55,13 +43,10 @@ function resolveConfigDir(ctx, baseDir) {
   return typeof ctx.configDir === 'string' && ctx.configDir.trim() ? path.resolve(ctx.configDir.trim()) : baseDir;
 }
 
-export function refreshLlmCacheFromLegacy(rpc, thoughtMode, proxyInput = null, thoughtConfigFile = '') {
+export function refreshLlmCacheFromLegacy(_rpc, _thoughtMode, proxyInput = null, thoughtConfigFile = '') {
   if (proxyInput && (proxyInput.proxyMode !== undefined || proxyInput.customProxyUrl !== undefined)) {
     try { saveNetworkProxySync({ ...(proxyInput.proxyMode !== undefined && { proxyMode: proxyInput.proxyMode }), ...(proxyInput.customProxyUrl !== undefined && { customProxyUrl: proxyInput.customProxyUrl }) }, { thoughtConfigFile }); } catch {}
   }
-  if (!rpc?.channelOrchestrator?._rootDir) return;
-  const ctx = { rpc };
-  try { refreshLegacyLlmState(ctx, resolveBaseDir(ctx), thoughtMode); } catch {}
 }
 
 export const REFRESH_DOCK_AI = "if (window.__agPrismDock?.getState?.()?.activeTab === 'ai') window.__agPrismDock.sync();";
@@ -118,58 +103,19 @@ async function triggerBroadcastRefresh(ctx) {
   if (typeof ctx.rpc?.channelOrchestrator?.broadcastConfigRefresh === 'function') { await ctx.rpc.channelOrchestrator.broadcastConfigRefresh(); return true; }
   return false;
 }
-function getDlcService(ctx, baseDir) {
-  if (ctx.dlcManagerService) return ctx.dlcManagerService;
-  const dlcOpts = resolveDlcContextOptions(ctx, baseDir);
-  if (ctx.rpc && typeof ctx.rpc === 'object' && !ctx.dlcDir && !ctx.dlcOpts) {
-    const key = `${baseDir}|${dlcOpts.baseDir}`;
-    const cached = DOCK_RPC_DLC_CACHE.get(ctx.rpc);
-    if (cached && cached.key === key) return cached.svc;
-    const svc = createDlcManagerService(dlcOpts);
-    DOCK_RPC_DLC_CACHE.set(ctx.rpc, { key, svc });
-    return svc;
-  }
-  return createDlcManagerService(dlcOpts);
+function getDlcService() {
+  return {
+    discoverDlcPacks: () => ({ ok: true, packs: [], installed: [] }),
+    getThemeManifest: () => ({ id: 'classic', name: 'Default', capabilities: {} }),
+    getInstallStatus: () => ({ ok: false, code: 'dlc_disabled' }),
+  };
 }
-function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
-  if (ctx.weBridgeService) return ctx.weBridgeService;
-  const dlcCtx = resolveDlcContextOptions(ctx, baseDir);
-  const dlcDir = dlcDirOverride || dlcCtx.dlcDir || path.join(dlcCtx.baseDir, 'dlc');
-  const opts = { baseDir: dlcCtx.baseDir, dlcDir, ...(isPlainObject(ctx.weBridgeOpts) ? ctx.weBridgeOpts : {}) };
-  if (ctx.rpc && typeof ctx.rpc === 'object' && !ctx.weBridgeOpts) {
-    const cacheKey = `${dlcCtx.baseDir}|${dlcDir}`;
-    const cached = DOCK_RPC_WE_BRIDGE_CACHE.get(ctx.rpc);
-    if (cached && cached.cacheKey === cacheKey) return cached.svc;
-    const svc = createWeBridgeService(opts);
-    DOCK_RPC_WE_BRIDGE_CACHE.set(ctx.rpc, { cacheKey, svc });
-    return svc;
-  }
-  return createWeBridgeService(opts);
-}
+function getWeBridgeService() { return null; }
 
-const DOCK_WE_SCENE_MUTATING = new Set(['we-scene-switch-mode', 'we-scene-apply-baked']);
+const DOCK_WE_SCENE_MUTATING = new Set();
 
-async function handleWeSceneAction(act, payload, ctx, _baseDir) {
-  const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
-    ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
-    : null;
-  if (!wpSvc || typeof wpSvc.handleAction !== 'function') {
-    return { ok: false, code: 'wallpaper_service_unavailable', error: 'Wallpaper service is unavailable' };
-  }
-  let broadcasted = false;
-  const res = await wpSvc.handleAction(act, payload, {
-    onConfigChanged: async (cfgSnap) => {
-      broadcasted = true;
-      await triggerBroadcastRefresh(ctx);
-      if (typeof ctx.onWallpaperConfigChanged === 'function') {
-        await Promise.resolve(ctx.onWallpaperConfigChanged(cfgSnap)).catch(() => {});
-      }
-    },
-  });
-  if (!broadcasted && res?.ok && (DOCK_WE_SCENE_MUTATING.has(act) || (act === 'we-scene-render' && res.applied === true))) {
-    await triggerBroadcastRefresh(ctx);
-  }
-  return res;
+async function handleWeSceneAction() {
+  return { ok: false, code: 'wallpaper_removed', error: 'Wallpaper module has been removed' };
 }
 
 async function evalInHostContext(ctx, expression, timeoutMs = 3500, awaitPromise = false) {
@@ -246,57 +192,14 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       const themeId = typeof rawTid === 'string' && rawTid.trim() ? rawTid.trim() : cfg.themeId || 'classic';
       return { ok: true, themeId, manifest: getDlcService(ctx, baseDir).getThemeManifest(themeId, ctx.dlcOpts || {}) };
     }
-    case 'dlc-install': {
-      // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest / trustedUiReleases / remoteCatalogVerified
-      const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
-      delete safeDlcOpts.packMeta; delete safeDlcOpts.manifest;
-      safeDlcOpts.remoteCatalogVerified = false; safeDlcOpts.trustedUiReleases = undefined;
-      const rawPackId = payload.packId ?? payload.id;
-      const packId = typeof rawPackId === 'string' ? rawPackId.trim() : rawPackId;
-      return await executeSceneDlcInstall({
-        ctx, baseDir, configDir, packId, payload, safeDlcOpts, getDlcService, getWeBridgeService, readCurrentConfig, triggerBroadcastRefresh,
-      });
-    }
-    case 'dlc-install-status': {
-      const packId = payload.packId ?? payload.id ?? 'wallpaper-scene-engine';
-      return getDlcService(ctx, baseDir).getInstallStatus(packId, ctx.dlcOpts || {});
-    }
-    case 'dlc-import-zip': {
-      const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
-      delete safeDlcOpts.packMeta;
-      delete safeDlcOpts.manifest;
-      delete safeDlcOpts.remoteCatalogVerified;
-      delete safeDlcOpts.trustedUiReleases;
-      const importRes = getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
-        ...safeDlcOpts,
-        remoteCatalogVerified: false,
-        trustedUiReleases: undefined,
-        ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
-      });
-      if (importRes?.ok) {
-        clearStaleDlcLifecycleMemory(baseDir, importRes.id, readCurrentConfig(ctx, baseDir), { configDir });
-        await triggerBroadcastRefresh(ctx);
-      }
-      return importRes;
-    }
-    case 'dlc-uninstall': {
-      const packId = typeof (payload.packId ?? payload.id) === 'string' ? String(payload.packId ?? payload.id).trim() : '';
-      return await executeSceneDlcUninstall({ ctx, baseDir, configDir, packId, payload, getDlcService, getWeBridgeService, triggerBroadcastRefresh });
-    }
-    case 'we-scene-env':
-    case 'we-scene-props-get':
-    case 'we-scene-props-set':
-    case 'we-scene-props-sync-we':
-    case 'we-scene-props-reset':
-    case 'we-scene-render':
-    case 'we-scene-render-status':
-    case 'we-scene-apply-baked':
-    case 'we-scene-switch-mode':
-    case 'we-scene-viewport':
-    case 'we-scene-pause':
-    case 'we-scene-throttle':
-    case 'we-scene-close':
-      return await handleWeSceneAction(act, payload, ctx, baseDir);
+    case 'dlc-install':
+    case 'dlc-install-status':
+    case 'dlc-import-zip':
+    case 'dlc-uninstall':
+    case 'mascot-stage-open':
+    case 'we-scene-props-open':
+    case 'wp-gallery-open':
+      return { ok: false, code: 'feature_removed', error: 'Feature removed in standalone Better Antigravity' };
     case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
     case 'host-bridge-probe': {
       const probe = await evalInHostContext(ctx, buildLiveBridgeProbeExpression(), 3500);
@@ -330,49 +233,14 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       const status = String((isPlainObject(res) && (res.status || res.reason)) || 'appearance_nav_missing');
       return { ok: false, navigated: false, openedSettings: Boolean(res?.openedSettings), fallbackToNative: true, status, reason };
     }
-    case 'mascot-stage-open': {
-      const expr = buildMascotStageBundleExpression({ rootDir: baseDir });
-      if (!expr) return { ok: false, fallbackToNative: true, reason: 'stage_bundle_missing' };
-      const res = await evalInHostContext(ctx, expr, 6000);
-      if (isPlainObject(res)) {
-        if (res.ok && res.hasStageEngine !== false) {
-          return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasStageEngine: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
-        }
-        return { ok: false, fallbackToNative: true, reason: String(res.reason || res.error || 'stage_inject_failed') };
-      }
-      return { ok: false, fallbackToNative: true, reason: 'stage_eval_empty' };
-    }
-    case 'we-scene-props-open': {
-      const expr = buildWePropsBundleExpression({ rootDir: baseDir });
-      if (!expr) return { ok: false, reason: 'we_props_bundle_missing' };
-      const res = await evalInHostContext(ctx, expr, 6000);
-      if (isPlainObject(res)) {
-        if (res.ok && res.hasWeProps !== false) {
-          return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasWeProps: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
-        }
-        return { ok: false, reason: String(res.reason || res.error || 'we_props_inject_failed') };
-      }
-      return { ok: false, reason: 'we_props_eval_empty' };
-    }
-    case 'wp-gallery-open': {
-      const expr = buildWpGalleryBundleExpression({ rootDir: baseDir });
-      if (!expr) return { ok: false, reason: 'wp_gallery_bundle_missing' };
-      const res = await evalInHostContext(ctx, expr, 6000);
-      if (isPlainObject(res)) {
-        if (res.ok && res.hasWpGallery !== false) {
-          return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasWpGallery: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
-        }
-        return { ok: false, reason: String(res.reason || res.error || 'wp_gallery_inject_failed') };
-      }
-      return { ok: false, reason: 'wp_gallery_eval_empty' };
-    }
     case 'custom-css-open':
     case 'custom-css-create-template':
+    case 'custom-css-apply-preset':
     case 'custom-css-status':
     case 'custom-css-reload': {
       const rpcArg = ctx.rpc || { channelOrchestrator: ctx.channelOrchestrator, rootDir: baseDir, getRootDir: () => baseDir };
       const depsArg = { pluginRoot: baseDir, rootDir: baseDir, openExternalFile: ctx.openExternalFile };
-      return await handleCustomCssSettingAction(rpcArg, act, depsArg);
+      return await handleCustomCssSettingAction(rpcArg, act, depsArg, payload);
     }
     case 'module-overhead': return buildModuleOverheadReport(readCurrentConfig(ctx, baseDir));
     default: return { ok: false, error: 'Unknown Prism Dock action' };

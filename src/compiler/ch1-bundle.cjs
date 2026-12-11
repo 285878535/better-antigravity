@@ -141,15 +141,6 @@ function createCh1Compiler({
 
     for (const pm of partMeta) {
       let raw = fs.readFileSync(pm.fullPath, 'utf8').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
-      if (pm.partName === 'src/runtime/ripple-worker.js') {
-        raw = raw.replace(/const RENDER_WORKER_SRC\s*=\s*(\[[\s\S]*?\]\.join\(''\));/, (m, expr) => {
-          try {
-            const val = vm.runInNewContext(expr, {}, { timeout: 500 });
-            if (typeof val === 'string' && !val.includes(SEP)) return `const RENDER_WORKER_SRC = ${JSON.stringify(val)};`;
-          } catch {}
-          return m;
-        });
-      }
       const allowMemberProps = !CH1_NO_MEMBER_PROP_POOL_PARTS.has(pm.partName);
       const units = preprocessPartToUnits(pm.partName, raw, rootDir).map((u) => {
         const uSig = `${pm.sig}:${u.key}:${allowMemberProps ? 1 : 0}`;

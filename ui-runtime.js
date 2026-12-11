@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.0.13';
+const VERSION = '1.0.14';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const isFn = (v) => typeof v === 'function', isS = (v) => typeof v === 'string', isO = (v) => !!(v && typeof v === 'object');
@@ -88,13 +88,15 @@ const out = { ...(rawCfg || {}) };
 if (out.palette === 'claude') out.palette = 'warm';
 out.performanceMode = normPerfMode(out.performanceMode);
 out.homeLayout = out.homeMode = pickOf(out.homeLayout ?? out.homeMode, 'classic|off', 'studio');
-out.ambientIntensity = String(out.ambientIntensity ?? '100');
-for (const s of spB('palette:host|warm|harness:obsidian;themeOverride:dark|light:auto;motionLevel:off|subtle|standard:ultra;targetFps:60|120|native:180;telemetryModule:on|off:auto;effortSliderModule:on|off:auto;hostLocalization:on|off:auto;thoughtTranslate:machine|ai:off;accentTone:cobalt|iris|amber|mono:follow;cornerStyle:sharp|soft:balanced;surfaceHierarchy:codex|native:codex;borderContrast:crisp|subtle:crisp;inlineCodeStyle:neutral|ice|mint|native:neutral;chatFont:system-sans|noto-sans|inter|harmony|custom:default;chatFontSize:sm|md|lg|xl:default;chatLineHeight:compact|normal|relaxed:default;sidebarFont:follow-chat|system-sans|noto-sans|inter|harmony:default;sidebarFontSize:xs|sm|md|lg:default;uiFontSize:12px|14px|16px:default;codeFont:jetbrains|cascadia|sfmono|custom:default;codeFontSize:xs|sm|md|lg:default;ambientIntensity:0|35|70:100;darkAura:balanced|vivid:subtle', ';')) { const [k, v, d] = spB(s, ':'); out[k] = pickOf(out[k], v, d); }
+for (const s of spB('palette:obsidian|warm|host:harness;themeOverride:dark|light:auto;motionLevel:off|subtle|standard|ultra:standard;targetFps:60|120|native:180;telemetryModule:on|off:auto;effortSliderModule:on|off:auto;hostLocalization:on|off:auto;accentTone:cobalt|iris|amber|mono:follow;cornerStyle:sharp|soft:balanced;surfaceHierarchy:codex|native:codex;borderContrast:crisp|subtle:crisp;inlineCodeStyle:neutral|ice|mint|native:neutral;chatFont:system-sans|noto-sans|inter|harmony|custom:default;chatFontSize:sm|md|lg|xl:default;chatLineHeight:compact|normal|relaxed:default;sidebarFont:follow-chat|system-sans|noto-sans|inter|harmony:default;sidebarFontSize:xs|sm|md|lg:default;uiFontSize:12px|14px|16px:default;codeFont:jetbrains|cascadia|sfmono|custom:default;codeFontSize:xs|sm|md|lg:default', ';')) { const [k, v, d] = spB(s, ':'); out[k] = pickOf(out[k], v, d); }
 for (const [bKey, sKey, isB] of ALIAS_PAIRS) if (isB) { const v = out[bKey] !== undefined ? out[bKey] : out[sKey], on = v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
-if (out.homeGlow === undefined && out.homeRipple === false) out.homeGlow = false;
 out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyle) === 'host' ? 'host' : 'studio';
-out.mascot = out.mascot === 'off' || out.mascot === false ? 'off' : /^(minis|quad(-minis)?|r:[ckdw0-4,+m]+)$/.test(out.mascot) ? out.mascot : 'crab';
-out.convRipple = normConvRipple(out.convRipple);
+out.mascot = 'off';
+out.homeRipple = false;
+out.homeGlow = false;
+out.convRipple = 'off';
+out.periodicModelPicker = 'off';
+out.thoughtTranslate = 'off';
 for (const k of BF_KEYS) out[k] = out[k] === true || out[k] === 'on';
 for (const k of [...ONOFF_STR_KEYS.slice(4), 'codeWrap', 'fileClickMiniIde']) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
 for (const k of BT_KEYS) out[k] = out[k] !== false && out[k] !== 'off';
@@ -112,7 +114,6 @@ return out;
 const expAlias = (rawPatch) => {
 const patch = { ...(rawPatch || {}) };
 if (patch.palette === 'claude') patch.palette = 'warm';
-if (patch.mascot === 'dual') patch.mascot = 'crab';
 if ('performanceMode' in patch) patch.performanceMode = normPerfMode(patch.performanceMode);
 for (const [a, b, isB] of ALIAS_PAIRS) {
   if (!isB) { if (a in patch) patch[b] = patch[a]; else if (b in patch) patch[a] = patch[b]; }
@@ -247,9 +248,9 @@ return low.startsWith('zh') ? (/tw|hk|mo|hant/.test(low) ? 'zh-TW' : 'zh-CN') : 
 const uiText = (lang = getLang()) => getLocalesMod()?.getUiStrings?.(lang) || {};
 const isZh = () => { const l = getLang(); return l === 'zh-CN' || l === 'zh-TW'; };
 
-const getEffPal = () => pickOf(cfg.palette === 'claude' ? 'warm' : cfg.palette, 'obsidian|warm|host|harness', 'obsidian');
-const getLightPreset = () => (cfg.lightPreset === 'alabaster' ? 'alabaster' : 'crystal');
-const getBaseMotLvl = () => pickOf(cfg.motionLevel, 'off|subtle|standard|ultra', 'ultra');
+const getEffPal = () => pickOf(cfg.palette, 'obsidian|warm|host', 'harness');
+const getLightPreset = () => 'crystal';
+const getBaseMotLvl = () => pickOf(cfg.motionLevel, 'off|subtle|standard|ultra', 'standard');
 const getMotLvl = () => (isBatterySavingActive() ? 'off' : getBaseMotLvl());
 const curPm = () => normPerfMode(cfg.performanceMode);
 const effPm = () => (isBatterySavingActive() ? 'performance' : curPm());
@@ -270,7 +271,7 @@ const acc = getAccentTone(), pal = getEffPal();
 return acc !== 'follow' ? acc : pal === 'warm' || (pal === 'obsidian' && !isDarkTheme() && getLightPreset() === 'alabaster') ? 'warm' : 'default';
 };
 
-const isMascotEnabled = () => cfg.features?.mascot !== false && cfg.mascot !== 'off' && cfg.mascot !== false, isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
+const isMascotEnabled = () => false, isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
 
 let _rmFn = null;
 let _rmMql = null;
@@ -1282,28 +1283,12 @@ const isHostSettingsDialog = (dlg) => {
   for (const h2 of qa(dlg, 'h2')) { if (SETTINGS_DLG_TITLES.has(String(h2[K_TC] || '').trim())) return true; }
   return false;
 };
-const hasSettingsDialogOpen = () => {
-  if (byId(SETTINGS_SEC_ID) || byId('ag-ba-settings-modal')) return true;
-  for (const dlg of qaD(S_DLG)) if (isHostSettingsDialog(dlg)) return true;
-  return false;
-};
-const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel', hasSettingsDialogOpen);
+const hasSettingsDialogOpen = () => false;
+const requestSettingsChannelIfDialogOpen = () => {};
   function ensureSettingsSection() {
-    const spm = gMod('__agPrismSettingsPanel'), loc = getLocalesMod();
-    if (!spm || !isFn(spm.mountOrSyncSettingsSection) || !(loc && (loc.__isFullLocales || loc.UI_TABLE))) return requestSettingsChannelIfDialogOpen();
-    const ext = gMod('__agPrismSettingsExtBeta4');
-    if (!ext || !isFn(ext.resolveSettingRowActiveValue) || !isFn(ext.isSettingButtonMatch)) requestSettingsChannelIfDialogOpen();
-    const mountTarget = byId('ag-ba-settings-modal-body');
-    spm.mountOrSyncSettingsSection({
-      version: VERSION, getLang, uiText, isZh, i18nCore,
-      formatSettingsSummary: (lang, ui) => ext?.formatSettingsSummary?.(getEffPal(), getLightPreset(), getMotLvl(), ui) || '',
-      resolveSettingRowActiveValue: isFn(ext?.resolveSettingRowActiveValue) ? (key, lang) => ext.resolveSettingRowActiveValue(key, lang, cfg, normCfg) : (key, lang) => (key === 'language' ? lang : normCfg(cfg)?.[key]),
-      isSettingButtonMatch: isFn(ext?.isSettingButtonMatch) ? (key, btnValJson, curVal) => ext.isSettingButtonMatch(key, btnValJson, curVal) : undefined,
-      saveSetting, saveSettingsBatch, getConfig: () => ({ ...cfg }), getThoughtTranslateMode, handledGroupClicks, runSettingsGroupGlide, runGuardedMut,
-      mountTarget: mountTarget || null, lazyFold: mountTarget ? false : undefined,
-    });
+    byId(SETTINGS_SEC_ID)?.remove?.();
   }
-  W.__agSyncStandaloneSettings = () => { if (destroyed) return; dirtyFlags.g = true; ensureSettingsSection(); scheduleSync(); };
+  W.__agSyncStandaloneSettings = () => { byId(SETTINGS_SEC_ID)?.remove?.(); };
 
 
 

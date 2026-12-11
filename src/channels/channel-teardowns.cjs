@@ -5,16 +5,8 @@ const {
   SIDE_PANEL_VTABS_REMOVE_EXPRESSION,
   CUSTOM_ASSETS_REMOVE_EXPRESSION,
 } = require('./builders-ch18-ch19.cjs');
-const {
-  PROMPT_ENHANCER_REMOVE_EXPRESSION: RAW_PROMPT_ENHANCER_REMOVE_EXPRESSION,
-  CONTEXT_GUARD_REMOVE_EXPRESSION,
-} = require('./builders-ch23-ch24.cjs');
+const { CONTEXT_GUARD_REMOVE_EXPRESSION } = require('./builders-ch23-ch24.cjs');
 const { COMPOSER_DRAFTS_REMOVE_EXPRESSION } = require('./builders-ch25.cjs');
-const PROMPT_ENHANCER_REMOVE_EXPRESSION = RAW_PROMPT_ENHANCER_REMOVE_EXPRESSION.replace(
-  "document.querySelectorAll?.('[data-testid^=\"prism-prompt-enhancer-\"],[data-ag-prism-pe-owned=\"1\"]')?.forEach?.((n) => n.remove?.());",
-  "document.querySelectorAll?.('[data-ag-prism-pe-owned=\"1\"],[data-testid^=\"prism-prompt-enhancer-\"]')?.forEach?.((n) => { if (n?.getAttribute?.('data-ag-prism-pe-owned') === '1' || String(n?.getAttribute?.('data-testid') || '').startsWith('prism-prompt-enhancer-')) n.remove?.(); });"
-);
-const { MASCOT_BOND_REMOVE_EXPRESSION } = require('./builders-mascot-bond.cjs');
 
 const OMNI_REMOVE_EXPRESSION = `(() => {
   try { window.__agPrismOmni?.destroy?.(); } catch {}
@@ -696,14 +688,8 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   sidebar: SIDEBAR_REMOVE_EXPRESSION,
   hostI18n: HOST_I18N_REMOVE_EXPRESSION,
   swarmI18n: SWARM_I18N_REMOVE_EXPRESSION,
-  thought: THOUGHT_REMOVE_EXPRESSION,
   inlineDiff: INLINE_DIFF_REMOVE_EXPRESSION,
-  wallpaper: WALLPAPER_REMOVE_EXPRESSION,
-  periodicPicker: PERIODIC_PICKER_REMOVE_EXPRESSION,
   settings: SETTINGS_REMOVE_EXPRESSION,
-  mascot: MASCOT_REMOVE_EXPRESSION,
-  mascotBond: MASCOT_BOND_REMOVE_EXPRESSION,
-  suggester: SUGGESTER_REMOVE_EXPRESSION,
   homeStudio: HOME_STUDIO_REMOVE_EXPRESSION,
   telemetry: TELEMETRY_REMOVE_EXPRESSION,
   effortSlider: EFFORT_SLIDER_REMOVE_EXPRESSION,
@@ -714,7 +700,6 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   customAssets: CUSTOM_ASSETS_REMOVE_EXPRESSION,
   prismDock: PRISM_DOCK_REMOVE_EXPRESSION,
   visualAccents: VISUAL_ACCENTS_REMOVE_EXPRESSION,
-  promptEnhancer: PROMPT_ENHANCER_REMOVE_EXPRESSION,
   contextGuard: CONTEXT_GUARD_REMOVE_EXPRESSION,
   composerDrafts: COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   hostPerf: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
@@ -727,14 +712,8 @@ module.exports = {
   ISOLATED_HOST_I18N_PAUSE_EXPRESSION,
   ISOLATED_HOST_I18N_RESUME_EXPRESSION,
   SWARM_I18N_REMOVE_EXPRESSION,
-  THOUGHT_REMOVE_EXPRESSION,
   INLINE_DIFF_REMOVE_EXPRESSION,
-  WALLPAPER_REMOVE_EXPRESSION,
-  PERIODIC_PICKER_REMOVE_EXPRESSION,
   SETTINGS_REMOVE_EXPRESSION,
-  MASCOT_REMOVE_EXPRESSION,
-  MASCOT_BOND_REMOVE_EXPRESSION,
-  SUGGESTER_REMOVE_EXPRESSION,
   HOME_STUDIO_REMOVE_EXPRESSION,
   TELEMETRY_REMOVE_EXPRESSION,
   EFFORT_SLIDER_REMOVE_EXPRESSION,
@@ -745,7 +724,6 @@ module.exports = {
   CUSTOM_ASSETS_REMOVE_EXPRESSION,
   PRISM_DOCK_REMOVE_EXPRESSION,
   VISUAL_ACCENTS_REMOVE_EXPRESSION,
-  PROMPT_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_GUARD_REMOVE_EXPRESSION,
   COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   HOST_PERF_REMOVE_EXPRESSION: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,

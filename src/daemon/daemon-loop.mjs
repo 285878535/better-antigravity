@@ -5,13 +5,11 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import * as conversationArchive from '../../sidecars/daemon/conversation-archive.mjs';
 import { invalidateAllProxyFetchCaches } from '../../sidecars/daemon/proxy-fetch.mjs';
-import { refreshLegacyLlmState } from './prism-dock-actions.mjs';
 import { NETWORK_PROXY_FILENAME } from './network-proxy-store.mjs';
 import { DEFAULT_ROOT_DIR, resolvePortFileCandidates, discoverActivePort, isPluginEnabledInHostConfig } from './constants.mjs';
 import { HOST_FSM_STATES, ENTRY_FSM_STATES, transitionEntryState } from './session-fsm.mjs';
 import { evalFireAndForgetSafe } from './channel-sync-engine.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
-import { cleanupAllSceneWindows } from './wallpaper-scene-ledger.mjs';
 import { DEFAULT_COMPILE_CACHE_CLEANUP_DELAY_MS, resolveDefaultCompileCacheDir, scheduleCompileCacheMaintenance } from './compile-cache-guard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -237,17 +235,6 @@ export class DaemonLoop {
     const ch = this.channelOrchestrator;
     try {
       invalidateAllProxyFetchCaches();
-      ch.services?.reloadLlmConfig?.();
-      ch.services?._lazyThoughtService?.invalidateProxyCache?.();
-      ch.services?._suggesterTranslator?.invalidateProxyCache?.();
-    } catch {}
-    try {
-      const c = this._getCdp?.()?.readConfig?.() || {};
-      refreshLegacyLlmState(
-        { channelServices: ch.services, legacyConfigDir: this._legacyConfigDir || undefined },
-        path.dirname(ch.resolveWatchedConfigPath()),
-        c?.features?.ai === false ? 'off' : c?.thoughtTranslate,
-      );
     } catch {}
   }
 
@@ -489,16 +476,6 @@ export class DaemonLoop {
     }
     this._rebuildBundle();
     const bootCfg = this._getCdp?.()?.readConfig?.() || {};
-    this._lastWallpaperFeatureEnabled = bootCfg?.features?.wallpaper !== false;
-    if (!this._lastWallpaperFeatureEnabled) {
-      if (ch?.services) ch.services._wallpaperStopped = true;
-    } else {
-      if (ch?.services) ch.services._wallpaperStopped = false;
-      void ch.services?.startWallpaperStudioServer?.()?.catch?.(() => {});
-    }
-    void cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' })
-      .then((res) => { if (res?.weExe && !this._lastKnownWeExe) this._lastKnownWeExe = res.weExe; })
-      .catch(() => {});
     const configPath = ch.resolveWatchedConfigPath();
     ch.syncConfigFingerprintFromDisk(configPath);
 
@@ -507,7 +484,7 @@ export class DaemonLoop {
       const devWatch = process.env.AG_PRISM_DEV_WATCH === '1';
       const watchTargetDir = resolveSafeWatchDir(devWatch ? rootDir : path.dirname(configPath));
       const configBaseName = path.basename(configPath);
-      const aiWatchFiles = new Set(['llm-profiles.json', 'obsidian-prism-thought.json', NETWORK_PROXY_FILENAME]);
+      const aiWatchFiles = new Set([NETWORK_PROXY_FILENAME]);
       const scheduleAiReload = () => {
         if (!this.running) return;
         this._clearTimer('_aiReloadTimer');
@@ -664,9 +641,5 @@ export class DaemonLoop {
       } catch {}
     }
     if (services) services._lazyWallpaperService = null;
-    await wpSvc?.dispose?.().catch?.(() => {});
-    await services?.stopWallpaperStudioServer?.();
-    const cleanRes = await cleanupAllSceneWindows({ weExe }).catch(() => null);
-    if (cleanRes?.weExe && !this._lastKnownWeExe) this._lastKnownWeExe = cleanRes.weExe;
   }
 }

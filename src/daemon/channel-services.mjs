@@ -5,9 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { OmniServer } from '../../vendor/omni-viewer/omni-server.mjs';
 import { PKG_VERSION, SIDEBAR_BINDING } from './constants.mjs';
-import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 import registry from '../channels/registry.cjs';
-import { refreshLegacyLlmState } from './prism-dock-actions.mjs';
 
 async function disposeService(service) {
   const dispose = service?.dispose || service?.close || service?.stop;
@@ -89,14 +87,7 @@ export class ChannelServiceManager {
   markStarted() {
     this._disposing = false;
     this._sidebarStopped = false;
-    this._thoughtStopped = false;
-    this._wallpaperStopped = false;
-    this._suggesterStopped = false;
-    this._promptEnhancerStopped = false;
     this._composerDraftsStopped = false;
-    if (this._rootDir) {
-      try { refreshLegacyLlmState({ channelServices: this }, this._rootDir); } catch {}
-    }
   }
 
   markStopping() {
@@ -196,38 +187,10 @@ export class ChannelServiceManager {
   }
 
   syncOptionalServices(cfg) {
-    const aiEnabled = registry.shouldEnableSuggester(cfg);
-    this._thoughtStopped = !aiEnabled || cfg.thoughtTranslate === 'off' || cfg.thoughtTranslate === false;
-    this._suggesterStopped = !aiEnabled;
-    const peEnabled =
-      typeof registry.shouldEnablePromptEnhancer === 'function'
-        ? Boolean(registry.shouldEnablePromptEnhancer(cfg))
-        : Boolean(aiEnabled && (cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true));
-    this._promptEnhancerStopped = !peEnabled;
     this._composerDraftsStopped = !(cfg?.composerDrafts === 'on' || cfg?.composerDrafts === true);
-    this._sidebarStopped = cfg.sidebarStudio !== 'on';
-    const hiddenTabs = Array.isArray(cfg?.hiddenDockTabs)
-      ? cfg.hiddenDockTabs.map((s) => String(s || '').trim())
-      : String(cfg?.hiddenDockTabs || '').split(',').map((s) => s.trim());
-    const wallpaperDisabled = cfg?.features?.wallpaper === false || hiddenTabs.includes('wallpaper');
-    const wasWallpaperStopped = this._wallpaperStopped;
-    this._wallpaperStopped = wallpaperDisabled;
-    const shouldStartWallpaper =
-      !wallpaperDisabled &&
-      wasWallpaperStopped &&
-      !this._disposing &&
-      !this._wallpaperDlcPauseOwner &&
-      Boolean(this.wallpaperStudioServer);
-    const oldTransport = !this._thoughtStopped ? this._suggesterTranslator : null;
-    if (oldTransport) this._suggesterTranslator = null;
+    this._sidebarStopped = cfg?.sidebarStudio !== 'on';
     return Promise.all([
-      oldTransport && disposeService(oldTransport),
-      this._thoughtStopped && this.stopThoughtService(),
-      this._suggesterStopped && this.stopSuggesterService(),
-      this._promptEnhancerStopped && this.stopPromptEnhancerService(),
       this._sidebarStopped && this.stopSidebarService(),
-      wallpaperDisabled && this.stopWallpaperService(),
-      shouldStartWallpaper && this.startWallpaperStudioServer(),
     ]);
   }
 

@@ -9,9 +9,8 @@ import { sanitizeLogLine } from '../../sidecars/daemon/redact.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { filterValidPreferencePatch, handleSnapshotAndResetAction, isObject, safeConfig } from './prism-dock-reset.mjs';
 import { readProxySnapshotSync, saveNetworkProxySync } from './network-proxy-store.mjs';
+import { detectLocalProxies, probeProxyConnectivity } from './network-proxy-probe.mjs';
 import { clearAiModuleApiKeys, disableModule, enableModule, getDlcLifecycleStatus, getModulesCatalog, readDockWidthPx, setModuleDlcEnabled, undoModuleDisable } from './module-lifecycle-service.mjs';
-import { createLlmProfilesService } from './llm-profiles-service.mjs';
-import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 import { dismissStorageGuardBanners } from './storage-guard-coordinator.mjs';
@@ -19,11 +18,8 @@ import { isAutomatedTestRuntime } from './pid-lock.mjs';
 import { purgeComposerDraftsFileSync } from './composer-drafts-store.mjs';
 
 const require = createRequire(import.meta.url);
-const { reconcileConfigAliases, syncMascotFeatureOnPatch } = require('../config/schema.cjs');
-const LLM_CACHE = new Map();
-const WP_LIFECYCLE_GEN = new Map();
-const WP_LIFECYCLE_CHAIN = new Map();
-const DOCK_TAB_ORDER = ['wallpaper', 'mascot', 'ai'];
+const { reconcileConfigAliases } = require('../config/schema.cjs');
+const DOCK_TAB_ORDER = [];
 const FAILURE_CODES = /^[a-z][a-z0-9_-]{0,63}$/i;
 
 const DLC_MANIFEST_MISMATCH_CODES = new Set([
@@ -304,56 +300,20 @@ function resolveLogger(ctx) {
   return null;
 }
 
-function getLlmService({ ctx, configDir }) {
-  if (ctx.llmProfilesService) return ctx.llmProfilesService;
+function getLlmService() {
+  return null;
+}
+
+export function refreshLegacyLlmState() {}
+
+function lifecycleOptions(env) {
+  const { ctx, configDir } = env;
   const legacyConfigDir = resolveLegacyConfigDir(ctx, configDir);
-  const cacheKey = JSON.stringify([configDir, legacyConfigDir]);
-  const services = resolveServices(ctx);
-  const logger = resolveLogger(ctx);
-  let entry = LLM_CACHE.get(cacheKey);
-  if (!entry) {
-    const servicesRef = { current: services };
-    const loggerRef = { current: logger };
-    const service = createLlmProfilesService({
-      configDir,
-      legacyConfigDir,
-      logger: (msg) => loggerRef.current?.(msg),
-      onLegacyConfigSynced: () => servicesRef.current?.reloadLlmConfig?.(),
-    });
-    entry = { service, servicesRef, loggerRef };
-    LLM_CACHE.set(cacheKey, entry);
-  } else {
-    if (services) entry.servicesRef.current = services;
-    if (logger) entry.loggerRef.current = logger;
-  }
-  return entry.service;
+  return { configDir, legacyConfigDir, installedDlcs: [] };
 }
 
-export function refreshLegacyLlmState(ctx, configDir, thoughtMode) {
-  getLlmService({ ctx, configDir }).loadStore(thoughtMode === 'ai' ? 'llm' : thoughtMode);
-}
-
-function lifecycleOptions(env, moduleId) {
-  const { ctx, baseDir, configDir, getDlcService } = env;
-  const service = getDlcService(ctx, baseDir);
-  const installedDlcs = service.discoverDlcPacks?.(ctx.dlcOpts || {})?.installed;
-  const legacyConfigDir = resolveLegacyConfigDir(ctx, configDir);
-  return {
-    ...(moduleId === 'wallpaper' ? resolveWallpaperLifecycleOptions(ctx, configDir) : { configDir }),
-    legacyConfigDir,
-    installedDlcs,
-  };
-}
-
-export function annotateDlcState(state, baseDir, cfg, configDir) {
-  if (state?.ok !== true || !Array.isArray(state.packs)) return state;
-  const modules = getModulesCatalog(baseDir, cfg, { configDir, installedDlcs: state.installed });
-  const byId = new Map(modules.flatMap(({ attachedDlcs }) => attachedDlcs.map((dlc) => [dlc.id, dlc])));
-  const annotate = (pack) => {
-    const dlc = byId.get(pack.id) || (pack.installed !== false ? getDlcLifecycleStatus(baseDir, pack, cfg, { configDir, installedDlcs: state.installed }) : null);
-    return dlc ? { ...pack, parentModule: dlc.parentModule, verified: dlc.verified, corrupted: dlc.corrupted, enabled: dlc.enabled, disabled: dlc.disabled, sleeping: dlc.sleeping } : pack;
-  };
-  return { ...state, packs: state.packs.map(annotate), installed: state.installed?.map(annotate) };
+export function annotateDlcState(state) {
+  return state;
 }
 
 async function moduleResult(env, result, moduleId, enabled) {
@@ -361,28 +321,6 @@ async function moduleResult(env, result, moduleId, enabled) {
   env.markConfig(result.config);
   if (!enabled) {
     purgeComposerDraftsIfDisabled(env.ctx, moduleId === 'composerDrafts' ? { ...prevCfg, composerDrafts: 'on' } : prevCfg, result.config);
-  }
-  if (moduleId === 'wallpaper') {
-    const key = env.baseDir || '';
-    const gen = (WP_LIFECYCLE_GEN.get(key) || 0) + 1;
-    WP_LIFECYCLE_GEN.set(key, gen);
-    const prev = WP_LIFECYCLE_CHAIN.get(key) || Promise.resolve();
-    const run = prev.catch(() => {}).then(async () => {
-      if (WP_LIFECYCLE_GEN.get(key) !== gen) return;
-      const services = resolveServices(env.ctx);
-      if (enabled) {
-        if (services) {
-          services._wallpaperStopped = false;
-          await services.startWallpaperStudioServer?.()?.catch?.(() => {});
-        }
-      } else {
-        await stopWallpaperRuntime(env.ctx, env.baseDir, env.getWeBridgeService);
-      }
-    }).finally(() => {
-      if (WP_LIFECYCLE_CHAIN.get(key) === run) WP_LIFECYCLE_CHAIN.delete(key);
-    });
-    WP_LIFECYCLE_CHAIN.set(key, run);
-    await run;
   }
   return { ...result, refreshed: await env.refresh() };
 }
@@ -692,6 +630,27 @@ export async function handleDockActions(action, payload, env) {
         hasProxyCredentials: writeRes.hasProxyCredentials,
       };
     }
+    case 'proxy-detect': {
+      return await detectLocalProxies();
+    }
+    case 'proxy-test': {
+      let targetUrl = typeof payload.customProxyUrl === 'string' && payload.customProxyUrl.trim()
+        ? payload.customProxyUrl.trim()
+        : '';
+      if (!targetUrl) {
+        const { storeOpts } = resolveProxyStoreOpts(env);
+        const snap = readProxySnapshotSync(storeOpts);
+        targetUrl = snap.customProxyUrl || '';
+      }
+      if (!targetUrl) {
+        const detected = await detectLocalProxies();
+        if (detected.best?.url) targetUrl = detected.best.url;
+      }
+      if (!targetUrl) {
+        return { ok: false, reachable: false, code: 'no_proxy_configured', error: 'No proxy URL configured or detected' };
+      }
+      return await probeProxyConnectivity(targetUrl);
+    }
     case 'archive-and-restart': {
       const reqPayload = {
         ...payload,
@@ -726,22 +685,9 @@ export async function handleDockActions(action, payload, env) {
       const { patch: validPatch, appliedKeys, rejectedKeys } = filterValidPreferencePatch(patchInput);
       if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
       const reconciledPatch = reconcileConfigAliases(validPatch);
-      const nextCfg = syncMascotFeatureOnPatch(prevCfg, reconciledPatch, { ...prevCfg, ...reconciledPatch });
+      const nextCfg = { ...prevCfg, ...reconciledPatch };
       try { writeConfig(env, nextCfg); } catch { return { ok: false, code: 'config_write_failed', config: safeConfig(env.readConfig()) }; }
       return await finalizeConfigPatchResult(env, prevCfg, nextCfg, patchInput, { appliedKeys, rejectedKeys });
-    }
-    case 'dlc-set-enabled': {
-      const id = payload.packId ?? payload.id;
-      const baseOpts = lifecycleOptions(env, id === 'wallpaper-scene-engine' ? 'wallpaper' : '');
-      const matched = baseOpts.installedDlcs?.find((item) => item?.id === id && item.installed !== false);
-      const options = matched?.parentModule === 'wallpaper' && id !== 'wallpaper-scene-engine'
-        ? lifecycleOptions(env, 'wallpaper')
-        : baseOpts;
-      const result = setModuleDlcEnabled(baseDir, id, payload.enabled, env.readConfig(), options);
-      if ((id === 'wallpaper-scene-engine' || result.kind === 'engine-dlc') && !payload.enabled) {
-        await ctx.rpc?.channelOrchestrator?.services?._lazyWallpaperService?.suspendSceneDlc?.();
-      }
-      return moduleResult(env, result, result.autoEnabledParent, true);
     }
     default: return undefined;
   }

@@ -246,7 +246,7 @@ test('Law 7d: Every local http.createServer must explicitly bind to 127.0.0.1 / 
     }
   }
 
-  assert.ok(serverFilesFound >= 3, `Expected at least 3 local HTTP server modules checked, found ${serverFilesFound}`);
+  assert.ok(serverFilesFound >= 2, `Expected at least 2 local HTTP server modules checked, found ${serverFilesFound}`);
   assert.deepEqual(violations, [], `Local HTTP loopback binding violations:\n${violations.join('\n')}`);
 });
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
+import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 
 const require = createRequire(import.meta.url);
 const {
@@ -359,12 +360,90 @@ export async function handleCustomCssStatus(rpc, deps = null) {
   };
 }
 
-export async function handleCustomCssSettingAction(rpc, action, deps = null) {
+export const CUSTOM_CSS_PRESETS = Object.freeze({
+  'warm-paper': [
+    '/* Better Antigravity Preset: Warm Paper (inspired by agy-powertools) */',
+    ':root, body {',
+    '  --background: #FAF7F2 !important;',
+    '  --foreground: #2A2520 !important;',
+    '  --card: #FFFFFF !important;',
+    '  --sidebar: #F2EDE4 !important;',
+    '  --secondary: #EFE8DC !important;',
+    '  --muted-foreground: #6E655A !important;',
+    '  --border: #E2D9CB !important;',
+    '  --primary: #D97757 !important;',
+    '}',
+    ':root.dark, body.dark, html[data-ag-cs-theme="dark"] {',
+    '  --background: #24221E !important;',
+    '  --foreground: #EFE9DF !important;',
+    '  --card: #2C2924 !important;',
+    '  --sidebar: #1B1916 !important;',
+    '  --secondary: #302C26 !important;',
+    '  --muted-foreground: #A69C8F !important;',
+    '  --border: #3C372F !important;',
+    '  --primary: #D98A63 !important;',
+    '}',
+    '',
+  ].join('\n'),
+  morandi: [
+    '/* Better Antigravity Preset: Morandi Mineral (inspired by agy-powertools) */',
+    ':root, body {',
+    '  --background: #EFF3F1 !important;',
+    '  --foreground: #222B2A !important;',
+    '  --card: #F8FAF9 !important;',
+    '  --sidebar: #E3E9E6 !important;',
+    '  --secondary: #DFE7E3 !important;',
+    '  --muted-foreground: #5C6B68 !important;',
+    '  --border: #CFDAD5 !important;',
+    '  --primary: #5A7D7C !important;',
+    '}',
+    ':root.dark, body.dark, html[data-ag-cs-theme="dark"] {',
+    '  --background: #181D20 !important;',
+    '  --foreground: #E3EAEB !important;',
+    '  --card: #20262A !important;',
+    '  --sidebar: #121619 !important;',
+    '  --secondary: #22292E !important;',
+    '  --muted-foreground: #8FA0A6 !important;',
+    '  --border: #2F393F !important;',
+    '  --primary: #7FA3A2 !important;',
+    '}',
+    '',
+  ].join('\n'),
+  clear: '/* Better Antigravity custom.css (cleared to default) */\n',
+});
+
+export async function handleCustomCssApplyPreset(rpc, presetId, deps = null) {
+  const id = String(presetId || '').trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(CUSTOM_CSS_PRESETS, id)) {
+    return { ok: false, code: 'invalid_css_preset', error: 'Unknown CSS theme preset' };
+  }
+  const pluginRoot = resolvePluginRootFromRpc(rpc, deps);
+  const filePath = resolveCustomCssPath(pluginRoot);
+  assertNotSymlinkSync(filePath, CUSTOM_CSS_FILENAME);
+  writeFileAtomicSync(filePath, CUSTOM_CSS_PRESETS[id], { mode: 0o600 });
+  const refreshFn = resolveChannelRefreshFn(rpc);
+  if (refreshFn) {
+    await refreshFn({ forceEval: true }).catch(() => null);
+  }
+  const meta = readCustomCssMetadata(pluginRoot);
+  return {
+    ok: true,
+    presetId: id,
+    filePath: meta.filePath || filePath,
+    bytes: meta.bytes || 0,
+    status: meta.status || 'ok',
+  };
+}
+
+export async function handleCustomCssSettingAction(rpc, action, deps = null, payload = null) {
   if (action === 'custom-css-open') {
     return handleCustomCssOpen(rpc, deps);
   }
   if (action === 'custom-css-create-template') {
     return handleCustomCssCreateTemplate(rpc, deps);
+  }
+  if (action === 'custom-css-apply-preset') {
+    return handleCustomCssApplyPreset(rpc, payload?.presetId, deps);
   }
   if (action === 'custom-css-status') {
     return handleCustomCssStatus(rpc, deps);

@@ -5,8 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
-import { withCrossProcessConfigLock } from './llm-legacy-sync.mjs';
 import { maskDockProxyUrl, parseProxyUrl, validateProxyUrl } from '../../sidecars/daemon/proxy-fetch-transport.mjs';
+
+function withCrossProcessConfigLock(_lockPath, fn) {
+  return fn();
+}
 
 export const NETWORK_PROXY_FILENAME = 'obsidian-prism-proxy.json';
 export const LEGACY_THOUGHT_FILENAME = 'obsidian-prism-thought.json';

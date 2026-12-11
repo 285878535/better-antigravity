@@ -29,7 +29,6 @@ const {
   hasLoneUtf16Surrogate,
 } = require('../compiler/js-serializer.cjs');
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
-const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const {
   minifySingleSource,
   scanModulePoolCandidates,
@@ -37,11 +36,6 @@ const {
 } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { tagChannelExpressionHash } = require('./channel-spec.cjs');
-
-const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
-const MASCOT_STAGE_BUNDLE_CACHE = new Map();
-const WE_PROPS_BUNDLE_CACHE = new Map();
-const WP_GALLERY_BUNDLE_CACHE = new Map();
 
 const DOCK_OUTER_BODY_MIN = (
   '(()=>{' +
@@ -55,111 +49,6 @@ if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventLis
   ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}?.message||${v}).slice(0,300),stack:String(${v}?.stack||'').slice(0,600)}`) +
   '})()'
 );
-
-function resolveBundleRootDir(baseDir, sentinelRel, strictRoot) {
-  let dir = typeof baseDir === 'string' && baseDir.trim() ? path.resolve(baseDir.trim()) : DEFAULT_ROOT_DIR;
-  let sentinel = path.join(dir, ...sentinelRel.split('/'));
-  if (!fs.existsSync(sentinel) && !strictRoot && dir !== DEFAULT_ROOT_DIR) {
-    dir = DEFAULT_ROOT_DIR;
-    sentinel = path.join(dir, ...sentinelRel.split('/'));
-  }
-  return fs.existsSync(sentinel) ? dir : '';
-}
-
-function buildAuxDockBundle(spec, opts = null) {
-  const o = opts && typeof opts === 'object' ? opts : {};
-  const baseDir = resolveBundleRootDir(o.rootDir, spec.sentinelRel, o.strictRoot);
-  if (!baseDir) return '';
-  const files = spec.files.map((f) => ({ ...f, fullPath: path.join(baseDir, ...f.rel.split('/')) }));
-  const sig = files.map((f) => (!f.optional || fs.existsSync(f.fullPath) ? getFileSig(f.fullPath) : '0')).join('|');
-  const cached = !o.noCache ? spec.cache.get(baseDir) : null;
-  if (cached && cached.sig === sig && cached.expr) return cached.expr;
-
-  const parts = [];
-  for (const f of files) {
-    if (f.optional && !fs.existsSync(f.fullPath)) continue;
-    const raw = fs.readFileSync(f.fullPath, 'utf8');
-    if (f.raw) parts.push(raw.trim());
-    else parts.push(minifySingleSource(f.glsl ? minifyEmbeddedGlslTemplates(raw) : raw, { allowMemberProps: false }));
-  }
-  const payload = parts.filter(Boolean).join(';\n');
-  if (!payload) return '';
-  const codeHash = computeHash(payload);
-  const hashJson = serializeJsonForEval(codeHash);
-  const expr = `(() => {
-  try {
-    const targetHash = ${hashJson};
-    const existing = (typeof window !== 'undefined' && window && window.${spec.globalKey}) || globalThis.${spec.globalKey};
-    const prevHash = (typeof window !== 'undefined' && window && window.${spec.hashKey}) || globalThis.${spec.hashKey};
-    if (existing && typeof existing.${spec.readyMethod} === 'function' && prevHash === targetHash) {
-      return { ok: true, injected: false, reused: true, ${spec.readyProp}: true, codeHash: targetHash };
-    }
-    ;${payload};
-    ${spec.postAlias ? `globalThis.${spec.globalKey} = globalThis.${spec.postAlias};if (typeof window !== 'undefined' && window) window.${spec.globalKey} = window.${spec.postAlias};` : ''}
-    globalThis.${spec.hashKey} = targetHash;
-    if (typeof window !== 'undefined' && window) window.${spec.hashKey} = targetHash;
-    const ready = Boolean(((typeof window !== 'undefined' && window && window.${spec.globalKey}) || globalThis.${spec.globalKey})?.${spec.readyMethod});
-    return { ok: ready, injected: true, reused: false, ${spec.readyProp}: ready, codeHash: targetHash };
-  } catch (err) {
-    return { ok: false, injected: false, ${spec.readyProp}: false, reason: '${spec.errReason}', error: String(err && err.message || err).slice(0, 240) };
-  }
-})()`;
-  spec.cache.set(baseDir, { sig, codeHash, expr });
-  return expr;
-}
-
-// 星辰像素酒馆按需舞台包独立编译（禁止合入 Ch20 buildPrismDockExpression，保持关闭态 0 B）
-function buildMascotStageBundleExpression(opts = null) {
-  return buildAuxDockBundle({
-    sentinelRel: 'vendor/clawd-mascot/octopath-stage-webgl.js',
-    cache: MASCOT_STAGE_BUNDLE_CACHE,
-    globalKey: '__agStarTavernStage',
-    hashKey: '__agStarTavernStageHash',
-    postAlias: '__agStarTavernStageWebGL',
-    readyMethod: 'createStage',
-    readyProp: 'hasStageEngine',
-    errReason: 'stage_bundle_error',
-    files: [
-      { rel: 'vendor/clawd-mascot/tavern-atlas-data.js', optional: true, raw: true },
-      { rel: 'vendor/clawd-mascot/octopath-stage-webgl.js', glsl: true },
-      { rel: 'vendor/prism-dock/dock-mascot-stage.js', optional: true },
-    ],
-  }, opts);
-}
-
-// Wallpaper Engine 场景属性编辑器与 DLC 横幅按需包（不合入 Ch20，未启用/未点击 Scene 时 0 B 占用）
-function buildWePropsBundleExpression(opts = null) {
-  return buildAuxDockBundle({
-    sentinelRel: 'vendor/prism-dock/dock-we-props.js',
-    cache: WE_PROPS_BUNDLE_CACHE,
-    globalKey: '__agPrismDockWeProps',
-    hashKey: '__agPrismDockWePropsHash',
-    readyMethod: 'mountSceneSlot',
-    readyProp: 'hasWeProps',
-    errReason: 'we_props_bundle_error',
-    files: [
-      { rel: 'vendor/prism-dock/dock-we-props-parser.js', optional: true },
-      { rel: 'vendor/prism-dock/dock-we-props.js' },
-    ],
-  }, opts);
-}
-
-// 壁纸工坊双区画廊与 DLC 引导按需包（不合入 Ch20，未打开壁纸画廊时 0 B 占用）
-function buildWpGalleryBundleExpression(opts = null) {
-  return buildAuxDockBundle({
-    sentinelRel: 'vendor/prism-dock/dock-wp-gallery.js',
-    cache: WP_GALLERY_BUNDLE_CACHE,
-    globalKey: '__agPrismDockWpGallery',
-    hashKey: '__agPrismDockWpGalleryHash',
-    readyMethod: 'renderGallery',
-    readyProp: 'hasWpGallery',
-    errReason: 'wp_gallery_bundle_error',
-    files: [
-      { rel: 'vendor/prism-dock/dock-wp-gallery-filter.js', optional: true },
-      { rel: 'vendor/prism-dock/dock-wp-gallery.js' },
-    ],
-  }, opts);
-}
 
 const PRISM_DOCK_CSS_FILES = Object.freeze([
   'vendor/prism-dock/dock-tokens.css',
@@ -176,12 +65,7 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'vendor/prism-dock/dock-store.js',
   'vendor/prism-dock/dock-ui-kit.js',
   'vendor/prism-dock/dock-tab-appearance.js',
-  'vendor/prism-dock/dock-tab-wallpaper-optics.js',
-  'vendor/prism-dock/dock-tab-wallpaper.js',
   'vendor/prism-dock/dock-tab-workspace.js',
-  'vendor/prism-dock/dock-tab-mascot.js',
-  'vendor/prism-dock/dock-tab-ai-profiles.js',
-  'vendor/prism-dock/dock-tab-ai.js',
   'vendor/prism-dock/dock-tab-system-modules.js',
   'vendor/prism-dock/dock-tab-system-about.js',
   'vendor/prism-dock/dock-tab-system.js',
@@ -751,20 +635,10 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     );
   }
 
-  const buildMascotStageBundle = (opts = null) =>
-    buildMascotStageBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
-  const buildWePropsBundle = (opts = null) =>
-    buildWePropsBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
-  const buildWpGalleryBundle = (opts = null) =>
-    buildWpGalleryBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
-
   return {
     shouldEnablePrismDock,
     readCompiledPrismDockAssets,
     buildPrismDockExpression,
-    buildMascotStageBundleExpression: buildMascotStageBundle,
-    buildWePropsBundleExpression: buildWePropsBundle,
-    buildWpGalleryBundleExpression: buildWpGalleryBundle,
   };
 }
 
@@ -772,7 +646,4 @@ module.exports = {
   PRISM_DOCK_CSS_FILES,
   PRISM_DOCK_JS_FILES,
   createPrismDockChannelBuilders,
-  buildMascotStageBundleExpression,
-  buildWePropsBundleExpression,
-  buildWpGalleryBundleExpression,
 };
