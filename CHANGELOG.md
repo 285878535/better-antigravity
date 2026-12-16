@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.15] - 2026-12-16
+
+### 🐛 Fixes / 缺陷修复
+1. **Weekly Quota Display on Antigravity v2.41+ / 修复 Antigravity v2.41+ 周额度不显示问题**：
+   - Added React Fiber discovery for `core.cloudCodeService.retrieveUserQuotaSummary` (with WeakRef caching and stale-instance recovery) in `vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs`, restoring live weekly quota retrieval when `activeLs.retrieveUserQuotaSummary` is absent and Redux `modelQuotaApi` is empty.
+   - Restores both the bottom composer bar weekly quota ticker (`周 XX%`) and the weekly quota row in the bottom context popover.
+
 ## [1.0.14] - 2026-12-11
 
 ### ✨ Improvements & Fixes / 体验优化与修复

@@ -2433,3 +2433,94 @@ test('PR #17 Home Studio Quotas: fallback resilience, telemetry-off veto, no dou
     else globalThis.localStorage = prevStorage;
   }
 });
+
+test('v2.41+ RetrieveUserQuotaSummary falls back to core.cloudCodeService when activeLs omits retrieveUserQuotaSummary', async () => {
+  const calls = [];
+  const ls = {
+    getUserStatus: async () => ({ userStatus: { email: 'user@example.com' } }),
+    getCascadeTrajectory: async () => ({}),
+  };
+  let activeCloudCode = {
+    retrieveUserQuotaSummary: async (forceRefresh) => {
+      calls.push(forceRefresh);
+      return {
+        response: {
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              description: 'Models within this group: Gemini 4 Neon',
+              buckets: [
+                {
+                  bucketId: 'gemini-weekly',
+                  displayName: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining: { case: 'remainingFraction', value: 0.87 },
+                  resetTime: { seconds: 1797988680n, nanos: 0 },
+                },
+                {
+                  bucketId: 'gemini-5h',
+                  displayName: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining: { case: 'remainingFraction', value: 0.95 },
+                  resetTime: { seconds: 1797401880n, nanos: 0 },
+                },
+              ],
+            },
+          ],
+        },
+      };
+    },
+  };
+  const fiberRoot = {
+    memoizedProps: { value: ls },
+    child: {
+      memoizedProps: {
+        get value() {
+          return { core: { cloudCodeService: activeCloudCode } };
+        },
+      },
+      child: null,
+      sibling: null,
+    },
+    sibling: null,
+  };
+  const rootEl = { __reactContainer$v241: fiberRoot };
+  const sandbox = vm.createContext({
+    document: { getElementById: (id) => (id === 'root' ? rootEl : null), body: rootEl, title: '' },
+    location: { href: 'http://127.0.0.1:57087/' },
+    Date,
+    Object,
+    Array,
+    Set,
+    WeakRef,
+    Number,
+    String,
+    Boolean,
+    Error,
+  });
+
+  const r1 = await vm.runInContext(buildRendererRpcExpression('RetrieveUserQuotaSummary', { forceRefresh: false }), sandbox);
+  assert.equal(r1.ok, true);
+  assert.deepEqual(calls, [false]);
+  const norm = normalizeRendererQuotaSummary(r1.data);
+  const buckets = norm.response.groups[0].buckets;
+  assert.equal(buckets.find((b) => b.window === 'weekly')?.remainingFraction, 0.87);
+  assert.equal(buckets.find((b) => b.window === '5h')?.remainingFraction, 0.95);
+
+  // Cached stale cloudCodeService throws -> clears cache, rescans Fiber tree & retries with forceRefresh=false
+  const staleSvc = activeCloudCode;
+  staleSvc.retrieveUserQuotaSummary = async (forceRefresh) => {
+    calls.push(forceRefresh);
+    throw new Error('stale_cloud_code');
+  };
+  activeCloudCode = {
+    retrieveUserQuotaSummary: async (forceRefresh) => {
+      calls.push(forceRefresh);
+      return { response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remaining: { case: 'remainingFraction', value: 0.82 } }] }] } };
+    },
+  };
+  const r2 = await vm.runInContext(buildRendererRpcExpression('RetrieveUserQuotaSummary', { forceRefresh: true }), sandbox);
+  assert.equal(r2.ok, true);
+  assert.deepEqual(calls, [false, true, false]);
+  assert.equal(normalizeRendererQuotaSummary(r2.data).response.groups[0].buckets[0].remainingFraction, 0.82);
+});

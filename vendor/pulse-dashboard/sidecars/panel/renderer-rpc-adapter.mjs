@@ -56,6 +56,7 @@ const RENDERER_RPC_DISPATCHER_FN = `async (params) => {
 const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null;
 const guidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isLs = (v) => Boolean(v && typeof v === 'object' && typeof v.getUserStatus === 'function' && typeof v.getCascadeTrajectory === 'function');
+const isCloudCodeSvc = (v) => Boolean(v && typeof v === 'object' && typeof v.retrieveUserQuotaSummary === 'function');
 const isAgentMgr = (v) => Boolean(v && typeof v === 'object' && typeof v.peek === 'function' && typeof v.getAgentStates === 'function');
 const readScopeHint = () => {
   try {
@@ -106,6 +107,38 @@ const clearCachedLs = () => clearCachedRef('__agPrismLsRef');
 const saveCachedLs = (v) => saveCachedRef('__agPrismLsRef', v);
 const saveCachedStore = (st) => saveCachedRef('__agPrismStoreRef', st);
 const saveCachedAgentMgr = (mgr) => saveCachedRef('__agPrismAgentMgrRef', mgr);
+const findCloudCodeSvc = (forceRescan = false) => {
+  if (!forceRescan) {
+    try {
+      const cached = readCachedRef('__agPrismCloudCodeSvcRef');
+      if (isCloudCodeSvc(cached)) return { svc: cached, cached: true };
+      if (g && g.__agPrismCloudCodeSvcRef) clearCachedRef('__agPrismCloudCodeSvcRef');
+      const miss = g && g.__agPrismCloudCodeSvcMiss;
+      if (miss && Date.now() - miss < (isRemoteWin ? 15000 : 5000)) return { svc: null, cached: false };
+    } catch {}
+  }
+  const root = document.getElementById('root') || document.body;
+  if (!root) return { svc: null, cached: false };
+  const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+  if (!fk || !root[fk]) return { svc: null, cached: false };
+  const q = [root[fk]];
+  let qi = 0;
+  const seen = new Set();
+  let visited = 0;
+  while (qi < q.length && visited < fiberMax) {
+    const f = q[qi++];
+    if (!f || seen.has(f)) continue;
+    seen.add(f);
+    visited += 1;
+    const v = f.memoizedProps && f.memoizedProps.value;
+    const cand = isCloudCodeSvc(v) ? v : v && typeof v === 'object' ? (isCloudCodeSvc(v.cloudCodeService) ? v.cloudCodeService : isCloudCodeSvc(v.core && v.core.cloudCodeService) ? v.core.cloudCodeService : null) : null;
+    if (cand) { saveCachedRef('__agPrismCloudCodeSvcRef', cand); clearCachedRef('__agPrismCloudCodeSvcMiss'); return { svc: cand, cached: false }; }
+    if (f.child) q.push(f.child);
+    if (f.sibling) q.push(f.sibling);
+  }
+  try { if (g) g.__agPrismCloudCodeSvcMiss = Date.now(); } catch {}
+  return { svc: null, cached: false };
+};
 let usedCache = false;
 const findLs = (forceRescan = false) => {
   if (!forceRescan) {
@@ -687,32 +720,45 @@ const execWithLs = async (activeLs, retry = false) => {
     if (typeof activeLs.retrieveUserQuotaSummary === 'function') {
       r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
     } else {
-      let st = readCachedRef('__agPrismStoreRef');
-      if (!st || typeof st.getState !== 'function') { findReduxSummaries(); st = readCachedRef('__agPrismStoreRef'); }
-      const mq = st && typeof st.getState === 'function' ? st.getState()?.modelQuotaApi?.queries : null;
-      const hit = mq && typeof mq === 'object'
-        ? (Array.isArray(mq.all?.data?.groups) && mq.all.data.groups.length ? mq.all.data : Object.values(mq).find((q) => Array.isArray(q?.data?.groups) && q.data.groups.length)?.data)
-        : null;
-      if (!hit) throw new Error('activeLs.retrieveUserQuotaSummary is not a function');
-      r = hit;
-      try {
-        const us = await activeLs.getUserStatus({});
-        const cfgs = us && us.userStatus && us.userStatus.cascadeModelConfigData && us.userStatus.cascadeModelConfigData.clientModelConfigs;
-        if (Array.isArray(cfgs)) {
-          live5h = {};
-          for (const c of cfgs) {
-            const qi = c && c.quotaInfo;
-            if (!qi || typeof qi.remainingFraction !== 'number') continue;
-            const hay = ((c.label || '') + ' ' + (c.modelId || '')).toLowerCase();
-            const fam = /claude|anthropic|gpt|openai|\\bo[134]\\b/.test(hay) ? '3p' : /gemini|google|orchestrator|neon|carbon|hydrogen|argon/.test(hay) ? 'gemini' : '';
-            if (!fam) continue;
-            const prev = live5h[fam];
-            if (!prev || qi.remainingFraction < prev.remainingFraction) {
-              live5h[fam] = { remainingFraction: qi.remainingFraction, resetTime: qi.resetTime };
+      const cc = findCloudCodeSvc(retry);
+      if (cc.svc) {
+        try {
+          r = await cc.svc.retrieveUserQuotaSummary(Boolean(!retry && params.forceRefresh));
+        } catch (ccErr) {
+          clearCachedRef('__agPrismCloudCodeSvcRef');
+          if (!cc.cached) throw ccErr;
+          const fresh = findCloudCodeSvc(true);
+          if (!fresh.svc || fresh.svc === cc.svc) throw ccErr;
+          r = await fresh.svc.retrieveUserQuotaSummary(false);
+        }
+      } else {
+        let st = readCachedRef('__agPrismStoreRef');
+        if (!st || typeof st.getState !== 'function') { findReduxSummaries(); st = readCachedRef('__agPrismStoreRef'); }
+        const mq = st && typeof st.getState === 'function' ? st.getState()?.modelQuotaApi?.queries : null;
+        const hit = mq && typeof mq === 'object'
+          ? (Array.isArray(mq.all?.data?.groups) && mq.all.data.groups.length ? mq.all.data : Object.values(mq).find((q) => Array.isArray(q?.data?.groups) && q.data.groups.length)?.data)
+          : null;
+        if (!hit) throw new Error('activeLs.retrieveUserQuotaSummary is not a function');
+        r = hit;
+        try {
+          const us = await activeLs.getUserStatus({});
+          const cfgs = us && us.userStatus && us.userStatus.cascadeModelConfigData && us.userStatus.cascadeModelConfigData.clientModelConfigs;
+          if (Array.isArray(cfgs)) {
+            live5h = {};
+            for (const c of cfgs) {
+              const qi = c && c.quotaInfo;
+              if (!qi || typeof qi.remainingFraction !== 'number') continue;
+              const hay = ((c.label || '') + ' ' + (c.modelId || '')).toLowerCase();
+              const fam = /claude|anthropic|gpt|openai|\\bo[134]\\b/.test(hay) ? '3p' : /gemini|google|orchestrator|neon|carbon|hydrogen|argon/.test(hay) ? 'gemini' : '';
+              if (!fam) continue;
+              const prev = live5h[fam];
+              if (!prev || qi.remainingFraction < prev.remainingFraction) {
+                live5h[fam] = { remainingFraction: qi.remainingFraction, resetTime: qi.resetTime };
+              }
             }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
     const root = (r && r.response) || r || {};
     const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
