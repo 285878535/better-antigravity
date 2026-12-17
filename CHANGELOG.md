@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.16] - 2026-12-17
+
+### ✨ Improvements & Fixes / 体验优化与修复
+1. **Codex-Style Local vs. Remote Project Indicators / 类似 Codex 的本机与远程项目极简区分**：
+   - Hidden verbose machine-name suffixes (`· This computer`, `· macdemacbook-pro-local-...`) across both native virtualized project rows and restored sidebar project rows in `style.css`, removing the 50% project-name truncation cap.
+   - Local projects now show only the folder icon and project name, while remote projects display a clean 13px sky-blue cloud symbol next to the project name (full host name remains available on hover).
+2. **Restored Sidebar Projects Parity / 底部补全项目行原生对齐与新建会话按钮**：
+   - Upgraded restored project rows in `host-workbench-enhancer.js` (`#ag-ba-missing-projects`) to match the native `[data-testid="project-header-container"]` layout, distinguishing local (`folder`) vs. remote (`remote_control` / `rc~`) projects and adding the hover `+` (`New Conversation in Project`) action button.
+
 ## [1.0.15] - 2026-12-16
 
 ### 🐛 Fixes / 缺陷修复

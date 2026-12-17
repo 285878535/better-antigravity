@@ -5759,6 +5759,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       let knownNativeListEl = null;
       const knownNativeIds = new Set();
       const knownNativeNames = new Set();
+      const knownLocationLabels = new Map();
 
       function probeProjectHostCtx() {
         if (cachedHostCtx?.provider && cachedHostCtx?.router) return cachedHostCtx;
@@ -5811,20 +5812,33 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         } catch {}
       }
 
-      function makeFolderSvg() {
+      function makeProjectIconSvg(isRemote) {
         const NS = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(NS, 'svg');
-        svg.setAttribute('width', '15');
-        svg.setAttribute('height', '15');
-        svg.setAttribute('viewBox', '0 0 24 24');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '1.8');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        svg.style.flexShrink = '0';
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        svg.setAttribute('viewBox', '0 -960 960 960');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('class', 'shrink-0 text-muted-foreground group-hover/headerbtn:text-secondary-foreground');
         const p = document.createElementNS(NS, 'path');
-        p.setAttribute('d', 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z');
+        p.setAttribute('d', isRemote
+          ? 'M85.39-150.77q-12.77,0-21.38-8.62t-8.62-21.38T64-202.15t21.38-8.62H874.61q12.77,0 21.38,8.62t8.62,21.38T896-159.39t-21.38,8.62H85.39Zm86.92-100q-30.31,0-51.31-21t-21-51.31V-738.46q0-30.31 21-51.31t51.31-21H787.69q30.31,0 51.31,21t21,51.31v415.38q0,30.31-21,51.31t-51.31,21H172.31Zm0-60H787.69q4.62,0 8.46-3.85t3.85-8.46V-738.46q0-4.62-3.85-8.46t-8.46-3.85H172.31q-4.62,0-8.46,3.85T160-738.46v415.38q0,4.62 3.85,8.46t8.46,3.85Zm-12.31,0q0,0 0-3.85t0-8.46V-738.46q0-4.62 0-8.46t0-3.85t0,3.85t0,8.46v415.38q0,4.62 0,8.46t0,3.85Z'
+          : 'M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46,0 27.81,5.62T413-758.92L471.92-700H787.69Q818-700 839-679t21,51.31v375.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q5.39,0 8.85-3.46t3.46-8.85V-627.69q0-5.39-3.46-8.85T787.69-640H447.38l-76.54-76.54q-1.92-1.92-4.04-2.69T362.38-720H172.31q-5.39,0-8.85,3.46T160-707.69v455.38q0,5.39 3.46,8.85t8.85,3.46ZM160-240q0,0 0-3.46t0-8.85V-707.69q0-5.39 0-8.85t0-3.46t0,0.77t0,2.69V-640q0,0 0,3.46t0,8.85v375.38q0,5.39 0,8.85t0,3.46Z');
+        svg.appendChild(p);
+        return svg;
+      }
+
+      function makePlusIconSvg() {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        svg.setAttribute('viewBox', '0 -960 960 960');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('aria-hidden', 'true');
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', 'M450-450H250q-12.75,0-21.37-8.63T220-480.01t8.62-21.37T250-510H450V-710q0-12.75 8.63-21.37T480.01-740t21.37,8.62T510-710v200H710q12.75,0 21.37,8.63T740-479.99t-8.62,21.37T710-450H510v200q0,12.75-8.63,21.37T479.99-220t-21.37-8.62T450-250V-450Z');
         svg.appendChild(p);
         return svg;
       }
@@ -6145,6 +6159,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           if (el.closest(`#${MISSING_PROJ_HOST_ID}`)) return;
           const txt = (el.textContent || '').trim();
           if (txt) knownNativeNames.add(txt);
+          const locId = el.getAttribute('data-location-id');
+          if (locId) {
+            const machTxt = (el.querySelector('[data-testid="project-header-machine"]')?.textContent || '').replace(/^\s*·\s*/, '').trim();
+            if (machTxt) knownLocationLabels.set(locId, machTxt);
+          }
         });
 
         // Also skip projects already shown in Project Partitions if active
@@ -6153,6 +6172,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           if (pid) knownNativeIds.add(pid);
         });
 
+        const zhUi = /^zh/i.test(document.documentElement?.getAttribute?.('data-ag-cs-lang') || '') || isZhUi();
+        const localFallbackLabel = knownLocationLabels.get('local') || 'This computer';
         const missing = [];
         const seen = new Set();
         for (const entry of rawList) {
@@ -6167,10 +6188,16 @@ cachedThemeSig: cachedThemeSample?.sig || null,
             try { name = decodeURIComponent(rawName); } catch {}
           }
           if (knownNativeIds.has(id) || (rawName && knownNativeNames.has(rawName)) || (name && knownNativeNames.has(name))) continue;
-          missing.push({ id, name });
+          const rcMatch = /^rc~([^~]+)~/.exec(id);
+          const isRemote = Boolean(rcMatch) || proj.backendType === 4;
+          const locationId = rcMatch ? `rc~${rcMatch[1]}` : (isRemote ? 'remote' : 'local');
+          const locLabel = isRemote
+            ? (knownLocationLabels.get(locationId) || (zhUi ? '远程设备' : 'Remote'))
+            : localFallbackLabel;
+          missing.push({ id, name, isRemote, locationId, locLabel });
         }
 
-        const sig = `${missingProjExpanded ? '1' : '0'}|${missing.map((m) => `${m.id}:${m.name}`).join('|')}`;
+        const sig = `${missingProjExpanded ? '1' : '0'}|${missing.map((m) => `${m.id}:${m.name}:${m.locLabel}`).join('|')}`;
         const existing = document.getElementById(MISSING_PROJ_HOST_ID);
         syncMissingProjectsHeaderToggle(projectsSectionHeader, missing.length);
         if (missing.length === 0 || !missingProjExpanded) {
@@ -6194,26 +6221,98 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           host.style.padding = '0';
           while (host.firstChild) host.removeChild(host.firstChild);
 
+          const newConvLabel = zhUi ? '在项目中新建会话' : 'New Conversation in Project';
           for (const proj of missing) {
+            const container = document.createElement('div');
+            container.setAttribute('data-testid', 'project-header-container');
+            container.className = 'relative w-full group/header';
+
+            const btnWrap = document.createElement('div');
+            btnWrap.className = 'relative w-full group/headerbtn';
+
+            const h3 = document.createElement('h3');
+            h3.className = 'm-0 flex w-full font-normal text-base';
+            h3.style.cssText = 'letter-spacing: inherit; font-variation-settings: inherit;';
+
             const btn = document.createElement('button');
             btn.type = 'button';
+            btn.setAttribute('data-project-card', 'true');
             btn.setAttribute('data-testid', 'project-header');
+            btn.setAttribute('data-project-label', proj.name);
+            btn.setAttribute('data-project-icon', proj.isRemote ? 'remote_control' : 'folder');
+            btn.setAttribute('data-location-id', proj.locationId);
             btn.setAttribute('data-ag-missing-project-id', proj.id);
-            btn.className = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left cursor-pointer';
-            btn.style.cssText = 'background:transparent;border:0;color:var(--foreground);font-size:13px;font-weight:600;min-height:28px;display:flex;align-items:center;gap:8px;width:100%;padding:4px 8px;border-radius:8px;cursor:pointer;';
-            btn.title = proj.name;
-            btn.appendChild(makeFolderSvg());
-            const lbl = document.createElement('span');
-            lbl.className = 'truncate';
-            lbl.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-            lbl.textContent = proj.name;
-            btn.appendChild(lbl);
+            btn.setAttribute('aria-label', `${proj.name}, ${proj.locLabel}`);
+            btn.className = 'flex items-center select-none [-webkit-touch-callout:none] cursor-pointer w-full border-none outline-none text-left font-inherit py-1.5 text-muted-foreground group-hover/headerbtn:text-secondary-foreground pl-2 rounded-[7px] group-hover/headerbtn:bg-sidebar-muted pr-2 group-hover/header:pr-10 group-focus-within/header:pr-10 bg-sidebar';
+            btn.title = `${proj.name} · ${proj.locLabel}`;
+
+            const outerSpan = document.createElement('span');
+            outerSpan.className = 'flex-1 min-w-0 flex justify-start items-center';
+            const innerSpan = document.createElement('span');
+            innerSpan.className = 'flex items-center min-w-0 flex-1 gap-1.5';
+
+            const iconWrap = document.createElement('span');
+            iconWrap.className = 'shrink-0 flex items-center justify-center w-4 h-4';
+            iconWrap.setAttribute('data-testid', 'project-header-icon');
+            const iconInner = document.createElement('span');
+            iconInner.className = 'relative inline-flex items-center justify-center';
+            iconInner.appendChild(makeProjectIconSvg(proj.isRemote));
+            iconWrap.appendChild(iconInner);
+
+            const labelWrap = document.createElement('span');
+            labelWrap.setAttribute('data-testid', 'project-header-label');
+            labelWrap.className = 'flex min-w-0 items-center flex-1';
+
+            const nameSpan = document.createElement('span');
+            nameSpan.setAttribute('data-testid', 'project-header-name');
+            nameSpan.className = 'shrink-0 min-w-0 truncate max-w-[50%]';
+            nameSpan.textContent = proj.name;
+
+            const machSpan = document.createElement('span');
+            machSpan.setAttribute('data-testid', 'project-header-machine');
+            machSpan.className = 'min-w-0 truncate text-muted-foreground';
+            const sepSpan = document.createElement('span');
+            sepSpan.className = 'whitespace-pre';
+            sepSpan.textContent = ' · ';
+            machSpan.appendChild(sepSpan);
+            machSpan.appendChild(document.createTextNode(proj.locLabel));
+
+            labelWrap.appendChild(nameSpan);
+            labelWrap.appendChild(machSpan);
+            innerSpan.appendChild(iconWrap);
+            innerSpan.appendChild(labelWrap);
+            outerSpan.appendChild(innerSpan);
+            btn.appendChild(outerSpan);
+
             btn.addEventListener('click', (e) => {
               e.preventDefault();
               e.stopPropagation();
               openProjectViaHost(proj.id);
             });
-            host.appendChild(btn);
+
+            h3.appendChild(btn);
+            btnWrap.appendChild(h3);
+            container.appendChild(btnWrap);
+
+            const actions = document.createElement('div');
+            actions.setAttribute('data-testid', 'project-header-actions');
+            actions.className = 'absolute right-1 top-0 flex h-full items-center gap-1 opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100';
+
+            const addLink = document.createElement('a');
+            addLink.href = `/?project=${encodeURIComponent(proj.id)}`;
+            addLink.className = 'agy-button agy-button-icon inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-transparent text-muted-foreground hover:text-foreground hover:bg-secondary focus-visible:text-foreground focus-visible:bg-secondary h-6 w-6 shrink-0 flex items-center justify-center rounded-md hover:bg-sidebar-secondary';
+            addLink.setAttribute('aria-label', newConvLabel);
+            addLink.setAttribute('data-ag-tip', newConvLabel);
+            addLink.appendChild(makePlusIconSvg());
+            addLink.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openProjectViaHost(proj.id);
+            });
+
+            actions.appendChild(addLink);
+            container.appendChild(actions);
+            host.appendChild(container);
           }
         }
 
